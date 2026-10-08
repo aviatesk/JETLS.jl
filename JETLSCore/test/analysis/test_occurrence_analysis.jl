@@ -644,9 +644,10 @@ function get_full_binding_occurrences(text::AbstractString;
     st0 = jlparse(text; rule=:statement)
     uri = filename2uri(filename)
     state = JETLSCore.ServerState()
-    return JETLSCore.compute_full_binding_occurrences(state, uri, fi, st0;
+    (; binding_occurrences) = JETLSCore.compute_full_binding_occurrences(state, uri, fi, st0;
         lookup_func = Returns(JETLSCore.OutOfScope(context_module)),
         kwargs...)
+    return binding_occurrences
 end
 
 @testset "compute_full_binding_occurrences" begin
@@ -778,6 +779,37 @@ end
             for name in ("use", "g")
                 @test name in global_use_names(boccs)
             end
+        end
+    end
+
+    @testset "macro arguments that are not valid code on their own" begin
+        let boccs = get_full_binding_occurrences("""
+                @trigger '*' ->
+                function italic(stream)
+                    wrappedstream(stream)
+                end""")
+            kinds(name) = Set(occ.kind for (binfo, occs) in boccs if binfo.name == name for occ in occs)
+            @test kinds("wrappedstream") == Set((:use,))
+            @test :method_def in kinds("italic")
+        end
+        # relaxed within the enclosing scope
+        let boccs = get_full_binding_occurrences("""
+                function f(x, y)
+                    @match x begin
+                        _ => y
+                    end
+                end""")
+            @test any(boccs) do (binfo, occs)
+                binfo.name == "y" && binfo.kind === :argument &&
+                any(occ -> occ.kind === :use, occs)
+            end
+        end
+        # the struct definition is kept, so its fields are not global definitions
+        let boccs = get_full_binding_occurrences("@with_kw struct A; x::Int = 1; end")
+            @test any(boccs) do (binfo, occs)
+                binfo.name == "A" && binfo.kind === :global && any(occ -> occ.kind === :def, occs)
+            end
+            @test !any(((binfo, _),) -> binfo.name == "x", boccs)
         end
     end
 
@@ -1573,6 +1605,33 @@ macro noop(ex) esc(ex) end
             @test Range(; start=positions[3], var"end"=positions[4]) in ranges
             @test Range(; start=positions[5], var"end"=positions[6]) in ranges
         end
+    end
+end
+
+@testset "cached approximate macro arguments" begin
+    for (macro_body, approximate_lines) in (
+            ("@match x begin Some(a) => a; _ => 0 end", [3, 3]),
+            ("@match x begin Some(a) => a end", [3, 3]),
+            ("@inline identity(a)", Int[]),
+            ("@atomic x.f += a", Int[]))
+        code = "function f(a, x)\n    a\n    $macro_body\n    return a\nend"
+        state = JETLSCore.ServerState()
+        uri = filepath2uri(@__FILE__)
+        fi = JETLSCore.FileInfo(1, code, @__FILE__; cache_tree0=true)
+        st0 = only(JS.children(JETLSCore.build_syntax_tree(fi)))
+        lookup_func = Returns(JETLSCore.OutOfScope(lowering_module))
+        occurrences = JETLSCore.get_binding_occurrences!(state, uri, fi, st0; lookup_func)
+        a_occurrences = only(occs for (binfo, occs) in occurrences
+            if binfo.name == "a" && binfo.kind === :argument)
+        @test length(a_occurrences) == (isempty(approximate_lines) ? 4 : 5)
+        @test sort!([occ.tree.line for occ in a_occurrences if occ.approximate]) ==
+            approximate_lines
+        macro_occurrences = [occ for (binfo, occs) in occurrences
+            if startswith(binfo.name, '@') for occ in occs]
+        @test !isempty(macro_occurrences)
+        @test all(occ -> !occ.approximate, macro_occurrences)
+        @test JETLSCore.get_binding_occurrences!(state, uri, fi, st0; lookup_func) === occurrences
+        JETLSCore.check_syntax_tree0(fi)
     end
 end
 

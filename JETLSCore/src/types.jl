@@ -947,8 +947,12 @@ JS.source_location(cst::CachedSyntaxTree) = (cst.line, cst.column)
 struct CachedBindingOccurrence
     tree::CachedSyntaxTree
     kind::Symbol
-    function CachedBindingOccurrence(occurrence::BindingOccurrence)
-        return new(CachedSyntaxTree(occurrence.tree), occurrence.kind)
+    # Whether the occurrence is within macro arguments that are resolved only
+    # approximately, where it may not refer to the binding
+    # (see `jl_lower_macro_removed_for_scope_resolution`)
+    approximate::Bool
+    function CachedBindingOccurrence(occurrence::BindingOccurrence, approximate::Bool)
+        return new(CachedSyntaxTree(occurrence.tree), occurrence.kind, approximate)
     end
 end
 

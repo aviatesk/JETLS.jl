@@ -113,6 +113,7 @@ end
             recover_from_macro_errors::Bool = true,
             convert_closures::Bool = false,
             soft_scope::Bool = false,
+            collect_validation_errors::Bool = false,
         ) -> (; st0, st1, st2, st3, ctx3)
 
 Perform the first three passes of lowering.
@@ -126,6 +127,8 @@ Depending on keyword arguments, also attempt to handle junk input in the ways a 
 - `soft_scope`: Enable soft scope semantics (REPL/notebook behavior)
   where assignments in `for`/`while`/`try` blocks at the top level assign to
   existing globals instead of creating new locals.
+- `collect_validation_errors`: When the tree fails JuliaLowering's validation, throw a
+  single `JL.LoweringError` holding all the errors found, rather than only the first one.
 
 Throw if lowering fails otherwise.
 
@@ -137,6 +140,7 @@ function jl_lower_for_scope_resolution(
         recover_from_macro_errors::Bool = true,
         convert_closures::Bool = false,
         soft_scope::Bool = false,
+        collect_validation_errors::Bool = false,
     )
     if trim_error_nodes
         st0 = JETLSCore.trim_error_nodes(st0)
@@ -151,20 +155,105 @@ function jl_lower_for_scope_resolution(
         st0 = JL.rebase_layers(st0, context_module)
         JL.expand_forms_1(st0, world, true)
     end
-    return _jl_lower_for_scope_resolution(st0, st1, world; convert_closures, soft_scope)
+    return _jl_lower_for_scope_resolution(st0, st1, world;
+        convert_closures, soft_scope, collect_validation_errors)
 end
 
 function _jl_lower_for_scope_resolution(
         st0::SyntaxTree, st1::SyntaxTree, world::UInt;
         convert_closures::Bool = false,
         soft_scope::Bool = false,
+        collect_validation_errors::Bool = false,
     )
-    ctx2, st2 = JL.expand_forms_2(st1, world)
+    ctx2, st2 = try
+        JL.expand_forms_2(st1, world)
+    catch err
+        (collect_validation_errors && err isa JL.LoweringError && !err.internal) || rethrow()
+        # `expand_forms_2` reports only the first validation error, so validate again on
+        # this failure path to collect all of them
+        errors = JL.validation_errors(JL.valid_st1(st1))
+        errors isa Vector{JL.ValidationDiagnostic} || rethrow()
+        length(errors) > 1 || rethrow()
+        sts = SyntaxList()
+        msgs = Union{Nothing,String}[]
+        for diagnostic in errors
+            append!(sts, diagnostic.sts)
+            append!(msgs, diagnostic.msgs)
+        end
+        throw(JL.LoweringError(first(first(errors).msgs), sts, msgs, false))
+    end
     ctx3, st3 = JL.resolve_scopes(ctx2, st2, false, soft_scope)
     convert_closures || return (; st0, st1, st2, st3, ctx3)
     ctx4, st4 = JL.convert_closures(ctx3, st3)
     return (; st0, st1, st2, st3, st4, ctx3, ctx4)
 end
+
+"""
+    jl_lower_macro_removed_for_scope_resolution(
+            context_module::Module, world::UInt, st0::SyntaxTree;
+            soft_scope::Bool = false,
+            max_relaxation_rounds::Int = 16,
+        ) -> (; st0, st1, st2, st3, ctx3, relaxed_ranges, approximate_ranges)
+
+Perform [`jl_lower_for_scope_resolution`](@ref) on `st0` with its macrocalls removed by
+[`remove_macrocalls`](@ref), which preserves precise source locations. `@static`
+conditionals are kept as plain conditionals with all their branches, so that identifiers
+used in the conditions and in the branches not taken on this platform are still resolved.
+
+Macro arguments are not necessarily valid code on their own, e.g. `'*'` in
+`@trigger '*' -> function ... end` or `_` in `@match x begin _ => y end`, and a lowering
+error in any of them would lose the whole statement. When lowering fails within the
+arguments of removed macrocalls, the nodes selected by [`next_relaxation`](@ref) for all
+the validation errors found are relaxed together by [`relax_nodes`](@ref), e.g. replaced
+with a `block` of their children, and lowering is retried, at most
+`max_relaxation_rounds` times. Relaxing for all the errors at once keeps the number of
+retries independent of how many arguments or branches, e.g. the patterns of `@match`,
+have the same problem. `relaxed_ranges` holds the byte ranges of the relaxed nodes.
+`approximate_ranges` holds the argument ranges of all removed macrocalls except `@static`
+and the macros whose arguments are ordinary code, e.g. `@atomic` and `@time` (see
+[`remove_macrocalls`](@ref)), whether or not relaxation was needed: names within them are
+resolved as code even where the macro gives them another meaning, e.g. the pattern variable
+`a` in `@match x begin Some(a) => a end`. Errors within the arguments of `@static` and the
+macros with ordinary arguments are not recovered unless they are also within the arguments
+of another removed macrocall.
+
+Throw if lowering fails otherwise.
+"""
+function jl_lower_macro_removed_for_scope_resolution(
+        context_module::Module, world::UInt, st0::SyntaxTree;
+        soft_scope::Bool = false,
+        max_relaxation_rounds::Int = 16,
+    )
+    approximate_ranges = UnitRange{Int}[]
+    st0′ = remove_macrocalls(context_module, world, st0; strip_static=true,
+        removed_macro_ranges = approximate_ranges)
+    relaxed = Set{SyntaxTree}()
+    rounds = 0
+    while true
+        try
+            res = jl_lower_for_scope_resolution(context_module, world,
+                isempty(relaxed) ? st0′ : relax_nodes(st0′, relaxed);
+                soft_scope, collect_validation_errors = true)
+            relaxed_ranges = UnitRange{Int}[JS.byte_range(st) for st in relaxed]
+            return (; res..., relaxed_ranges, approximate_ranges)
+        catch err
+            (err isa JL.LoweringError && !err.internal && !isempty(err.sts) &&
+                rounds < max_relaxation_rounds) || rethrow()
+            # Select against the nodes relaxed in the previous rounds only, so that errors
+            # at the same node do not relax its ancestors as well
+            nodes = Set{SyntaxTree}()
+            for st in err.sts
+                push!(nodes, @something next_relaxation(
+                    st0′, relaxed, approximate_ranges, JS.byte_range(st)) rethrow())
+            end
+            union!(relaxed, nodes)
+            rounds += 1
+        end
+    end
+end
+
+within_approximate_ranges(range::UnitRange{Int}, approximate_ranges::Vector{UnitRange{Int}}) =
+    any(r -> first(r) ≤ first(range) && last(range) ≤ last(r), approximate_ranges)
 
 """
     is_user_lowering_error(err) -> Bool
@@ -401,8 +490,11 @@ end
 
 Return the binding closest to the cursor at `offset` within `st0_top`,
 or `nothing` if no binding is found. On success the returned named tuple
-contains `(; ctx3, st3, st0, binding)` where `st3` is lowered from `st0` and
-`binding` satisfies `JS.head(binding) === :bindingid`.
+contains `(; ctx3, st3, st0, binding, target_range, approximate_ranges)` where `st3` is
+lowered from `st0` and `binding` satisfies `JS.head(binding) === :bindingid`.
+`target_range` is the source range selected by the cursor, even if `binding` is remapped
+to its declaration. `approximate_ranges` covers the arguments of the removed macrocalls
+(see [`jl_lower_macro_removed_for_scope_resolution`](@ref)).
 """
 function select_target_binding(
         st0_top::SyntaxTree, offset::Int, context_module::Module, world::UInt;
@@ -410,42 +502,42 @@ function select_target_binding(
     )
     st0 = @something lowerable_toplevel_at(st0_top, offset) return nothing
 
-    macrocall_result = select_macrocall_binding(
-        st0, offset, context_module, world; soft_scope)
-    macrocall_result !== nothing && return macrocall_result
+    for select_binding in (select_macrocall_binding, select_export_public_binding,
+                           select_import_using_binding)
+        result = select_binding(st0, offset, context_module, world; soft_scope)
+        if result !== nothing
+            approximate_ranges = UnitRange{Int}[]
+            remove_macrocalls(context_module, world, st0; strip_static=true,
+                removed_macro_ranges=approximate_ranges)
+            return (; result..., target_range = JS.byte_range(result.binding),
+                approximate_ranges)
+        end
+    end
 
-    export_public_result = select_export_public_binding(
-        st0, offset, context_module, world; soft_scope)
-    export_public_result !== nothing && return export_public_result
-
-    import_using_result = select_import_using_binding(
-        st0, offset, context_module, world; soft_scope)
-    import_using_result !== nothing && return import_using_result
-
-    st0′ = remove_macrocalls(context_module, world, st0; strip_static=true)
     res = try
-        # Remove macros to preserve precise source locations
-        jl_lower_for_scope_resolution(context_module, world, st0′; soft_scope)
+        jl_lower_macro_removed_for_scope_resolution(context_module, world, st0; soft_scope)
     catch err
         is_user_lowering_error(err) || report_lowering_bug(err)
         return nothing
     end
-    (; ctx3, st3) = res
+    (; ctx3, st3, approximate_ranges) = res
     primary = _select_target_binding(ctx3, st3, offset)
     if primary !== nothing
         binding = @something _find_global_binding_at_source(ctx3, primary) primary
-        return (; ctx3, st3, res.st0, binding)
+        return (; ctx3, st3, res.st0, binding, target_range = JS.byte_range(primary),
+            approximate_ranges)
     end
     inert_result = select_inert_target_binding(
         res.st0, ctx3, st3, offset, context_module, world; soft_scope)
-    inert_result !== nothing && return inert_result
+    inert_result !== nothing && return (; inert_result..., approximate_ranges)
 
     inner_constructor = select_struct_inner_constructor_binding(ctx3, st0, offset)
     if inner_constructor === nothing
         inner_constructor = select_struct_inner_constructor_binding(ctx3, st0, offset-1)
     end
     if inner_constructor !== nothing
-        return (; ctx3, st3, res.st0, binding=inner_constructor)
+        binding, target_range = inner_constructor
+        return (; ctx3, st3, res.st0, binding, target_range, approximate_ranges)
     end
     return nothing
 end
@@ -893,9 +985,10 @@ function select_inert_target_binding(
         binfo = JL.get_binding(resolution.ctx3, binding)
         source = get(resolution.argument_remap, binfo, nothing)
         if source !== nothing
-            return (; ctx3, st3, st0, binding=source)
+            return (; ctx3, st3, st0, binding=source, target_range = JS.byte_range(binding))
         elseif !binfo.is_internal && binfo.name != resolution.placeholder_name
-            return (; ctx3=resolution.ctx3, st3=resolution.st3, resolution.st0, binding)
+            return (; ctx3=resolution.ctx3, st3=resolution.st3, resolution.st0, binding,
+                target_range = JS.byte_range(binding))
         end
     end
     inside_generated && return nothing
@@ -914,7 +1007,8 @@ function select_inert_target_binding(
     binfo.is_internal && return nothing
     binfo.name == resolution.placeholder_name && return nothing
     binfo.kind === :global && policy === :unresolved && return nothing
-    return (; ctx3=resolution.ctx3, st3=resolution.st3, resolution.st0, binding)
+    return (; ctx3=resolution.ctx3, st3=resolution.st3, resolution.st0, binding,
+              target_range=JS.byte_range(binding))
 end
 
 # Find the innermost `foreach_quoted_code` content in `st0` whose byte range contains
@@ -958,13 +1052,15 @@ end
 function select_struct_inner_constructor_binding(
         ctx3::JL.VariableAnalysisContext, st0::SyntaxTree, offset::Int
     )
-    binding = Ref{Union{Nothing,SyntaxTree}}(nothing)
+    result = Ref{Union{Nothing,Tuple{SyntaxTree,UnitRange{Int}}}}(nothing)
     foreach_struct_inner_constructor(st0) do name_node::SyntaxTree, constructor_node::SyntaxTree
-        offset in JS.byte_range(constructor_node) || return true
-        binding[] = _find_global_binding_at_source(ctx3, name_node)
+        target_range = JS.byte_range(constructor_node)
+        offset in target_range || return true
+        binding = _find_global_binding_at_source(ctx3, name_node)
+        binding === nothing || (result[] = (binding, target_range))
         return false
     end
-    return binding[]
+    return result[]
 end
 
 function select_macrocall_binding(

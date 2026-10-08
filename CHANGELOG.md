@@ -55,6 +55,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Fixed top-level code containing macro calls whose arguments are not valid Julia code on their own, such as `_` in the patterns of `@match`, being left out of the analysis of which bindings names refer to.
+  References, rename, document highlights, and features on local bindings such as go-to-definition and hover did not work in such code, and names defined or used only in it could cause false diagnostics such as `lowering/unused-import`.
+  For example, `sin` below was reported as an unused import, renaming `y` was not available, and renaming `f` from elsewhere left `f(y)` unrenamed:
+  ```julia
+  using MLStyle: @match
+  using Base: sin
+  function g(x, y)
+      @match x begin
+          Some(v) => sin(v)
+          _ => f(y)
+      end
+  end
+  ```
+  As before, JETLS analyzes the arguments of macros it does not support natively, such as `@match`, only approximately, as if the macro calls were removed, and this now applies to the arguments that are not valid Julia code on their own as well. Since occurrences within these arguments may not refer to the renamed binding, rename now asks for confirmation before renaming them on clients that support [change annotations](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#changeAnnotation) (e.g. VS Code).
+  For example, the pattern variable `a` below is distinct from the global `a`, but removing `@match` makes them appear to refer to the same binding, so renaming the global `a`, which previously changed the occurrences inside `@match` without notice, now asks for confirmation before changing them:
+  ```julia
+  using MLStyle: @match
+  global a::Int = 1
+  @match Some(2) begin
+      Some(a) => a
+  end
+  ```
+  When rename starts within such arguments, all resulting edits require confirmation, including edits outside the macro and in other files.
+  This limitation should disappear once JuliaLowering's new-style macro API is published and `@match` opts in, allowing binding resolution on macro-expanded code with precise source locations.
+
 - Fixed [`lowering/unused-argument`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/lowering/unused-argument) not recognizing keyword arguments without a default value, such as `x` in `f(; x) = 1`:
   "Prefix with '_'" was offered for them, which renames the keyword, and `dtype` in `f(; dtype::Type{T}) where {T} = T` was reported as unused.
 

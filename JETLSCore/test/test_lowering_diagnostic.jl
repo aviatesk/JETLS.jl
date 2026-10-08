@@ -3786,6 +3786,20 @@ end
         @test isempty(diagnostics)
     end
 
+    # Imports used only in macro arguments that are not valid code on their own
+    let diagnostics = get_unused_import_diagnostics("""
+        using Base: cos, sin
+        @trigger '*' ->
+        function f(x)
+            cos(x)
+        end
+        @match x begin
+            _ => sin(x)
+        end
+        """)
+        @test isempty(diagnostics)
+    end
+
     # Imports used inside macro body quoted expressions should not be reported as unused
     let diagnostics = get_unused_import_diagnostics("""
         using Base.Iterators: flatten

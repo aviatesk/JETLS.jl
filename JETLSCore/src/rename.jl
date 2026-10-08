@@ -53,6 +53,40 @@ function rename_edit_version(state::ServerState, edit_uri::URI, fallback::Union{
     return cell_version === nothing ? fallback : cell_version
 end
 
+const RENAME_IN_MACRO_ARGUMENTS_ANNOTATION_ID = "jetls-rename-in-macro-arguments"
+
+# Occurrences within macro arguments that are resolved only approximately (see
+# `jl_lower_macro_removed_for_scope_resolution`) may not refer to the renamed binding, e.g.
+# the pattern variable `a` in `@match x begin (a, _) => a end`. When the client supports
+# change annotations, their edits are collected in `approximate_edits` and ask for
+# confirmation. If the selected binding is approximate, all edits need confirmation.
+# Without annotation support, `approximate_edits` is `nothing` and edits apply normally.
+supports_rename_change_annotations(server::Server) =
+    supports(server, :workspace, :workspaceEdit, :documentChanges) &&
+    getcapability(server, :workspace, :workspaceEdit, :changeAnnotationSupport) !== nothing
+
+annotate_rename_edits(::URI, edits::Vector{TextEdit}, ::Nothing) = edits
+function annotate_rename_edits(
+        edit_uri::URI, edits::Vector{TextEdit}, approximate_edits::Set{Tuple{URI,TextEdit}}
+    )
+    return Union{TextEdit,AnnotatedTextEdit}[
+        (edit_uri, edit) in approximate_edits ?
+            AnnotatedTextEdit(; edit.range, edit.newText,
+                annotationId = RENAME_IN_MACRO_ARGUMENTS_ANNOTATION_ID) :
+            edit
+        for edit in edits]
+end
+
+rename_change_annotations(::Nothing) = nothing
+function rename_change_annotations(approximate_edits::Set{Tuple{URI,TextEdit}})
+    isempty(approximate_edits) && return nothing
+    return Dict(RENAME_IN_MACRO_ARGUMENTS_ANNOTATION_ID => ChangeAnnotation(;
+        label = "Rename involving macro arguments",
+        needsConfirmation = true,
+        description = "The rename target or these occurrences are in macro arguments " *
+            "analyzed only approximately, so they may not refer to the same binding."))
+end
+
 struct RenameProgressCaller <: RequestCaller
     uri::URI
     fi::FileInfo
@@ -235,7 +269,7 @@ function get_local_binding_rename(
     st0_top = build_syntax_tree(fi)
     offset = xy_to_offset(fi, pos)
 
-    (; ctx3, st3, st0, binding) = @something begin
+    (; ctx3, st3, st0, binding, target_range, approximate_ranges) = @something begin
         select_target_binding(st0_top, offset, context_module, world; soft_scope)
     end return nothing
 
@@ -261,11 +295,20 @@ function get_local_binding_rename(
                 code = ErrorCodes.RequestFailed,
                 message = "Could not compute information for this local binding."))
     seen_edits = Set{Tuple{URI,TextEdit}}()
+    approximate_edits = supports_rename_change_annotations(server) ?
+        Set{Tuple{URI,TextEdit}}() : nothing
+    target_is_approximate = within_approximate_ranges(target_range, approximate_ranges)
     for occurrence in binding_occurrences[binfo]
         name = rename_name_range(fi, occurrence.tree)
         adjusted_uri, range = unadjust_range(state, uri, name.range)
         newText = rename_name_text(newName; name.quoted, name.operator)
-        push!(seen_edits, (adjusted_uri, TextEdit(; range, newText)))
+        edit = (adjusted_uri, TextEdit(; range, newText))
+        push!(seen_edits, edit)
+        if (approximate_edits !== nothing &&
+            (target_is_approximate ||
+             within_approximate_ranges(JS.byte_range(occurrence.tree), approximate_ranges)))
+            push!(approximate_edits, edit)
+        end
     end
     edits_by_uri = Dict{URI,Vector{TextEdit}}()
     for (edit_uri, edit) in seen_edits
@@ -277,9 +320,10 @@ function get_local_binding_rename(
             TextDocumentEdit(;
                 textDocument = OptionalVersionedTextDocumentIdentifier(;
                     uri = edit_uri, version = rename_edit_version(state, edit_uri, fi.version)),
-                edits)
+                edits = annotate_rename_edits(edit_uri, edits, approximate_edits))
             for (edit_uri, edits) in edits_by_uri]
-        result = WorkspaceEdit(; documentChanges)
+        result = WorkspaceEdit(; documentChanges,
+            changeAnnotations = rename_change_annotations(approximate_edits))
     else
         result = WorkspaceEdit(; changes = edits_by_uri)
     end
@@ -297,12 +341,13 @@ function get_global_binding_rename(
     st0_top = build_syntax_tree(fi)
     offset = xy_to_offset(fi, pos)
 
-    (; ctx3, binding) = @something begin
+    (; ctx3, binding, target_range, approximate_ranges) = @something begin
         select_target_binding(st0_top, offset, context_module, world; soft_scope)
     end return nothing
 
     binfo = JL.get_binding(ctx3, binding)
     binfo.kind === :global || return nothing
+    target_is_approximate = within_approximate_ranges(target_range, approximate_ranges)
 
     if startswith(binfo.name, '@') && startswith(newName, '@')
         newName = String(lstrip(newName, '@'))
@@ -331,10 +376,13 @@ function get_global_binding_rename(
     else
         changes = Dict{URI,Vector{TextEdit}}()
     end
+    approximate_edits = supports_rename_change_annotations(server) ?
+        Set{Tuple{URI,TextEdit}}() : nothing
     local completed = errored = false
     try
         completed = collect_global_rename_edits!(
-            changes, server, uris_to_search, binfo, newName, cancel_flag, token)
+            changes, approximate_edits, server, uris_to_search, binfo, newName,
+            cancel_flag, token; target_is_approximate)
     catch err
         @error "Error in `global_binding_rename`"
         locked_display_error(stderr, err, catch_backtrace())
@@ -354,7 +402,8 @@ function get_global_binding_rename(
         return (; result = nothing, error = request_cancelled_error("global_binding_rename cancelled"))
     end
     if changes isa Vector{TextDocumentEdit}
-        result = WorkspaceEdit(; documentChanges = changes)
+        result = WorkspaceEdit(; documentChanges = changes,
+            changeAnnotations = rename_change_annotations(approximate_edits))
     else
         result = WorkspaceEdit(; changes)
     end
@@ -363,8 +412,10 @@ end
 
 function collect_global_rename_edits!(
         changes::Union{Vector{TextDocumentEdit},Dict{URI,Vector{TextEdit}}},
+        approximate_edits::Union{Nothing,Set{Tuple{URI,TextEdit}}},
         server::Server, uris_to_search::Set{URI}, binfo::JL.BindingInfo, newName::String,
-        cancel_flag::AbstractCancelFlag, token::Union{Nothing,ProgressToken}
+        cancel_flag::AbstractCancelFlag, token::Union{Nothing,ProgressToken};
+        target_is_approximate::Bool = false
     )
     state = server.state
     n_files = length(uris_to_search)
@@ -392,7 +443,8 @@ function collect_global_rename_edits!(
         search_st0_top = build_syntax_tree(fi)
         empty!(seen_edits)
         collect_global_rename_edits_in_file!(
-            seen_edits, state, uri, fi, search_st0_top, binfo, newName)
+            seen_edits, approximate_edits, state, uri, fi, search_st0_top, binfo, newName;
+            target_is_approximate)
         isempty(seen_edits) && continue
 
         # Group edits by URI (for notebooks, occurrences may map to different cell URIs)
@@ -404,7 +456,8 @@ function collect_global_rename_edits!(
             for (edit_uri, edits) in edits_by_uri
                 textDocument = OptionalVersionedTextDocumentIdentifier(;
                     uri = edit_uri, version = rename_edit_version(state, edit_uri, version))
-                push!(changes, TextDocumentEdit(; textDocument, edits))
+                push!(changes, TextDocumentEdit(; textDocument,
+                    edits = annotate_rename_edits(edit_uri, edits, approximate_edits)))
             end
         else
             for (edit_uri, edits) in edits_by_uri
@@ -416,8 +469,11 @@ function collect_global_rename_edits!(
 end
 
 function collect_global_rename_edits_in_file!(
-        seen_edits::Set{Tuple{URI,TextEdit}}, state::ServerState, uri::URI, fi::FileInfo,
-        st0_top::SyntaxTree, binfo::JL.BindingInfo, newName::String
+        seen_edits::Set{Tuple{URI,TextEdit}},
+        approximate_edits::Union{Nothing,Set{Tuple{URI,TextEdit}}},
+        state::ServerState, uri::URI, fi::FileInfo,
+        st0_top::SyntaxTree, binfo::JL.BindingInfo, newName::String;
+        target_is_approximate::Bool = false
     )
     ismacro = startswith(binfo.name, '@')
     for occurrence in find_global_binding_occurrences_from_tree!(state, uri, fi, st0_top, binfo)
@@ -431,7 +487,7 @@ function collect_global_rename_edits_in_file!(
                 unadjust_range(state, uri, Range(; start=full_range.var"end", var"end"=full_range.var"end"))
             name_text = rename_name_text(newName; operator = true) # e.g. `using M: f as ⊕`
             newText = ismacro ? " as @$name_text" : " as $name_text"
-            push!(seen_edits, (adjusted_uri, TextEdit(; range = insert_range, newText)))
+            edit = (adjusted_uri, TextEdit(; range = insert_range, newText))
         elseif classification === :alias && begin
                 collapse = collapse_alias_to_source(st0_top, id_byte_range, fi, newName, ismacro)
                 collapse !== nothing
@@ -439,12 +495,16 @@ function collect_global_rename_edits_in_file!(
             # Renaming an alias back to its source name — drop the ` as <alias>` suffix
             # so the import simplifies to `using M: <source>` instead of `<source> as <source>`.
             adjusted_uri, collapse_range = unadjust_range(state, uri, collapse)
-            push!(seen_edits, (adjusted_uri, TextEdit(; range = collapse_range, newText = "")))
+            edit = (adjusted_uri, TextEdit(; range = collapse_range, newText = ""))
         else
             name = rename_name_range(fi, occurrence.tree; ismacro)
             adjusted_uri, range = unadjust_range(state, uri, name.range)
             newText = rename_name_text(newName; name.quoted, name.operator)
-            push!(seen_edits, (adjusted_uri, TextEdit(; range, newText)))
+            edit = (adjusted_uri, TextEdit(; range, newText))
+        end
+        push!(seen_edits, edit)
+        if approximate_edits !== nothing && (target_is_approximate || occurrence.approximate)
+            push!(approximate_edits, edit)
         end
     end
     return seen_edits
