@@ -211,7 +211,7 @@ function _apply_diagnostic_config(
         end
         is_message_match = pattern_config.match_by == "message"
         specificity = if is_message_match
-            target = get_raw_message(diagnostic)
+            target = get_message_summary(diagnostic)
             calculate_match_specificity(pattern_config.pattern, target, is_message_match)
         else
             diagnostic_code_match_specificity(pattern_config.pattern, code)
@@ -326,6 +326,12 @@ function lines_range((start_line, end_line)::Pair{Int,Int})
 end
 
 get_raw_message(diagnostic::Diagnostic) = diagnostic.message isa String ? diagnostic.message : diagnostic.message.value
+
+function get_message_summary(message::String)
+    nl = findfirst('\n', message)
+    return nl === nothing ? message : message[1:prevind(message, nl)]
+end
+get_message_summary(diagnostic::Diagnostic) = get_message_summary(get_raw_message(diagnostic))
 
 # syntax diagnostics
 # ==================

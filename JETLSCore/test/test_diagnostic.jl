@@ -2609,6 +2609,80 @@ end
             @test only(diagnostics).severity == DiagnosticSeverity.Hint
         end
 
+        let method_error_message = """
+                MethodError: no matching method found `sin(::Char)`
+
+                The function `sin` exists, but no method is defined for this combination of argument types.
+
+                Closest candidates are:
+                - `sin(!Matched::Float64)`
+                  @ Base.Math special/trig.jl:29"""
+            let diagnostics = [
+                    make_test_diagnostic(;
+                        code = JETLSCore.INFERENCE_METHOD_ERROR_CODE,
+                        severity = DiagnosticSeverity.Warning,
+                        message = method_error_message)
+                ]
+                manager = make_test_manager(Dict{String,Any}(
+                    "diagnostic" => Dict{String,Any}(
+                        "patterns" => [
+                            Dict{String,Any}(
+                                "pattern" => "MethodError: no matching method found `sin(::Char)`",
+                                "match_by" => "message",
+                                "match_type" => "literal",
+                                "severity" => "off"),
+                        ])))
+                uri = filepath2uri("/tmp/test.jl")
+                JETLSCore.apply_diagnostic_config!(diagnostics, manager, uri, nothing)
+                @test isempty(diagnostics)
+            end
+            let diagnostics = [
+                    make_test_diagnostic(;
+                        code = JETLSCore.INFERENCE_METHOD_ERROR_CODE,
+                        severity = DiagnosticSeverity.Warning,
+                        message = method_error_message)
+                ]
+                manager = make_test_manager(Dict{String,Any}(
+                    "diagnostic" => Dict{String,Any}(
+                        "patterns" => [
+                            Dict{String,Any}(
+                                "pattern" => "^MethodError: .*`sin\\(::Char\\)`\$",
+                                "match_by" => "message",
+                                "match_type" => "regex",
+                                "severity" => "hint"),
+                        ])))
+                uri = filepath2uri("/tmp/test.jl")
+                JETLSCore.apply_diagnostic_config!(diagnostics, manager, uri, nothing)
+                @test length(diagnostics) == 1
+                @test only(diagnostics).severity == DiagnosticSeverity.Hint
+            end
+            let diagnostics = [
+                    make_test_diagnostic(;
+                        code = JETLSCore.INFERENCE_METHOD_ERROR_CODE,
+                        severity = DiagnosticSeverity.Warning,
+                        message = method_error_message)
+                ]
+                manager = make_test_manager(Dict{String,Any}(
+                    "diagnostic" => Dict{String,Any}(
+                        "patterns" => [
+                            Dict{String,Any}(
+                                "pattern" => method_error_message,
+                                "match_by" => "message",
+                                "match_type" => "literal",
+                                "severity" => "off"),
+                            Dict{String,Any}(
+                                "pattern" => "Closest candidates are:",
+                                "match_by" => "message",
+                                "match_type" => "regex",
+                                "severity" => "off"),
+                        ])))
+                uri = filepath2uri("/tmp/test.jl")
+                JETLSCore.apply_diagnostic_config!(diagnostics, manager, uri, nothing)
+                @test length(diagnostics) == 1
+                @test only(diagnostics).severity == DiagnosticSeverity.Warning
+            end
+        end
+
         let diagnostics = [
                 make_test_diagnostic(;
                     code = JETLSCore.LOWERING_UNUSED_ARGUMENT_CODE,
