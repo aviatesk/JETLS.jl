@@ -17,14 +17,14 @@ runtime = { lower = "1.13-", upper = "1.14-" }
 destination = "snapshots/v1.13"
 
 [snapshots."1.14"]
-base = "a29842ef00fe990511eaf7c64ab6d4f4ba81323d"
+base = "ae67d51790a4f5425d7ccf21a7203d6c1035681b"
 base-branch = "release-1.14"
 patches = "patches/v1.14"
 runtime = { lower = "1.14-", upper = "1.15-" }
 destination = "snapshots/v1.14"
 
 [snapshots."1.15"]
-base = "e8a66e9cb51d2be943b461d6140e63e07120cd97"
+base = "ecd377e0072b56fe50b8d1db3d4f1d31bb77614d"
 base-branch = "master"
 patches = "patches/v1.15"
 runtime = { lower = "1.15-", upper = "1.16-" }
