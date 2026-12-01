@@ -1585,6 +1585,8 @@ end
     match_type = "regex"
     severity = "off"
     ```
+    Note that diagnostic messages may change in any JETLS release, so this
+    pattern may need updating after upgrading JETLS.
 
 [^nospecialize_tip]: For such cases, you can add `@nospecialize` to the use-site methods to allow them to handle abstract data types while avoiding excessive compilation.
 
@@ -2292,6 +2294,10 @@ match_by = "message"
 match_type = "literal"
 severity = "off"
 ```
+
+Diagnostic messages may change in any JETLS release, so such message patterns
+may need updating after upgrading JETLS; see
+[`[[diagnostic.patterns]]`](@ref config/diagnostic/patterns).
 
 Apply different settings for test files:
 
