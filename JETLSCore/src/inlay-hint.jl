@@ -215,8 +215,8 @@ function collect_type_inlay_hints!(
         if JS.head(node) === :ref && JS.numchildren(node) >= 1
             push!(paren_wrap_ranges, JS.byte_range(node[1]))
         end
-        # The macro name and line node of an implicit docstring span the whole macrocall,
-        # whose documenting value should not be hinted (see the postorder pass).
+        # The macro name of an implicit docstring spans the whole macrocall, whose
+        # documenting value should not be hinted (see the postorder pass).
         if JS.head(node) === :macrocall && is_documenting_doc0(node)
             push!(callee_ranges, JS.byte_range(node))
         end

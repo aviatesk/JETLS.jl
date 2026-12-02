@@ -1405,7 +1405,7 @@ function collect_module_range_infos!(
             collect_module_range_infos!(module_range_infos, st0[i], context_module, world)
         end
     elseif is_doc0_any(st0)
-        for i = 3:JS.numchildren(st0)
+        for i = 2:JS.numchildren(st0)
             # the docstring of a module is evaluated within the module
             collect_module_range_infos!(module_range_infos, st0[i], context_module, world; range_st0 = st0)
         end
