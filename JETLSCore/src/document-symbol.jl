@@ -657,8 +657,8 @@ function extract_static_if_symbol!(
         symbols::Vector{DocumentSymbol}, st0::SyntaxTree, fi::FileInfo,
         context_module::Module, world::UInt
     )
-    JS.numchildren(st0) ≥ 3 || return nothing
-    if_node = st0[3]
+    JS.numchildren(st0) ≥ 2 || return nothing
+    if_node = st0[2]
     JS.head(if_node) === :if || return nothing
     extract_if_symbol!(symbols, if_node, fi, context_module, world;
         prefix = "@static if ", range_node = st0)
@@ -685,12 +685,12 @@ function extract_testset_symbol!(
         symbols::Vector{DocumentSymbol}, st0::SyntaxTree, fi::FileInfo,
         context_module::Module, world::UInt
     )
-    JS.numchildren(st0) ≥ 3 || return nothing
+    JS.numchildren(st0) ≥ 2 || return nothing
 
     # Find the description string node (may not be at a fixed position if
     # CustomTestSet or options are present before the description)
     description_node = nothing
-    for i = 3:JS.numchildren(st0)-1
+    for i = 2:JS.numchildren(st0)-1
         child = st0[i]
         if is_string_literal(child) || JS.head(child) === :string
             description_node = child
@@ -752,8 +752,8 @@ function extract_string_content(st0::SyntaxTree)
 end
 
 function extract_test_symbol!(symbols::Vector{DocumentSymbol}, st0::SyntaxTree, fi::FileInfo)
-    JS.numchildren(st0) ≥ 3 || return nothing
-    expr_node = st0[3]
+    JS.numchildren(st0) ≥ 2 || return nothing
+    expr_node = st0[2]
     expr_text = lstrip(JS.sourcetext(expr_node))
     push!(symbols, DocumentSymbol(;
         name = expr_text,
@@ -765,8 +765,8 @@ function extract_test_symbol!(symbols::Vector{DocumentSymbol}, st0::SyntaxTree, 
 end
 
 function extract_enum_symbol!(symbols::Vector{DocumentSymbol}, st0::SyntaxTree, fi::FileInfo)
-    JS.numchildren(st0) ≥ 3 || return nothing
-    type_node = st0[3]
+    JS.numchildren(st0) ≥ 2 || return nothing
+    type_node = st0[2]
     name_node = type_node
     if JS.head(type_node) === :(::)
         JS.numchildren(type_node) ≥ 1 || return nothing
@@ -774,7 +774,7 @@ function extract_enum_symbol!(symbols::Vector{DocumentSymbol}, st0::SyntaxTree, 
     end
     name = @something get_name_val(name_node) return nothing
     children = DocumentSymbol[]
-    for i = 4:JS.numchildren(st0)
+    for i = 3:JS.numchildren(st0)
         extract_enum_value!(children, st0[i], name, fi)
     end
     push!(symbols, DocumentSymbol(;

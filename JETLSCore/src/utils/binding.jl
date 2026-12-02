@@ -655,7 +655,7 @@ function _foreach_quoted_code(
     end
     quoted = if k in (:quote, :inert)
         nchildren == 1 ? 1 : 0
-    elseif (k === :macrocall && depth == 0 && nchildren in (3, 4) &&
+    elseif (k === :macrocall && depth == 0 && nchildren in (2, 3) &&
             is_ateval0(context_module, world, st0))
         # `@eval [mod] ex` that is expanded, i.e. not in quoted code
         nchildren
@@ -786,9 +786,9 @@ function eval_input_info(
     for ancestor in byte_ancestors(st0, range)
         is_ateval0(context_module, world, ancestor) || continue
         nchildren = JS.numchildren(ancestor)
-        for i = 3:nchildren
+        for i = 2:nchildren
             range ⊆ JS.byte_range(ancestor[i]) || continue
-            nargs = nchildren - 2
+            nargs = nchildren - 1
             is_direct = nargs == 1 && range == JS.byte_range(ancestor[i])
             return (; nargs, is_direct)
         end

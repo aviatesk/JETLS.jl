@@ -3063,7 +3063,7 @@ function foreach_effective_import(
         # at runtime, not in the module containing the source text.
         if kind === :quote
             return traversal_no_recurse
-        elseif kind === :macrocall && JS.numchildren(st0) ≥ 4
+        elseif kind === :macrocall && JS.numchildren(st0) ≥ 3
             (; context_module, world) =
                 get_context_info(state, uri, offset_to_xy(fi, JS.first_byte(st0)))
             is_ateval0(context_module, world, st0) && return traversal_no_recurse
