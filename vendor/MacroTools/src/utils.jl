@@ -1,5 +1,18 @@
-export @esc, isexpr, isline, iscall, rmlines, unblock, block, inexpr, namify, isdef,
+export @esc, isexpr, isline, iscall, rmlines, rmdocs, unblock, block, inexpr, namify, isdef,
   longdef, shortdef, @expand, makeif, prettify, combinedef, splitdef, splitarg, combinearg
+
+macro public(ex)
+    if VERSION >= v"1.11.0-DEV.469"
+        args = ex isa Symbol ? (ex,) :
+               Base.isexpr(ex, :tuple) ? ex.args :
+               error("@public expects a Symbol or tuple")
+        esc(Expr(:public, args...))
+    else
+        nothing
+    end
+end
+
+@public var"@q", var"@qq", gensym_ids, alias_gensyms, prewalk, postwalk, flatten
 
 """
     assoc!(d, k, v)
@@ -33,13 +46,47 @@ See also: [`rmlines`](@ref)
 macro q(ex)
   # use esc here, so we don't rely on https://github.com/JuliaLang/julia/issues/37540 for
   # interpolation to work
-  esc(Expr(:quote, striplines(ex)))
+  esc(:($replace_quote_lines($(Expr(:quote, wrap_interpolations(striplines(ex)))), nothing)))
 end
 
 struct Flag end
 
 to_flag(ex) = MacroTools.prewalk(x->x isa LineNumberNode ? Flag() : x, ex)
 to_line(l::LineNumberNode, ex) = MacroTools.prewalk(x->x isa Flag ? l : x, ex)
+
+struct Interpolated
+  value
+end
+
+interpolate_each(xs) = (Interpolated(x) for x in xs)
+
+# Mark the values `$` interpolates, so their line numbers can be told apart from the quote's.
+function wrap_interpolations(ex, depth = 0)
+  ex isa Expr || return ex
+  if ex.head === :$ && depth == 0
+    return Expr(:$, map(ex.args) do a
+      isexpr(a, :...) ? Expr(:..., :($interpolate_each($(a.args[1])))) : :($Interpolated($a))
+    end...)
+  end
+  d = ex.head === :quote ? depth + 1 : ex.head === :$ ? depth - 1 : depth
+  Expr(ex.head, map(a -> wrap_interpolations(a, d), ex.args)...)
+end
+
+# JuliaLowering (Julia 1.15) makes `quote` insert line numbers of its own: drop every line
+# number outside interpolated values, then replace the `Flag`s of `@qq` with `line`.
+replace_quote_lines(x, line) = x
+replace_quote_lines(::Flag, line) = line
+replace_quote_lines(x::Interpolated, line) =
+  line isa LineNumberNode ? to_line(line, x.value) : x.value
+function replace_quote_lines(ex::Expr, line)
+  rec(args) = (replace_quote_lines(a, line) for a in args if !isline(a))
+  if ex.head === :macrocall && length(ex.args) >= 2
+    l = ex.args[2] isa Interpolated ? replace_quote_lines(ex.args[2], line) : line
+    Expr(ex.head, replace_quote_lines(ex.args[1], line), l, rec(ex.args[3:end])...)
+  else
+    Expr(ex.head, rec(ex.args)...)
+  end
+end
 
 """
     @qq [expression]
@@ -55,7 +102,7 @@ See also: [`@q`](@ref)
 macro qq(ex)
     # This was a difficult macro to write; the round-trip to Flag appears to be necessary.
     # Crucially, we want interpolated expressions to preserve their line numbers.
-    esc(:($MacroTools.to_line(__source__, $(Expr(:quote, to_flag(ex))))))
+    esc(:($replace_quote_lines($(Expr(:quote, wrap_interpolations(to_flag(ex)))), __source__)))
 end
 
 
@@ -108,6 +155,43 @@ function rmlines(x::Expr)
 end
 
 striplines(ex) = prewalk(rmlines, ex)
+
+"""
+    rmdocs(x)
+
+Remove the documentation macros from the expression.
+
+### Examples
+
+To work with nested blocks:
+
+```julia
+prewalk(rmdocs, ex)
+```
+
+See also: [`rmlines`](@ref)
+"""
+rmdocs(x) = x
+function rmdocs(ex::Expr)
+  if ex.head == :macrocall
+    m = ex.args[1]
+    if isa(m, GlobalRef) && m.mod == Core && m.name == Symbol("@doc")
+      for i ∈ 2:length(ex.args)
+        arg = ex.args[i]
+        if !isline(arg) && !isnothing(arg)
+          doc = arg
+          if i < length(ex.args)
+            return ex.args[i + 1]
+          end
+        end
+      end
+      return nothing
+    end
+  end
+  return ex
+end
+
+stripdocs(ex) = prewalk(rmdocs, ex)
 
 """
     unblock(expr)
@@ -248,8 +332,9 @@ end
 
 
 "Test for function definition expressions. `function f end` and anonymous functions are considered
-as function definitions and return true."
-isdef(ex::Expr) = isshortdef(ex) || ex.head == :function || ex.head == :->
+as function definitions and return true. Like `splitdef`, a redundant outer `begin` block around a
+single definition is ignored (see `unblock`)."
+isdef(ex::Expr) = (ex = unblock(ex); isshortdef(ex) || isexpr(ex, :function, :->))
 isdef(ex) = false
 
 isshortdef(ex) = (@capture(ex, (fcall_ = body_)) &&
@@ -334,7 +419,7 @@ end
 Match any function definition
 
 ```julia
-function name{params}(args; kwargs)::rtype where {whereparams}
+function name{params}(args; kwargs)::rtype where {whereparams} # `params` is used in constructors
    body
 end
 ```
@@ -416,7 +501,7 @@ function combinedef(dict::Dict)
     # We need the `if` to handle parametric inner/outer constructors like
     # SomeType{X}(x::X) where X = SomeType{X}(x, x+2)
     if isempty(wparams)
-      if rtype==nothing
+      if rtype === nothing
         @q(function $name_param($(dict[:args]...);
                                 $(dict[:kwargs]...))
           $(body.args...)
@@ -428,7 +513,7 @@ function combinedef(dict::Dict)
           end)
       end
     else
-      if rtype==nothing
+      if rtype === nothing
         @q(function $name_param($(dict[:args]...);
                                 $(dict[:kwargs]...)) where {$(wparams...)}
           $(body.args...)
@@ -447,13 +532,13 @@ function combinedef(dict::Dict)
       arg = Expr(:tuple, Expr(:parameters, dict[:kwargs]...), dict[:args]...)
     end
     if isempty(wparams)
-      if rtype==nothing
+      if rtype === nothing
         @q($arg -> $body)
       else
         @q(($arg::$rtype) -> $body)
       end
     else
-      if rtype==nothing
+      if rtype === nothing
         @q(($arg where {$(wparams...)}) -> $body)
       else
         @q(($arg::$rtype where {$(wparams...)}) -> $body)
@@ -470,7 +555,7 @@ end
 function combinearg(arg_name, arg_type, is_splat, default)
     @assert arg_name !== nothing || arg_type !== nothing
     a = arg_name===nothing ? :(::$arg_type) :
-        arg_type==:Any && is_splat ? arg_name :   # see #177 and julia#43625
+        arg_type === :Any && is_splat ? arg_name :   # see #177 and julia#43625
             :($arg_name::$arg_type)
     a2 = is_splat ? Expr(:..., a) : a
     return default === nothing ? a2 : Expr(:kw, a2, default)
@@ -548,6 +633,10 @@ function flatten(x::Expr)
     # args[3] can be a block (or false if there is no catch, which requires an else or finally)
     # args[4] can be a block (or false if there is no finally but there is an else) if it exists
     # args[5] can only be a block if it exists
+  elseif isexpr(x, :do) && length(x.args) == 2 && isexpr(x.args[2], :->) # the body of a `do` must stay a block (Base's printer relies on it). See #84
+    return Expr(:do, flatten(x.args[1]), Expr(:->, map(bflatten, x.args[2].args)...))
+  elseif isexpr(x, :struct, :module, :macro) # their bodies must stay blocks too, or `eval` rejects them
+    return Expr(x.head, map(bflatten, x.args)...)
   else
     return flatten1(Expr(x.head, map(flatten, x.args)...))
   end
@@ -558,7 +647,7 @@ function makeif(clauses, els = nothing)
 end
 
 unresolve1(x) = x
-unresolve1(f::Function) = methods(f).mt.name
+unresolve1(f::Function) = nameof(f)
 
 unresolve(ex) = prewalk(unresolve1, ex)
 
@@ -579,6 +668,12 @@ end
     prettify(ex)
 
 Makes generated code generaly nicer to look at.
+
+# Keywords
+- `lines::Bool=false`: whether to preserve line number nodes
+- `alias::Bool=true`: whether to replace gensyms with animal names
+- `docs::Bool=false`: whether to preserve docstrings
 """
-prettify(ex; lines = false, alias = true) =
-  ex |> (lines ? identity : striplines) |> flatten |> unresolve |> resyntax |> (alias ? alias_gensyms : identity)
+prettify(ex; lines=false, alias=true, docs=false) =
+  ex |> (lines ? identity : striplines) |> (docs ? identity : stripdocs) |>flatten |>
+    unresolve |> resyntax |> (alias ? alias_gensyms : identity)

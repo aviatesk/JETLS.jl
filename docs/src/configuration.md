@@ -355,7 +355,9 @@ path = "src/**/*.jl"       # string (optional): restrict to specific files
   when [merging configurations](@ref config/merge) from different sources.
 - `match_by` (**Type**: string): What to match against
   - `"code"`: Match against [diagnostic code](@ref diagnostic/code) (e.g., `"lowering/unused-argument"`)
-  - `"message"`: Match against diagnostic message text
+  - `"message"`: Match against the first line of the diagnostic message. The
+    rest of the message, such as the candidate methods listed for a method
+    error, is not matched. See the warning below before using this.
 - `match_type` (**Type**: string): How to interpret the pattern
   - `"literal"`: Exact string match
   - `"regex"`: Regular expression match
@@ -369,6 +371,15 @@ path = "src/**/*.jl"       # string (optional): restrict to specific files
   !!! note "Path separator on Windows"
       Use `/` as the path separator on all platforms, including Windows. Glob
       syntax does not treat `\` as a path separator.
+
+!!! warning "Diagnostic messages are not stable"
+    JETLS does not guarantee that diagnostic messages stay the same across
+    versions: their wording may change in any release, after which a
+    `match_by = "message"` pattern may stop matching the diagnostic it was
+    written for, or start matching other ones. Prefer `match_by = "code"`, and
+    use message patterns only for diagnostic instances that codes cannot
+    single out (e.g. a particular macro name that is not found), reviewing
+    them after updating JETLS.
 
 ##### Severity values
 

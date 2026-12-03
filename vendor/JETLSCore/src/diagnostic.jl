@@ -211,7 +211,7 @@ function _apply_diagnostic_config(
         end
         is_message_match = pattern_config.match_by == "message"
         specificity = if is_message_match
-            target = get_raw_message(diagnostic)
+            target = get_message_summary(diagnostic)
             calculate_match_specificity(pattern_config.pattern, target, is_message_match)
         else
             diagnostic_code_match_specificity(pattern_config.pattern, code)
@@ -288,15 +288,20 @@ end
 # information
 stackframe_filename(file::AbstractString) = chopprefix(file, "." * Base.Filesystem.path_separator)
 
+# The file of code without location information, e.g. a method defined by evaluating an `Expr`
+# without line numbers, is `none` when lowered by flisp and empty when lowered by JuliaLowering
+is_unknown_file(file::Symbol) = file === :none || file === Symbol("")
+is_unknown_file(filename::AbstractString) = filename == "none" || isempty(filename)
+
 function jet_frame_to_location(frame)
-    frame.file === :none && return nothing
+    is_unknown_file(frame.file) && return nothing
     return Location(;
         uri = something(jet_frame_to_uri(frame)),
         range = jet_frame_to_range(frame))
 end
 
 function jet_frame_to_uri(frame)
-    frame.file === :none && return nothing
+    is_unknown_file(frame.file) && return nothing
     return to_valid_uri(String(frame.file))
 end
 
@@ -321,6 +326,12 @@ function lines_range((start_line, end_line)::Pair{Int,Int})
 end
 
 get_raw_message(diagnostic::Diagnostic) = diagnostic.message isa String ? diagnostic.message : diagnostic.message.value
+
+function get_message_summary(message::String)
+    nl = findfirst('\n', message)
+    return nl === nothing ? message : message[1:prevind(message, nl)]
+end
+get_message_summary(diagnostic::Diagnostic) = get_message_summary(get_raw_message(diagnostic))
 
 # syntax diagnostics
 # ==================
@@ -355,10 +366,11 @@ function jet_result_to_diagnostics!(
         uri2diagnostics::URI2Diagnostics, result::JET.JETToplevelResult,
         world::UInt, postprocessor::JET.PostProcessor;
         markdown_rendering::Bool = false,
-        displaysize::Union{Nothing,Tuple{Int,Int}} = nothing
+        displaysize::Union{Nothing,Tuple{Int,Int}} = nothing,
+        ignore_toplevel_error_report::Bool = false
     )
     report = result.res.toplevel_error_report
-    if report !== nothing && report.file != "none"
+    if report !== nothing && report.file != "none" && !ignore_toplevel_error_report
         diagnostic = jet_toplevel_error_report_to_diagnostic(report, world, postprocessor;
             markdown_rendering, displaysize)
         diagnostic === nothing || push!(uri2diagnostics[to_valid_uri(report.file)], diagnostic)
@@ -602,7 +614,7 @@ function jet_inference_error_reports_to_diagnostics!(
         diagnostic = jet_inference_error_report_to_diagnostic(report, world, postprocessor)
         topframeidx = first(inference_error_report_stack(report))
         topframe = report.vst[topframeidx]
-        topframe.file === :none && continue # TODO Figure out why this is necessary
+        is_unknown_file(topframe.file) && continue # TODO Figure out why this is necessary
         uri = jet_frame_to_uri(topframe)
         push!(uri2diagnostics[uri], diagnostic) # collect_displayable_reports asserts that this `uri` key exists for `uri2diagnostics`
     end
@@ -865,7 +877,7 @@ function stacktrace_to_related_information(
     relatedInformation = DiagnosticRelatedInformation[]
     for stackframe in stacktrace
         filename = stackframe_filename(String(stackframe.file))
-        filename == "none" && continue
+        is_unknown_file(filename) && continue
         uri = to_valid_uri(filename)
         range = line_range(stackframe.line)
         location = Location(; uri, range)
@@ -3051,7 +3063,7 @@ function foreach_effective_import(
         # at runtime, not in the module containing the source text.
         if kind === :quote
             return traversal_no_recurse
-        elseif kind === :macrocall && JS.numchildren(st0) ≥ 4
+        elseif kind === :macrocall && JS.numchildren(st0) ≥ 3
             (; context_module, world) =
                 get_context_info(state, uri, offset_to_xy(fi, JS.first_byte(st0)))
             is_ateval0(context_module, world, st0) && return traversal_no_recurse
@@ -3276,12 +3288,86 @@ function toplevel_lowering_diagnostics!(
     return diagnostics
 end
 
+# `lowering/undef-global-var` reports what `inference/undef-global-var` reports at exact
+# ranges, so `get_full_diagnostics` hides the latter when the live diagnostics of the file
+# had the same message as the full analysis completed, unless, under the configuration, the
+# former is off or less severe than the latter. Unlike the current live diagnostics, these
+# messages keep hiding diagnostics fixed before the next save, and also serve clients that
+# pull live diagnostics.
+function update_lowering_undef_globals!(server::Server, analysis_result::AnalysisResult)
+    state = server.state
+    def_used_names_cache = DefUsedNamesCache()
+    updates = Pair{URI,Set{String}}[]
+    for (uri, diagnostics) in analysis_result.uri2diagnostics
+        messages = Set{String}()
+        if any(d::Diagnostic -> d.code == INFERENCE_UNDEF_GLOBAL_VAR_CODE, diagnostics)
+            fi = if is_synchronized(state, uri)
+                get_file_info(state, uri)
+            else
+                get_unsynced_file_info!(state, uri)
+            end
+            if fi !== nothing
+                for diagnostic in compute_live_diagnostics!(
+                        def_used_names_cache, server, uri, fi, #=snapshot=#nothing, DUMMY_CANCEL_FLAG)
+                    diagnostic.code == LOWERING_UNDEF_GLOBAL_VAR_CODE || continue
+                    push!(messages, get_raw_message(diagnostic))
+                end
+            end
+        end
+        push!(updates, uri => messages)
+    end
+    analysis_cache = load(state.analysis_manager.cache)
+    store!(state.lowering_undef_globals) do data::LoweringUndefGlobalsData
+        for (uri, messages) in updates
+            data = LoweringUndefGlobalsData(data, uri => messages)
+        end
+        new_data = data
+        for (uri, messages) in data
+            if isempty(messages) || !(get(analysis_cache, uri, nothing) isa AnalysisResult)
+                new_data = Base.delete(new_data, uri)
+            end
+        end
+        return new_data, nothing
+    end
+end
+
+function append_full_diagnostics!(
+        diagnostics::Vector{Diagnostic}, state::ServerState, uri::URI,
+        full_diagnostics::Vector{Diagnostic}, lowering_undef_globals::LoweringUndefGlobalsData
+    )
+    messages = get(lowering_undef_globals, uri, nothing)
+    messages === nothing && return append!(diagnostics, full_diagnostics)
+    root_path = isdefined(state, :root_path) ? state.root_path : nothing
+    for diagnostic in full_diagnostics
+        if diagnostic.code == INFERENCE_UNDEF_GLOBAL_VAR_CODE && get_raw_message(diagnostic) in messages
+            lowering_diagnostic = Diagnostic(diagnostic; code = LOWERING_UNDEF_GLOBAL_VAR_CODE)
+            lowering_severity = configured_severity(lowering_diagnostic, state.config_manager, uri, root_path)
+            inference_severity = configured_severity(diagnostic, state.config_manager, uri, root_path)
+            if (lowering_severity !== nothing &&
+                (inference_severity === nothing || lowering_severity <= inference_severity))
+                continue
+            end
+        end
+        push!(diagnostics, diagnostic)
+    end
+    return diagnostics
+end
+
+function configured_severity(
+        diagnostic::Diagnostic, manager::ConfigManager, uri::URI, root_path::Union{Nothing,String}
+    )
+    applied = _apply_diagnostic_config(diagnostic, manager, uri, root_path)
+    applied === missing && return nothing
+    return something(applied, diagnostic).severity::DiagnosticSeverity.Ty
+end
+
 # textDocument/publishDiagnostics
 # ===============================
 
 function get_full_diagnostics(server::Server; ensure_cleared::Union{Bool,URI} = false)
     state = server.state
     uri2diagnostics = URI2Diagnostics()
+    lowering_undef_globals = load(state.lowering_undef_globals)
     for (uri, analysis_info) in load(state.analysis_manager.cache)
         if analysis_info isa OutOfScope
             reason = @something analysis_info.skip_reason continue
@@ -3293,7 +3379,7 @@ function get_full_diagnostics(server::Server; ensure_cleared::Union{Bool,URI} = 
         analysis_result = analysis_info
         full_diagnostics = get(analysis_result.uri2diagnostics, uri, nothing)
         if full_diagnostics !== nothing
-            append!(diagnostics, full_diagnostics)
+            append_full_diagnostics!(diagnostics, state, uri, full_diagnostics, lowering_undef_globals)
         end
     end
     merge_extra_diagnostics!(uri2diagnostics, server)
@@ -3318,6 +3404,7 @@ function get_full_diagnostics(server::Server, uris::Set{URI})
         end
     end
     analysis_cache = load(state.analysis_manager.cache)
+    lowering_undef_globals = load(state.lowering_undef_globals)
     extra_diagnostics = load(state.extra_diagnostics)
     published = load(state.workspace_diagnostics_worker.published)
     pull = pull_diagnostics_enabled(server)
@@ -3327,7 +3414,8 @@ function get_full_diagnostics(server::Server, uris::Set{URI})
         analysis_info = get(analysis_cache, uri, nothing)
         if analysis_info isa AnalysisResult
             full_diagnostics = get(analysis_info.uri2diagnostics, uri, nothing)
-            full_diagnostics === nothing || append!(diagnostics, full_diagnostics)
+            full_diagnostics === nothing ||
+                append_full_diagnostics!(diagnostics, state, uri, full_diagnostics, lowering_undef_globals)
         elseif analysis_info isa OutOfScope
             reason = analysis_info.skip_reason
             if reason !== nothing

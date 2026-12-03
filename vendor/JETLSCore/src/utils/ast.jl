@@ -73,12 +73,12 @@ is_compound_assignment(st::SyntaxTree) =
     is_synthesized_value(st::SyntaxTree) -> Bool
 
 Whether `st` is a `:value` node synthesized by the surface-tree conversion, macro
-expansion, or lowering (e.g. the `LineNumberNode` argument of a `:macrocall`, or the
-mutability flag of a `:struct`), as opposed to a literal written in the source.
+expansion, or lowering (e.g. the mutability flag of a `:struct`), as opposed to a literal
+written in the source.
 """
 function is_synthesized_value(st::SyntaxTree)
     JS.head(st) === :value || return false
-    st.value isa Union{Nothing,LineNumberNode,JL.MacroSource} && return true
+    st.value isa Union{Nothing,LineNumberNode} && return true
     textref = BS.prov_end(st)
     # values converted from `Expr` (e.g. old-style macro output) only carry line info
     textref.source isa BS.SourceRef || return true
@@ -313,13 +313,13 @@ end
 
 is_doc0_any(st0::SyntaxTree) = is_macrocall_st0(st0, "@doc") # Explicit `@doc` can have any module set.
 
-is_documenting_doc0(st0::SyntaxTree) = JS.numchildren(st0) ≥ 4 && is_doc0_any(st0)
+is_documenting_doc0(st0::SyntaxTree) = JS.numchildren(st0) ≥ 3 && is_doc0_any(st0)
 
 # Whether the `@doc` macrocall `st0` documents an expression that standalone lowering would
 # misinterpret, e.g. a signature `f(::T)` as a call, so it must be lowered as a whole
 # through the `@doc` stub rather than split by `iterate_toplevel_tree`.
 function is_unsplittable_doc0(st0::SyntaxTree)
-    JS.numchildren(st0) ≥ 3 || return false
+    JS.numchildren(st0) ≥ 2 || return false
     return JS.head(st0[JS.numchildren(st0)]) in (:call, :where, :(::), :tuple, :->)
 end
 
@@ -738,7 +738,7 @@ function foreach_wrapped_function_name(@specialize(callback), st0::SyntaxTree)
     name_node = function_definition_name_node(st0)
     name_node === nothing || return callback(name_node)
     JS.head(st0) in (:macrocall, :block) || return true
-    start = JS.head(st0) === :macrocall ? 3 : 1
+    start = JS.head(st0) === :macrocall ? 2 : 1
     for i = start:JS.numchildren(st0)
         foreach_wrapped_function_name(callback, st0[i]) || return false
     end
@@ -938,11 +938,11 @@ function iterate_toplevel_tree(callback, st0_top::SyntaxTree)
             # - the docstring node (a `:string` with interpolations as children) is
             #   lowered too, so identifier interpolations like `$(SIGNATURES)` from
             #   `DocStringExtensions` resolve as global `:use` occurrences
-            for i = JS.numchildren(st0):-1:3 # reversed since we use `pop!`
-                # The first two children of any macrocall are the macro name and the line
-                # node, both of which carry the macrocall's full byte range as provenance
-                # and would otherwise capture cursor-based lookups for any offset inside
-                # the doc-wrapped form; start at `i = 3` to skip them.
+            for i = JS.numchildren(st0):-1:2 # reversed since we use `pop!`
+                # The first child is the macro name, which for an implicit docstring
+                # carries the macrocall's full byte range as provenance and would otherwise
+                # capture cursor-based lookups for any offset inside the doc-wrapped form;
+                # start at `i = 2` to skip it.
                 push!(sl, st0[i])
             end
         else # st0 is lowerable tree

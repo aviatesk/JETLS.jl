@@ -19,7 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## Unreleased
 
 - Commit: [`HEAD`](https://github.com/aviatesk/JETLS.jl/commit/HEAD)
-- Diff: [`8dbcea0...HEAD`](https://github.com/aviatesk/JETLS.jl/compare/8dbcea0...HEAD)
+- Diff: [`bfa71ef...HEAD`](https://github.com/aviatesk/JETLS.jl/compare/bfa71ef...HEAD)
 
 ### Announcement
 
@@ -28,7 +28,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 > It also runs on Julia 1.15 nightly builds, but may break at any time as Julia changes.
 > It does not support Julia 1.12.1 or earlier.
 
-<!-- Added: 2026-10-26 / Remove after: 2026-11-26 -->
 > [!tip]
 > JETLS runs noticeably faster on Julia 1.14 than on Julia 1.13, and even faster on the [optimized builds of Julia 1.14](https://discourse.julialang.org/t/julia-v1-14-0-beta1-is-now-available/142934#p-651784-optimized-and-assertion-builds-experimental-1), which juliaup provides as the `+opt` channels:
 > for example, on an optimized build, `jetls check` takes about _14%_ less time on the JETLS repository ([scripts/selfcheck.sh](https://github.com/aviatesk/JETLS.jl/blob/master/scripts/selfcheck.sh)), and _35–50%_ less on mid-sized packages such as [JSON3.jl](https://github.com/quinnj/JSON3.jl), [DataStructures.jl](https://github.com/JuliaCollections/DataStructures.jl) and [Graphs.jl](https://github.com/JuliaGraphs/Graphs.jl).
@@ -52,6 +51,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 > Note that `analysis_overrides` is provided as a temporary workaround and may be removed or changed at any time. A proper fix is being worked on.
 >
 > Note: Path glob patterns use `/` as the separator on all platforms, including Windows; backslashes are not supported as separators.
+
+### Changed
+
+- Updated JETLS for Julia runtimes where JuliaLowering is enabled, as it is by default on Julia 1.14-beta2 and 1.15 nightly builds.
+
+- [`inference/undef-global-var`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/inference/undef-global-var) is no longer reported for an undefined variable that [`lowering/undef-global-var`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/lowering/undef-global-var) reports in the same file, so the same problem is no longer reported both at the variable and on its whole line.
+  `inference/undef-global-var` is still reported when, under [`diagnostic.patterns`](https://aviatesk.github.io/JETLS.jl/release/configuration/#config/diagnostic/patterns), `lowering/undef-global-var` is turned off or has a lower severity than `inference/undef-global-var`.
+
+- [`diagnostic.patterns`](https://aviatesk.github.io/JETLS.jl/release/configuration/#config/diagnostic/patterns) entries with `match_by = "message"` now match against the first line of a diagnostic message only:
+  a `"literal"` pattern written for the first line of a multi-line message, such as that of a method error, now matches it, while a pattern that matched only text after the first line, such as the candidate methods listed for a method error, no longer does.
+  Note that diagnostic messages may change in any JETLS release, so prefer `match_by = "code"` patterns where possible.
+
+## 2026-11-23
+
+- Commit: [`bfa71ef`](https://github.com/aviatesk/JETLS.jl/commit/bfa71ef)
+- Diff: [`8dbcea0...bfa71ef`](https://github.com/aviatesk/JETLS.jl/compare/8dbcea0...bfa71ef)
+- Installation:
+  ```bash
+  julia -e 'using Pkg; Pkg.Apps.add(; url="https://github.com/aviatesk/JETLS.jl", rev="2026-11-23")'
+  ```
 
 ### Added
 

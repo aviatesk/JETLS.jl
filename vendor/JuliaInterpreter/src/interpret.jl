@@ -276,10 +276,50 @@ eval_in_frame(mod::Module, @nospecialize(ex)) = Core.eval(mod, ex)
         isdefinedglobal(Base.JuliaLowering, :at_eval_hook)
     is_at_eval_hook(@nospecialize(f)) = f === Base.JuliaLowering.at_eval_hook
     const Syntax = Base.Syntax
+    is_syntax(@nospecialize(x), head::Symbol) = x isa Syntax && Base.head(x) === head
+    jl_lowering_active() = Core._lower === Base.JuliaLowering.core_lowering_hook
+
+    # `Meta.lower` rejects a macro call that expands to a module, which native evaluation accepts, so
+    # expand the call first. Only the outermost macro: fully expanded syntax can't be lowered.
+    function lower_toplevel(mod::Module, @nospecialize(stmt))
+        jl_lowering_active() || return Meta.lower(mod, stmt)
+        st = stmt isa Expr ? Base.expr_to_syntax(stmt) : stmt
+        while is_syntax(st, :macrocall)
+            st = try
+                Base.JuliaLowering.macroexpand(mod, st; recursive=false)
+            catch err
+                rethrow(Base.JuliaLowering.to_compatible_exception(err))
+            end
+        end
+        return Meta.lower(mod, st)
+    end
+
+    Frame(mod::Module, st::Syntax; kwargs...) =
+        toplevel_frame(mod, is_toplevel_stmt(st) ? stmt_args(st) : Any[st]; kwargs...)
+    stmt_args(st::Syntax) = Any[Base.children(st)...]
+    function firstline(st::Syntax)
+        lnn = Base.first_linenode(st)
+        return lnn.line == 0 ? nothing : lnn
+    end
+    function begin_module(parentmod::Module, st::Syntax)
+        args = Base.children(st)
+        # Until JuliaLang/julia#65070, a 4-arg form starts with the syntax version.
+        length(args) == 4 && (args = args[2:end])
+        std_imports, name, body = args
+        ex = Expr(:module, std_imports.value::Bool, Symbol(name.value::String),
+                  Expr(:block, Base.first_linenode(st)))
+        return begin_module(parentmod, ex)[1], body
+    end
 else
     is_at_eval_hook(@nospecialize(f)) = false
     const Syntax = Union{}
+    is_syntax(@nospecialize(x), head::Symbol) = false
+    jl_lowering_active() = false
+    lower_toplevel(mod::Module, @nospecialize(stmt)) = Meta.lower(mod, stmt)
 end
+stmt_args(ex::Expr) = ex.args
+is_toplevel_stmt(@nospecialize(x)) = isexpr(x, :toplevel) || is_syntax(x, :toplevel)
+is_module_stmt(@nospecialize(x)) = isexpr(x, :module) || is_syntax(x, :module)
 
 function evaluate_eval!(interp::Interpreter, frame::Frame, mod::Module, @nospecialize(ex))
     # Non-expressions have no calls to recurse into. In particular, IR nodes supplied
@@ -417,7 +457,7 @@ function evaluate_call!(interp::Interpreter, frame::Frame, fargs::Vector{Any}, e
     end
     if fargs[1] === Core.invoke # invoke needs special handling
         argtypes = fargs[3]
-        fargs_pruned = [fargs[2]; fargs[4:end]]
+        fargs_pruned = Any[fargs[2], fargs[4:end]...]
         sig = Tuple{mapany(Core.Typeof, fargs_pruned)...}
         if isa(argtypes, Method)
             # `invoke(f, method::Method, args...)` (Julia 1.12+)
@@ -429,9 +469,12 @@ function evaluate_call!(interp::Interpreter, frame::Frame, fargs::Vector{Any}, e
             # run it natively.
             return invoke(fargs[2:end]...)
         else
+            tt = Base.signature_type(fargs[2], argtypes)
+            # Arguments not matching `argtypes` are an error; defer to the native `invoke` to raise it.
+            sig <: tt || return invoke_in_world(frame.world, invoke, fargs[2:end]...)
             # Select the method in the frame's world; plain `which` would use the task's
             # (possibly newer) world.
-            f_invoked = whichtt(Base.signature_type(fargs[2], argtypes); world=frame.world)
+            f_invoked = whichtt(tt, method_table(interp); world=frame.world)
             f_invoked === nothing && throw(MethodError(fargs[2], argtypes, frame.world))
         end
         ret = prepare_framecode(f_invoked, sig; enter_generated, world=frame.world)
@@ -701,11 +744,11 @@ function step_toplevel!(interp::Interpreter, frame::Frame, @nospecialize(node))
             # nothing to do; just advance
         elseif isa(node, Core.ReturnNode) && pc == nstatements(frame.framecode)
             return nothing
-        elseif isa(node, Expr) && node.head === :module
-            newmod, modbody = begin_module(mod, node)
+        elseif is_module_stmt(node)
+            newmod, modbody = begin_module(mod, node::Union{Expr,Syntax})
             # Completed by `toplevel_child_returned!`, also when a debugger resumes the body.
             data.ssavalues[pc] = OpenModule(newmod)
-            newframe = toplevel_frame(newmod, modbody.args; world=frame.world,
+            newframe = toplevel_frame(newmod, stmt_args(modbody); world=frame.world,
                                       caller_will_catch_err=will_catch_err(frame))
             link_caller_callee!(frame, newframe)
             ret = finish_latestworld!(interp, newframe)
@@ -713,8 +756,8 @@ function step_toplevel!(interp::Interpreter, frame::Frame, @nospecialize(node))
             return_from(newframe)
             toplevel_child_returned!(frame, ret)
             rhs = newmod
-        elseif isa(node, Expr) && node.head === :toplevel
-            newframe = toplevel_frame(mod, node.args; world=frame.world,
+        elseif is_toplevel_stmt(node)
+            newframe = toplevel_frame(mod, stmt_args(node::Union{Expr,Syntax}); world=frame.world,
                                       caller_will_catch_err=will_catch_err(frame))
             link_caller_callee!(frame, newframe)
             ret = finish_latestworld!(interp, newframe)
@@ -748,7 +791,7 @@ end
 function toplevel_child_returned!(frame::Frame, @nospecialize(val))
     pc = frame.pc
     ssavals = frame.framedata.ssavalues
-    if isexpr(pc_expr(frame, pc), :module) && isassigned(ssavals, pc)
+    if is_module_stmt(pc_expr(frame, pc)) && isassigned(ssavals, pc)
         open = ssavals[pc]
         isa(open, OpenModule) || return nothing # already completed
         # Record the completion first: `end_module` may throw from `__init__`.
@@ -767,8 +810,8 @@ function interpret_toplevel_stmt!(interp::Interpreter, frame::Frame, @nospeciali
         stmt  # already lowered; lowering again wraps it in another thunk
     elseif isa(stmt, Union{Expr,Syntax})
         # Macros run natively during lowering and must see interpreted dynamic scopes.
-        ret = maybe_eval_with_scope(Meta.lower, Any[mod, stmt], frame)
-        ret === nothing ? Meta.lower(mod, stmt) : ret.value
+        ret = maybe_eval_with_scope(lower_toplevel, Any[mod, stmt], frame)
+        ret === nothing ? lower_toplevel(mod, stmt) : ret.value
     else
         stmt
     end
@@ -783,11 +826,13 @@ function interpret_toplevel_stmt!(interp::Interpreter, frame::Frame, @nospeciali
         return rhs
     elseif isexpr(lwr, (:error, :incomplete))
         # Raise Julia's syntax error, without repeating macro expansion.
+        # JuliaLowering's message already has the `syntax: ` that evaluating it would add.
+        jl_lowering_active() && error((lwr::Expr).args[1]::String)
         return Core.eval(mod, lwr)
-    elseif isexpr(lwr, (:toplevel, :module))
+    elseif is_toplevel_stmt(lwr) || is_module_stmt(lwr)
         # Macro expansion surfaced a nested toplevel/module; interpret it in a driver frame of
         # its own, which evaluates a module expression to the module.
-        newframe = Frame(mod, lwr::Expr;
+        newframe = Frame(mod, lwr::Union{Expr,Syntax};
             world=frame.world, caller_will_catch_err=will_catch_err(frame))
         link_caller_callee!(frame, newframe)
         ret = finish_latestworld!(interp, newframe)

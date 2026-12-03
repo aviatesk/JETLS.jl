@@ -52,10 +52,10 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>
  2 files changed, 31 insertions(+), 1 deletion(-)
 
 diff --git a/Compiler/src/tfuncs.jl b/Compiler/src/tfuncs.jl
-index c826d8bf18d585abaca5b730786fe85c121ec44e..726b9c65355262e8cc6466589d5e94b343ac48bc 100644
+index 148975ecbffd1ae44f4f411b43cd0cffcd811013..67d268c0ae6cb43b68a305da24a72da3ecfa63e2 100644
 --- a/Compiler/src/tfuncs.jl
 +++ b/Compiler/src/tfuncs.jl
-@@ -3662,7 +3662,19 @@ function return_type_tfunc(interp::AbstractInterpreter, argtypes::Vector{Any}, s
+@@ -3665,7 +3665,19 @@ function return_type_tfunc(interp::AbstractInterpreter, argtypes::Vector{Any}, s
              return CallMeta(Const(typeof(rt.val)), Union{}, RT_CALL_EFFECTS, info)
          end
          rt = widenconst(rt)
@@ -77,10 +77,10 @@ index c826d8bf18d585abaca5b730786fe85c121ec44e..726b9c65355262e8cc6466589d5e94b3
              return CallMeta(Const(rt), Union{}, RT_CALL_EFFECTS, info)
          elseif isa(sv, InferenceState) && !isempty(sv.pclimitations)
 diff --git a/Compiler/test/inference.jl b/Compiler/test/inference.jl
-index 441d3bce3e68b588c2ad1bac7c638fc131a2a216..6600dc5562aad92c28fee58e24c3331d5c888f5b 100644
+index ddd8e2222542c4b874ef26431dc834bd3dd7a056..96bbdca8370cab496d42463dc4f3970ee8fc4ae9 100644
 --- a/Compiler/test/inference.jl
 +++ b/Compiler/test/inference.jl
-@@ -8691,6 +8691,24 @@ irinterp_scan_d2(t) = irinterp_scan_derivative(irinterp_scan_d1, t)
+@@ -8734,6 +8734,24 @@ irinterp_scan_d2(t) = irinterp_scan_derivative(irinterp_scan_d1, t)
  @test Base.infer_return_type(irinterp_scan_d2, (Int,)) === Int
  @test irinterp_scan_d2(2) == 2
  

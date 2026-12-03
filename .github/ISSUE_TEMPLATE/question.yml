@@ -1,0 +1,40 @@
+name: Question
+description: Ask how to set up or use JETLS
+labels: ["question"]
+body:
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Pre-submission checklist
+      options:
+        - label: I have checked the [documentation](https://aviatesk.github.io/JETLS.jl/release/) (e.g., [launching JETLS](https://aviatesk.github.io/JETLS.jl/release/launching/) and [configuration](https://aviatesk.github.io/JETLS.jl/release/configuration/)) and searched [existing issues](https://github.com/aviatesk/JETLS.jl/issues).
+          required: true
+
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+      description: What do you want to do, and what have you tried so far?
+    validations:
+      required: true
+
+  - type: textarea
+    id: client
+    attributes:
+      label: Client (optional)
+      description: The editor and LSP client you are using (e.g., VSCode with jetls-client, Neovim, Zed, etc.), if relevant.
+
+  - type: textarea
+    id: versions
+    attributes:
+      label: Julia and JETLS versions (optional)
+      description: Output of `julia --version` and `jetls --version`, if relevant.
+      render: text
+
+  - type: textarea
+    id: configuration
+    attributes:
+      label: JETLS configuration (optional)
+      description: |
+        If your question is about settings, please paste them here.
+        This may be from LSP client settings or a `.JETLSConfig.toml` file.

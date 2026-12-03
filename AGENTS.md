@@ -169,6 +169,31 @@ design problems must be concrete but do not need a triggering input.
 For the detailed review criteria,
 use the [`review`](./.agents/skills/review/SKILL.md) skill.
 
+# Labeling issues
+
+When filing or triaging an issue in this repository, label it along the
+following axes. `gh issue create` does not apply the labels of the issue
+templates, so pass them with `--label`.
+
+- Type: exactly one of `bug`, `enhancement`, `question`, or `documentation`.
+  Also add `false-positive` for a diagnostic reported on correct code,
+  `performance` for memory, CPU, latency, or hangs, and `regression` for
+  something that worked in an earlier release.
+- Area: one or more of the feature labels (`diagnostic`, `completion`,
+  `hover`, `inlay-hint`, `references`, `semantic-tokens`, `formatting`,
+  `testrunner`, `notebook`, `cli`), `installation`, and `environment`.
+  For diagnostics, add the analysis layer that the code prefix indicates:
+  `lowering-analysis` for `lowering/*`, `full-analysis` for `inference/*` and
+  `toplevel/*`, and both when the cause spans the two.
+- Fix location: add `JET`, `JuliaSyntax`, `JuliaLowering`,
+  `JuliaInterpreter`, `Julia:runtime`, `Julia:compiler`, or `clients` only
+  when the fix is known to require changes there, and `upstream` for other
+  projects outside JETLS. Do not add them on a guess.
+- Status: `needs more info`, `deferred`, `help wanted`, or
+  `good first issue` when they apply. Close duplicates and issues that will
+  not be addressed with the "duplicate" and "not planned" close reasons
+  instead of labels.
+
 # Environment-related issues
 
 For AI agents: never modify [`Project.toml`](./Project.toml),

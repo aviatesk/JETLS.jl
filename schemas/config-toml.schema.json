@@ -66,7 +66,7 @@
             "additionalProperties": false,
             "properties": {
               "match_by": {
-                "description": "What to match against: `code` matches against diagnostic codes (e.g., `lowering/unused-argument`), `message` matches against diagnostic message text.",
+                "description": "What to match against: `code` matches against diagnostic codes (e.g., `lowering/unused-argument`), `message` matches against the first line of the diagnostic message. Diagnostic messages may change in any JETLS release, so prefer `code` where possible.",
                 "enum": [
                   "code",
                   "message"
