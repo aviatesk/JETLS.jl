@@ -51,10 +51,10 @@ Assisted-by: Claude Code (Opus 5.5)
  4 files changed, 178 insertions(+), 1 deletion(-)
 
 diff --git a/Compiler/src/inferencestate.jl b/Compiler/src/inferencestate.jl
-index 7bfc443b32962dd0579548223b9251e5d1fe03b8..6c2c9a5a733849a0ae5ff2cbe5afd5b139c9f9b6 100644
+index eeca18ba2eca4edb9718810a8e86f22e7f65d3fa..54c8cd0ba87a86d79d1a69861cf91b86ccdd50fc 100644
 --- a/Compiler/src/inferencestate.jl
 +++ b/Compiler/src/inferencestate.jl
-@@ -320,6 +320,8 @@ mutable struct InferenceState{I<:AbstractInterpreter}
+@@ -321,6 +321,8 @@ mutable struct InferenceState{I<:AbstractInterpreter}
      pclimitations::IdSet{InferenceState} # causes of precision restrictions (LimitedAccuracy) on currpc ssavalue
      limitations::IdSet{InferenceState} # causes of precision restrictions (LimitedAccuracy) on return
      cycle_backedges::Vector{Tuple{InferenceState{I}, Int}} # call-graph backedges connecting from callee to caller
@@ -63,7 +63,7 @@ index 7bfc443b32962dd0579548223b9251e5d1fe03b8..6c2c9a5a733849a0ae5ff2cbe5afd5b1
  
      # IPO tracking of in-process work, shared with all frames given AbstractInterpreter
      callstack::Vector{Union{InferenceState{I},IRInterpretationState{I}}}
-@@ -403,6 +405,7 @@ mutable struct InferenceState{I<:AbstractInterpreter}
+@@ -404,6 +406,7 @@ mutable struct InferenceState{I<:AbstractInterpreter}
          pclimitations = IdSet{InferenceState}()
          limitations = IdSet{InferenceState}()
          cycle_backedges = Tuple{InferenceState{I},Int}[]
@@ -71,7 +71,7 @@ index 7bfc443b32962dd0579548223b9251e5d1fe03b8..6c2c9a5a733849a0ae5ff2cbe5afd5b1
          callstack = Union{InferenceState{I},IRInterpretationState{I}}[]
          tasks = WorkThunk[]
  
-@@ -430,7 +433,8 @@ mutable struct InferenceState{I<:AbstractInterpreter}
+@@ -431,7 +434,8 @@ mutable struct InferenceState{I<:AbstractInterpreter}
          this = new(
              mi, valid_worlds, mod, sptypes, slottypes, src, cfg, spec_info,
              currbb, currpc, ip, handler_info, ssavalue_uses, bb_states, bb_saw_latestworld, ssavaluetypes, ssaflags, edges, stmt_info,
@@ -82,10 +82,10 @@ index 7bfc443b32962dd0579548223b9251e5d1fe03b8..6c2c9a5a733849a0ae5ff2cbe5afd5b1
              _time_ns(), 0.0, 0, 0,
              restrict_abstract_call_sites, cache_mode, insert_coverage,
 diff --git a/Compiler/src/typeinfer.jl b/Compiler/src/typeinfer.jl
-index 2cf17c3b3500d4be1581790f8973d1947c3330b7..db907176e04a753c065c56da39ebb3862ca72fce 100644
+index 7da965b13fce50518f971d89916a7ea009a8d6b5..3070bc1538aae3d8585dc87f103edc53f057dad0 100644
 --- a/Compiler/src/typeinfer.jl
 +++ b/Compiler/src/typeinfer.jl
-@@ -1269,6 +1269,91 @@ function return_cached_result(interp::AbstractInterpreter, method::Method,
+@@ -1278,6 +1278,91 @@ function return_cached_result(interp::AbstractInterpreter, method::Method,
          codeinst, edgecycle, edgelimited, edgerecursed, local_result))
  end
  
@@ -177,7 +177,7 @@ index 2cf17c3b3500d4be1581790f8973d1947c3330b7..db907176e04a753c065c56da39ebb386
  function lookup_cached_edge(interp::AbstractInterpreter, method::Method,
                              mi::MethodInstance, caller::AbsIntState, force_inline::Bool,
                              edgecycle::Bool, edgelimited::Bool, edgerecursed::Bool)
-@@ -1375,6 +1460,7 @@ function _schedule_edge_infer_task!(caller::AbsIntState, frame::InferenceState,
+@@ -1383,6 +1468,7 @@ function _schedule_edge_infer_task!(caller::AbsIntState, frame::InferenceState,
                      Core.svec(internal_result_edges(frame)...))
                  add_inference_proof!(caller.edges, proof)
                  update_valid_age!(caller, get_inference_world(interp), proof_worlds(proof))
@@ -185,7 +185,7 @@ index 2cf17c3b3500d4be1581790f8973d1947c3330b7..db907176e04a753c065c56da39ebb386
              end
              effects = result.ipo_effects # effects are adjusted already within `finish` for ipo_effects
              if !iszero(frame.cache_mode & CACHE_MODE_GLOBAL) && isdefined(result, :ci)
-@@ -1449,6 +1535,11 @@ function typeinf_edge(interp::AbstractInterpreter, method::Method, @nospecialize
+@@ -1458,6 +1544,11 @@ function typeinf_edge(interp::AbstractInterpreter, method::Method, @nospecialize
          frame = resolve_call_cycle!(interp, mi, caller)
      end
      if frame === false
@@ -198,7 +198,7 @@ index 2cf17c3b3500d4be1581790f8973d1947c3330b7..db907176e04a753c065c56da39ebb386
          if cache_mode == CACHE_MODE_GLOBAL
              reserve_start = _time_ns() # subtract engine_reserve (thread-synchronization) time from callers to avoid double-counting
 diff --git a/Compiler/src/types.jl b/Compiler/src/types.jl
-index b733688691b88d1d5482dab7861af45263919ad9..3760dde2dd915b9ef8ab092881a93644fdd30998 100644
+index afea8b19fb8f4cda3043c5023c52e0c8aba0fd27..e6dd4b9f153c822bd9fb5163b653ff64113def88 100644
 --- a/Compiler/src/types.jl
 +++ b/Compiler/src/types.jl
 @@ -211,6 +211,24 @@ end
@@ -227,10 +227,10 @@ index b733688691b88d1d5482dab7861af45263919ad9..3760dde2dd915b9ef8ab092881a93644
  function InferenceResult(mi::MethodInstance, 𝕃::AbstractLattice=fallback_lattice)
      argtypes = matching_cache_argtypes(𝕃, mi)
 diff --git a/Compiler/test/inference.jl b/Compiler/test/inference.jl
-index a08cc8b2b1b6d636dba8591c0f0f16b65bb43f8e..cf1de816f0e44ea66783d57ec60c801732d1953d 100644
+index ce0768e5d57b45d7ba24affe06c05bc1a9042752..dab901ac1f88a595de859f15752362c5a84bd075 100644
 --- a/Compiler/test/inference.jl
 +++ b/Compiler/test/inference.jl
-@@ -6782,6 +6782,70 @@ Base.@constprop :aggressive type_level_recurse2(x...) = type_level_recurse1(x...
+@@ -6805,6 +6805,70 @@ Base.@constprop :aggressive type_level_recurse2(x...) = type_level_recurse1(x...
  type_level_recurse_entry() = Val{type_level_recurse1(1)}()
  @test Base.infer_return_type(type_level_recurse_entry, (); interp=RecurseInterpreter()) == Val{1}
  

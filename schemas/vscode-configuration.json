@@ -128,7 +128,7 @@
                   "code",
                   "message"
                 ],
-                "markdownDescription": "What to match against: `code` matches against diagnostic codes (e.g., `lowering/unused-argument`), `message` matches against diagnostic message text.",
+                "markdownDescription": "What to match against: `code` matches against diagnostic codes (e.g., `lowering/unused-argument`), `message` matches against the first line of the diagnostic message. Diagnostic messages may change in any JETLS release, so prefer `code` where possible.",
                 "type": "string"
               },
               "match_type": {
