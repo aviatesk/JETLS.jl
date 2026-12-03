@@ -19,7 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## Unreleased
 
 - Commit: [`HEAD`](https://github.com/aviatesk/JETLS.jl/commit/HEAD)
-- Diff: [`bfa71ef...HEAD`](https://github.com/aviatesk/JETLS.jl/compare/bfa71ef...HEAD)
+- Diff: [`8215fb5...HEAD`](https://github.com/aviatesk/JETLS.jl/compare/8215fb5...HEAD)
 
 ### Announcement
 
@@ -51,6 +51,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 > Note that `analysis_overrides` is provided as a temporary workaround and may be removed or changed at any time. A proper fix is being worked on.
 >
 > Note: Path glob patterns use `/` as the separator on all platforms, including Windows; backslashes are not supported as separators.
+
+## 2026-12-03
+
+- Commit: [`8215fb5`](https://github.com/aviatesk/JETLS.jl/commit/8215fb5)
+- Diff: [`bfa71ef...8215fb5`](https://github.com/aviatesk/JETLS.jl/compare/bfa71ef...8215fb5)
+- Installation:
+  ```bash
+  julia -e 'using Pkg; Pkg.Apps.add(; url="https://github.com/aviatesk/JETLS.jl", rev="2026-12-03")'
+  ```
 
 ### Changed
 
