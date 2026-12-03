@@ -6,8 +6,11 @@ JETLSCore = "8d6afe4c-923b-5912-b63d-b990009c9e74"
 TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
 
-[sources]
-JETLSCore = {path = "../JETLSCore"}
+[sources.JSON3]
+path = "../vendor/JSON3"
+
+[sources.JETLSCore]
+path = "../vendor/JETLSCore"
 
 [compat]
 Struct2JSONSchema = "0.6"

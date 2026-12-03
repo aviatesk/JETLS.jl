@@ -34,10 +34,6 @@ const DEBUG = DEBUG_LOWERING
 const JL_NEW_EDITION = BaseSyntax.EXPERIMENTAL_EDITION # TODO: set this to (1, 15)
 const JL_OLD_EDITION = BaseSyntax.FLISP_EDITION
 
-# Falls back to `Union{}` so that `loc isa MacroSource` is always false on Julia < 1.14
-# where `Core.MacroSource` is not defined.
-const MacroSource = isdefinedglobal(Core, :MacroSource) ? Core.MacroSource : Union{}
-
 const TypeEqOf = isdefinedglobal(Core, :TypeEqOf) ? "TypeEqOf" : "Typeof"
 
 # `Base.isa_ast_node` is not defined on Julia 1.12

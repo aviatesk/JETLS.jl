@@ -6,7 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 <!-- links start -->
-[Unreleased]: https://github.com/aviatesk/JET.jl/compare/v0.13.4...HEAD
+[Unreleased]: https://github.com/aviatesk/JET.jl/compare/v0.13.5...HEAD
+[0.13.5]: https://github.com/aviatesk/JET.jl/compare/v0.13.4...v0.13.5
 [0.13.4]: https://github.com/aviatesk/JET.jl/compare/v0.13.3...v0.13.4
 [0.13.3]: https://github.com/aviatesk/JET.jl/compare/v0.13.2...v0.13.3
 [0.13.2]: https://github.com/aviatesk/JET.jl/compare/v0.13.1...v0.13.2
@@ -68,6 +69,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- links end -->
 
 ## [Unreleased]
+
+### Fixed
+
+- Fixed the messages of syntax error reports repeating `syntax: ` on Julia 1.15,
+  e.g. `Syntax error: syntax: function argument name not unique`.
+
+## [0.13.5]
+
+### Changed
+
+- Updated JET for Julia runtimes where JuliaLowering is enabled, as it is by
+  default on Julia 1.15.
+
+### Fixed
+
+- Fixed reports in code passed to a macro being located at the macro call,
+  e.g. in a `@testset` body on Julia 1.15, or in a `@time begin ... end` block
+  on all supported Julia versions. Such reports are now located at the line of
+  the code.
+
+- Fixed `report_opt` not reporting runtime dispatches in code passed to a macro,
+  on Julia 1.15 for any macro, and on earlier Julia versions for a macro defined
+  in another file such as `@time`. Runtime dispatches in the code that such a
+  macro generates itself are still not reported.
 
 ## [0.13.4]
 

@@ -1,4 +1,4 @@
-version = "0.12.3"
+version = "0.12.4"
 name = "JuliaInterpreter"
 authors = ["Tim Holy <tim.holy@gmail.com>", "Kristoffer Carlsson <kcarlsson89@gmail.com>", "Shuhei Kadowaki <aviatesk@gmail.com>", "and contributors"]
 uuid = "87c368a4-672f-5de1-91ff-3cc7fc652fab"
@@ -7,15 +7,18 @@ uuid = "87c368a4-672f-5de1-91ff-3cc7fc652fab"
 CodeTracking = "29b28462-3302-58bb-873a-3f58224955cc"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 InteractiveUtils = "b77e0a4c-d291-57a0-90e8-8db25a27a240"
+PrecompileTools = "32931bc0-5014-5544-84d5-53636ff9f6c5"
 
 [sources.CodeTracking]
-subdir = "vendor/CodeTracking"
-rev = "0342be0571d8537857533bda9fec7545c0c7d39b"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../CodeTracking"
+
+[sources.PrecompileTools]
+path = "../PrecompileTools"
 
 [compat]
 julia = "1.10"
 CodeTracking = "2, 3"
+PrecompileTools = "1.2.1"
 
 [workspace]
 projects = ["docs", "test"]

@@ -699,10 +699,8 @@ count_label(n::Int, singular::AbstractString, plural::AbstractString = singular 
 # would be interleaved with the source context lines. Show only the first line inline
 # and print the remaining lines as a separate block after the highlighted snippet.
 function split_diagnostic_message(message::String)
-    nl = findfirst('\n', message)
-    nl === nothing && return message, nothing
-    summary = message[1:prevind(message, nl)]
-    details = strip(message[nl:end], '\n')
+    summary = get_message_summary(message)
+    details = strip(message[ncodeunits(summary)+1:end], '\n')
     isempty(details) && return summary, nothing
     return summary, String(details)
 end

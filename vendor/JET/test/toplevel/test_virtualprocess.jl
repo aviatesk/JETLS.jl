@@ -183,6 +183,28 @@ end
         @test JET.to_module_usage(get_lowered_module_usage(ex)) == ex
     end
 end
+
+@static if isdefinedglobal(Base, :JuliaLowering)
+function get_jl_lowered_module_usage(ex::Expr)
+    lwr = Base.JuliaLowering.core_lowering_hook(
+        @__MODULE__, ex, Base.get_world_counter(), false, LineNumberNode(1, :none))[1]
+    @assert JET.isexpr(lwr, :thunk)
+    src = only(lwr.args)::Core.CodeInfo
+    return only(filter(JET.is_lowered_module_usage, src.code))::Expr
+end
+@testset "to_module_usage with JuliaLowering" begin
+    for ex in (:(using SomeModule),
+               :(import SomeModule),
+               :(using SomeModule: bar, foo),
+               :(import SomeModule: bar, foo),
+               :(using SomeModule: foo as baz),
+               :(import SomeModule as SM),
+               Expr(:export, :foo, :bar),
+               Expr(:public, :foo))
+        @test JET.to_module_usage(get_jl_lowered_module_usage(ex)) == ex
+    end
+end
+end
 end
 
 @testset "test to_simple_module_usages" begin
@@ -903,6 +925,51 @@ end
         @test isnothing(res.res.toplevel_error_report)
         @test isempty(res.res.inference_error_reports)
     end
+
+    # the methods that such code defines are analyzed, also in a module and in the files it
+    # includes, which JuliaLowering evaluates through `at_eval_hook`
+    let res = @analyze_toplevel analyze_from_definitions=true begin
+            macro define(ex)
+                return esc(Expr(:toplevel, ex))
+            end
+            if true
+                @define f(x::Int) = x + "a"
+            end
+        end
+        @test isnothing(res.res.toplevel_error_report)
+        @test only(res.res.inference_error_reports) isa MethodErrorReport
+    end
+    let res = @analyze_toplevel analyze_from_definitions=true begin
+            macro define(ex)
+                return esc(Expr(:toplevel, ex))
+            end
+            if true
+                @define module Defined
+                g(x::Int) = x + "a"
+                end
+            end
+        end
+        @test isnothing(res.res.toplevel_error_report)
+        @test only(res.res.inference_error_reports) isa MethodErrorReport
+    end
+    mktempdir() do dir
+        main = joinpath(dir, "main.jl")
+        child = joinpath(dir, "child.jl")
+        write(child, "h(x::Int) = x + \"a\"\n")
+        res = report_text("""
+            macro define(ex)
+                return esc(Expr(:toplevel, ex))
+            end
+            if true
+                @define module Including
+                include("child.jl")
+                end
+            end
+            """, main; analyze_from_definitions=true)
+        @test isnothing(res.res.toplevel_error_report)
+        @test child in JET.included_files(res.res)
+        @test only(res.res.inference_error_reports) isa MethodErrorReport
+    end
 end
 
 # aviatesk/JETLS.jl#1075
@@ -976,6 +1043,15 @@ end
 
         @test !isnothing(res.res.toplevel_error_report)
         @test res.res.toplevel_error_report isa LoweringErrorReport
+    end
+
+    # The report prints the message after `Syntax error: `, without the `syntax: ` that the
+    # messages of JuliaLowering start with.
+    let res = report_text("f(x, x) = x")
+        report = res.res.toplevel_error_report
+        @test report isa LoweringErrorReport
+        @test occursin("function argument name not unique", report.err)
+        @test !startswith(report.err, "syntax: ")
     end
 end
 

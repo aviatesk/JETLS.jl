@@ -2491,14 +2491,14 @@ function var"@wrapped_static"(ctx::BS.MacroContext, ex::SyntaxTree)
     src = BS.sourceref(mc)
     sc = BS.SyntaxContext(nothing, nothing, BS.edition(mc), false)
     return JL.@ast(ctx, mc, [:macrocall(src; context=sc)
-        "@static"::identifier mc[2] ex])
+        "@static"::identifier ex])
 end
 function var"@generated_static"(ctx::BS.MacroContext)
     mc = ctx.macrocall::SyntaxTree
     sc = BS.SyntaxContext(nothing, nothing, BS.edition(mc), false)
     src = SyntaxTree(:tombstone, nothing, nothing, BS.sourceref(mc), sc)
     return JL.@ast(ctx, src, [:macrocall
-        "@static"::identifier mc[2]
+        "@static"::identifier
         [:?
             "STATIC_COND_FLAG"::identifier
             true::value
@@ -2582,7 +2582,7 @@ end
         # layer, but legacy `@static` still evaluates it in the caller module.
         let code = "@generated_static"
             st1 = jlexpand(static_caller_module, code; recursive=false)
-            cond = st1[3][1]
+            cond = st1[2][1]
             sc = cond.context::BS.SyntaxContext
             @test BS.syntax_module(cond) === static_macro_module
             @test BS.base_layer(sc).mod === static_caller_module

@@ -578,6 +578,7 @@ function resolve_analysis_request(server::Server, request::AnalysisRequest)
     end
     cache_unincluded_files!(server.state, request, analysis_result, prev_result)
     mark_analyzed_generation!(manager, request)
+    update_lowering_undef_globals!(server, analysis_result)
     request.notify_diagnostics && notify_diagnostics!(server)
     notify_pruned_uris!(server, request, pruned_uris)
     # Top-level errors can skip signature analysis and its intermediate context refresh.
@@ -637,6 +638,20 @@ function has_any_parse_errors(server::Server, execution::AnalysisExecution)
             get_saved_file_info(server.state, uri)) return false
         return JS.any_error(parsed_stream)
     end
+end
+
+# Analysis of a file with parse errors lowers the code recovered from them, which may fail
+# with a syntax error. JETLS/live reports the parse errors, so this one is not reported.
+function is_parse_error_recovery_report(interp::LSInterpreter, @nospecialize(report))
+    report isa JET.LoweringErrorReport && !isdefined(report, :st) || return false
+    isassigned(interp.current_node) || return false
+    return contains_error_node(interp.current_node[])
+end
+
+function contains_error_node(node::JS.SyntaxNode)
+    JS.is_error(JS.kind(node)) && return true
+    JS.is_leaf(node) && return false
+    return any(contains_error_node, JS.children(node))
 end
 
 function current_analysis_result(manager::AnalysisManager, request::AnalysisRequest)
@@ -1081,7 +1096,9 @@ function new_analysis_result(
         toplevel_warning_reports_to_diagnostics!(uri2diagnostics, interp.warning_reports, interp.server, postprocessor)
         jet_result_to_diagnostics!(uri2diagnostics, result, result_world, postprocessor;
             markdown_rendering = supports(interp.server, :textDocument, :diagnostic, :markupMessageSupport),
-            displaysize = interp.server.state.cli_mode ? cli_message_displaysize() : nothing)
+            displaysize = interp.server.state.cli_mode ? cli_message_displaysize() : nothing,
+            ignore_toplevel_error_report = is_parse_error_recovery_report(
+                interp, result.res.toplevel_error_report))
         uri2diagnostics
     end
 
@@ -1388,7 +1405,7 @@ function collect_module_range_infos!(
             collect_module_range_infos!(module_range_infos, st0[i], context_module, world)
         end
     elseif is_doc0_any(st0)
-        for i = 3:JS.numchildren(st0)
+        for i = 2:JS.numchildren(st0)
             # the docstring of a module is evaluated within the module
             collect_module_range_infos!(module_range_infos, st0[i], context_module, world; range_st0 = st0)
         end

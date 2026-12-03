@@ -533,7 +533,7 @@ function strip_interpolated_literal(
     )
     resolver = MacroResolver(context_module, world)
     is_cmd = @something _interpolated_literal_kind(resolver, st0) return nothing
-    text = st0[3]
+    text = st0[2]
     '$' in text.value::String || return st0
     lit = InterpolatedLiteral(text, is_cmd, st0.context)
     return @something _strip_literal(st0, lit, resolver) st0
@@ -542,8 +542,8 @@ end
 # Whether `st0` is a cmd literal (`true`) or a `lazy"..."` string (`false`), or `nothing`
 # if it is neither
 function _interpolated_literal_kind(resolver::MacroResolver, st0::SyntaxTree)
-    (JS.head(st0) === :macrocall && JS.numchildren(st0) ≥ 3) || return nothing
-    text = st0[3]
+    (JS.head(st0) === :macrocall && JS.numchildren(st0) ≥ 2) || return nothing
+    text = st0[2]
     (JS.head(text) === :value && text.value isa String) || return nothing
     is_cmd0(st0) && return true
     (; context_module, world) = resolver
@@ -743,10 +743,8 @@ function _copy_with_source(
     srcref = _literal_source(lit, JS.first_byte(node), JS.last_byte(node))
     (; context) = lit
     if JS.is_leaf(node)
-        # The parser locates a macro call in the value rather than in the source file
-        val = node.value isa LineNumberNode ? BS.first_linenode(srcref) : node.value
         # `adopt_scope` would keep the `unexpanded` of the scope-less parse context
-        return BS.@mknode(node; value=val, source=srcref, context)
+        return BS.@mknode(node; source=srcref, context)
     end
     children = SyntaxList()
     for child in JS.children(node)
@@ -755,11 +753,11 @@ function _copy_with_source(
     copied = BS.@mknode(node; source=srcref, children, context)
     strip === nothing && return copied
     is_cmd = @something _interpolated_literal_kind(strip, node) return copied
-    nested = node[3]
+    nested = node[2]
     nested_value = nested.value::String
     '$' in nested_value || return copied
     nested_map = _nested_source_map(nested, lit, is_cmd)
-    nested_lit = InterpolatedLiteral(copied[3], nested_value, nested_map, is_cmd, context)
+    nested_lit = InterpolatedLiteral(copied[2], nested_value, nested_map, is_cmd, context)
     return @something _strip_literal(copied, nested_lit, strip) copied
 end
 
@@ -965,7 +963,7 @@ function _doc_lookup_signature(
         return JL.@ast(ctx, src, [:where sig tvars...])
     elseif (k === :call || k === :macrocall) && JS.numchildren(ex) ≥ 1
         types = SyntaxTree[]
-        for i = (k === :macrocall ? 3 : 2):JS.numchildren(ex)
+        for i = 2:JS.numchildren(ex)
             arg = ex[i]
             JS.head(arg) === :parameters && continue
             argtype = _doc_lookup_argtype(ctx, src, arg)
@@ -1754,7 +1752,7 @@ function _kwdef_extract_name(st::SyntaxTree)
                JS.numchildren(st) >= 1
             st = st[1]
         elseif _kwdef_is_atomic_field(st)
-            st = st[3]
+            st = st[2]
         else
             return nothing
         end
@@ -1765,8 +1763,8 @@ end
 # that `Base.@atomic x` or `Base.@atomic x::T` expands to. The macro name is resolved as
 # JuliaLowering does, in the module of its scope layer and in the expansion world.
 function _kwdef_is_atomic_field(st::SyntaxTree)
-    (JS.head(st) === :macrocall && JS.numchildren(st) == 3 &&
-        is_atomic_field_declaration(st[3])) || return false
+    (JS.head(st) === :macrocall && JS.numchildren(st) == 2 &&
+        is_atomic_field_declaration(st[2])) || return false
     return is_macrocall_binding0(BS.syntax_module(st[1]), Base.tls_world_age(), st,
         Base, Symbol("@atomic"))
 end
