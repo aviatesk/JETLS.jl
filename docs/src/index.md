@@ -47,13 +47,17 @@ The [`jetls` executable app](@ref cli) is the main entry point for running JETLS
 
 ### [Prerequisites](@id index/server-installation/prerequisites)
 
-JETLS supports [Julia](https://julialang.org/downloads) v1.12.2 through 1.14.x.
+JETLS supports [Julia](https://julialang.org/downloads) v1.12.2 through 1.13.x.
+Until Julia 1.14 is released, JETLS supports it on a best-effort basis, and
+only its latest prerelease at the time of each JETLS release; earlier 1.14
+prereleases are not supported.
 It also runs on Julia 1.15 nightly builds, but may break at any time as Julia
 changes. It does not support Julia 1.12.1 or earlier.
 
 ### [Installing the `jetls` executable](@id index/server-installation/install)
 
-Install it with (make sure your `julia` command runs v1.12.2 through v1.14.x):
+Install it with (make sure your `julia` command runs one of the Julia versions
+listed in [Prerequisites](@ref index/server-installation/prerequisites)):
 ```bash
 julia -e 'using Pkg; Pkg.Apps.add(; url="https://github.com/aviatesk/JETLS.jl", rev="release")'
 ```
@@ -98,6 +102,9 @@ is properly added to your `PATH`.
     ```bash
     julia +1.14+opt -e 'using Pkg; Pkg.Apps.add(; url="https://github.com/aviatesk/JETLS.jl", rev="release")'
     ```
+    Until Julia 1.14 is released, JETLS supports only its latest prerelease
+    (see [Prerequisites](@ref index/server-installation/prerequisites)), so
+    run `juliaup update` first to bring the channel to it.
 
 ## [Editor setup](@id index/editor-setup)
 
