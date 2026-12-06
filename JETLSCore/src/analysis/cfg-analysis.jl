@@ -597,47 +597,31 @@ function linearize_cfg_events!(
         end
 
     elseif k == :if || k == :elseif
-        # if cond then_branch [else_branch]
-        cond = ex3[1]
-        end_label = cfg_make_label!(lin)
-        else_label = cfg_make_label!(lin)
+        else_branch = JS.numchildren(ex3) >= 3 ? ex3[3] : nothing
+        linearize_if!(lin, ctx3, ex3[1], ex3[2], else_branch, candidates, allow_noreturn_optimization)
 
-        linearize_cond_branch!(lin, ctx3, cond, else_label, candidates, allow_noreturn_optimization)
-
-        # Special case: if the condition implies @isdefined(var), the var is
-        # definitely defined on that branch. This handles direct
-        # `if @isdefined(var)`, `if ... && @isdefined(var)`, and negated
-        # conditions like `if !(@isdefined(var)); ...; else ...`.
-        undef_emit_isdefined_hints!(lin, ctx3, cond, candidates, true)
-
-        undef_emit_cond_implied_hints!(lin, cond, candidates)
-
-        cond_vars = JL.IdTag[]
-        all_bindings = undef_cond_binding_ids!(cond_vars, cond)
-        cond_key = (all_bindings && !isempty(cond_vars)) ? Set{JL.IdTag}(cond_vars) : nothing
-
-        isnothing(cond_key) || push!(lin.active_cond_vars, cond_key)
-        let saved = undef_save_cond_implied(lin)
-            linearize_cfg_events!(lin, ctx3, ex3[2], candidates, allow_noreturn_optimization)
-            undef_restore_cond_implied!(lin, saved; lift_with=cond_key)
-        end
-        isnothing(cond_key) || pop!(lin.active_cond_vars)
-
-        # Record implications AFTER restore so they live in the outer scope.
-        undef_record_cond_implies!(lin, cond_key, undef_collect_branch_direct_assigns(ex3[2], candidates))
-
-        cfg_emit_goto!(lin, end_label)
-
-        cfg_emit_label!(lin, else_label)
-        undef_emit_isdefined_hints!(lin, ctx3, cond, candidates, false)
-        let saved = undef_save_cond_implied(lin)
-            if JS.numchildren(ex3) >= 3
-                linearize_cfg_events!(lin, ctx3, ex3[3], candidates, allow_noreturn_optimization)
+    elseif k == :&& || k == :||
+        # `a && b && c` runs as `if a && b; c; else false; end` and `a || b || c` as
+        # `if a || b; true; else c; end`.
+        ex3 = JL.flatten_ex(ex3)
+        n = JS.numchildren(ex3)
+        if n == 1
+            linearize_cfg_events!(lin, ctx3, ex3[1], candidates, allow_noreturn_optimization)
+        elseif n > 1
+            # An `&&`/`||` of this kind, so that `linearize_cond_branch!` evaluates an
+            # operand of the other kind, or a block ending in one, as a value.
+            x1 = ex3[1]
+            if JS.head(x1) == :block && JS.numchildren(x1) >= 1
+                x1 = x1[end]
             end
-            undef_restore_cond_implied!(lin, saved)
+            cond = n == 2 && JS.head(x1) ∉ (:&&, :||) ? ex3[1] :
+                BS.@mknode(ex3; children=collect(ex3[1:end-1]))
+            if k == :&&
+                linearize_if!(lin, ctx3, cond, ex3[end], nothing, candidates, allow_noreturn_optimization)
+            else
+                linearize_if!(lin, ctx3, cond, nothing, ex3[end], candidates, allow_noreturn_optimization)
+            end
         end
-
-        cfg_emit_label!(lin, end_label)
 
     elseif k == :_while
         top_label = cfg_make_label!(lin)
@@ -837,6 +821,56 @@ function linearize_cfg_events!(
     end
 end
 
+function linearize_if!(
+        lin::EventLinearizer, ctx3::JL.VariableAnalysisContext, cond::SyntaxTree,
+        then_branch::Union{Nothing,SyntaxTree}, else_branch::Union{Nothing,SyntaxTree},
+        candidates::Set{JL.IdTag}, allow_noreturn_optimization::Vector{Symbol}
+    )
+    end_label = cfg_make_label!(lin)
+    else_label = cfg_make_label!(lin)
+
+    linearize_cond_branch!(lin, ctx3, cond, else_label, candidates, allow_noreturn_optimization)
+
+    # Special case: if the condition implies @isdefined(var), the var is
+    # definitely defined on that branch. This handles direct
+    # `if @isdefined(var)`, `if ... && @isdefined(var)`, and negated
+    # conditions like `if !(@isdefined(var)); ...; else ...`.
+    undef_emit_isdefined_hints!(lin, ctx3, cond, candidates, true)
+
+    undef_emit_cond_implied_hints!(lin, cond, candidates)
+
+    cond_vars = JL.IdTag[]
+    all_bindings = undef_cond_binding_ids!(cond_vars, cond)
+    cond_key = (all_bindings && !isempty(cond_vars)) ? Set{JL.IdTag}(cond_vars) : nothing
+
+    isnothing(cond_key) || push!(lin.active_cond_vars, cond_key)
+    let saved = undef_save_cond_implied(lin)
+        if !isnothing(then_branch)
+            linearize_cfg_events!(lin, ctx3, then_branch, candidates, allow_noreturn_optimization)
+        end
+        undef_restore_cond_implied!(lin, saved; lift_with=cond_key)
+    end
+    isnothing(cond_key) || pop!(lin.active_cond_vars)
+
+    # Record implications AFTER restore so they live in the outer scope.
+    if !isnothing(then_branch)
+        undef_record_cond_implies!(lin, cond_key, undef_collect_branch_direct_assigns(then_branch, candidates))
+    end
+
+    cfg_emit_goto!(lin, end_label)
+
+    cfg_emit_label!(lin, else_label)
+    undef_emit_isdefined_hints!(lin, ctx3, cond, candidates, false)
+    let saved = undef_save_cond_implied(lin)
+        if !isnothing(else_branch)
+            linearize_cfg_events!(lin, ctx3, else_branch, candidates, allow_noreturn_optimization)
+        end
+        undef_restore_cond_implied!(lin, saved)
+    end
+
+    cfg_emit_label!(lin, end_label)
+end
+
 # Linearize a direct child `st` of a `:block`, recording it as a "statement" tagged with both
 # the block where execution would arrive at it (before) and the block execution leaves it
 # in (after). Used by reachability-based unreachable analysis: a statement is reachable iff
@@ -883,13 +917,14 @@ function linearize_cond_branch!(
             lin, ctx3, cond[end], false_label, candidates, allow_noreturn_optimization)
         push!(lin.statement_blocks, StatementRecord(before_block, lin.current_block, cond[end]))
     elseif k == :&&
-        for operand in JS.children(cond)
+        for operand in JS.children(JL.flatten_ex(cond))
             linearize_cfg_events!(lin, ctx3, operand, candidates, allow_noreturn_optimization)
             cfg_emit_exception_edge!(lin) # as between statements
             cfg_emit_gotoifnot!(lin, false_label)
             undef_emit_isdefined_hints!(lin, ctx3, operand, candidates, true)
         end
     elseif k == :||
+        cond = JL.flatten_ex(cond)
         true_label = cfg_make_label!(lin)
         for (i, operand) in enumerate(JS.children(cond))
             linearize_cfg_events!(lin, ctx3, operand, candidates, allow_noreturn_optimization)
@@ -906,6 +941,7 @@ function linearize_cond_branch!(
                 undef_emit_isdefined_hints!(lin, ctx3, operand, candidates, true)
             end
         end
+        JS.numchildren(cond) == 0 && cfg_emit_goto!(lin, false_label)
         cfg_emit_label!(lin, true_label)
     else
         linearize_cfg_events!(lin, ctx3, cond, candidates, allow_noreturn_optimization)
