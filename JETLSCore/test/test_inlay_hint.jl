@@ -1289,7 +1289,7 @@ end
             expected = """
                 let x = rand()::Float64
                     r = (0 < x::Float64 < 1)::Bool
-                    if (r::Bool && rand(Bool)::Bool)::Bool || rand(Bool)::Bool
+                    if (r::Bool && rand(Bool)::Bool) || rand(Bool)::Bool
                         println(r::Bool)::Nothing
                     end::Nothing
                 end

@@ -475,6 +475,123 @@ end
     @test status["y"] === false
 end
 
+@testset "short-circuit outside a condition" begin
+    # `f(false)` skips the assignment.
+    status = get_undef_status("""
+    function f(c)
+        local y
+        c && (y = 1)
+        return y
+    end
+    """)
+    @test status["y"] === nothing
+
+    # `f(true)` skips the assignment.
+    status = get_undef_status("""
+    function f(c)
+        local y
+        c || (y = 1)
+        return y
+    end
+    """)
+    @test status["y"] === nothing
+
+    # The assignment is correlated with the operands before it.
+    status = get_undef_status("""
+    function f(c::Bool)
+        local y
+        c && (y = 1)
+        if c
+            return y
+        end
+    end
+    """)
+    @test status["y"] === false
+
+    status = get_undef_status("""
+    function f(a::Bool, b::Bool)
+        local y
+        a && b && (y = 1)
+        if a && b
+            return y
+        end
+    end
+    """)
+    @test status["y"] === false
+
+    # An `&&` operand of `||` in a condition is correlated likewise.
+    status = get_undef_status("""
+    function f(enabled::Bool, fallback::Bool)
+        local limit
+        enabled && (limit = 10)
+        if (enabled && limit > 0) || fallback
+            return 1
+        end
+    end
+    """)
+    @test status["limit"] === false
+
+    status = get_undef_status("""
+    function f(enabled::Bool, fallback::Bool)
+        local limit
+        enabled && (limit = 10)
+        return (enabled && limit > 0) || fallback
+    end
+    """)
+    @test status["limit"] === false
+
+    status = get_undef_status("""
+    function f(enabled::Bool, xs)
+        local limit
+        enabled && (limit = 10)
+        for x in xs
+            begin
+                score = abs(x)
+                enabled && score > limit
+            end || continue
+            println(x)
+        end
+    end
+    """)
+    @test status["limit"] === false
+
+    status = get_undef_status("""
+    function f(enabled::Bool)
+        local x
+        enabled && (x = 1)
+        begin enabled end || (x = 2)
+        return x
+    end
+    """)
+    @test status["x"] === false
+
+    # `f(false, true, true, g)` returns `started` without assigning it.
+    status = get_undef_status("""
+    function f(use_cache::Bool, trace::Bool, fallback::Bool, lookup)
+        if (use_cache && begin
+                trace && (started = time())
+                lookup()
+            end) || fallback
+            trace && return started
+        end
+    end
+    """)
+    @test status["started"] === nothing
+
+    status = get_undef_status("""
+    function f(use_cache::Bool, trace::Bool, fallback::Bool, lookup)
+        ok = (use_cache && begin
+                trace && (started = time())
+                lookup()
+            end) || fallback
+        if ok && trace
+            return started
+        end
+    end
+    """)
+    @test status["started"] === nothing
+end
+
 @testset "correlated conditions" begin
     # Simple variable condition: `if x` assigns y, later `if x` uses y
     let status = get_undef_status("""
@@ -2305,6 +2422,24 @@ end
     end
     """)
     @test !haskey(ds, "z")
+
+    ds = get_dead_stores("""
+    function f(x::Bool)
+        z = "initial"
+        x && (z = "updated")
+        println(z)
+    end
+    """)
+    @test !haskey(ds, "z")
+
+    ds = get_dead_stores("""
+    function f(x::Bool)
+        z = "initial"
+        x || (z = "updated")
+        println(z)
+    end
+    """)
+    @test !haskey(ds, "z")
 end
 
 @testset "if-else both assign then use" begin
@@ -2354,6 +2489,19 @@ end
     end
     """)
     @test !haskey(ds, "x")
+
+    # `f(true, () -> false, error, Returns(true))` returns `false`.
+    ds = get_dead_stores("""
+    function f(cached, ping, reconnect, backup)
+        connected = cached
+        try
+            connected = (connected = ping()) || reconnect() || backup()
+        catch
+        end
+        return connected
+    end
+    """)
+    @test !haskey(ds, "connected")
 end
 
 @testset "multiple dead stores" begin
@@ -3082,6 +3230,36 @@ end
         end
         """)
         @test isempty(urs)
+    end
+end
+
+@testset "short-circuit" begin
+    let urs = get_unreachable_statements("""
+        function f(x)
+            x && return 1
+            y = 2
+        end
+        """)
+        @test isempty(urs)
+    end
+    let urs = get_unreachable_statements("""
+        function f(x)
+            x || return 1
+            y = 2
+        end
+        """)
+        @test isempty(urs)
+    end
+    # `@nany 0` expands to an empty `||`, which is false.
+    let urs = get_unreachable_statements("""
+        function f()
+            if Base.Cartesian.@nany 0 d -> true
+                return 0
+            end
+            return 1
+        end
+        """)
+        @test urs == ["return 0"]
     end
 end
 
