@@ -2504,6 +2504,50 @@ end
     @test !haskey(ds, "connected")
 end
 
+@testset "exception after a condition" begin
+    # `f(() -> 1, error)` returns 1.
+    ds = get_dead_stores("""
+    function f(g, h)
+        x = 0
+        try
+            if (x = g()) > h()
+                x = 2
+            else
+                x = 3
+            end
+        catch
+        end
+        return x
+    end
+    """)
+    @test !haskey(ds, "x")
+
+    # `f(true, () -> false, error)` returns `false`.
+    ds = get_dead_stores("""
+    function f(cached, ping, reconnect)
+        connected = cached
+        try
+            connected = (connected = ping()) || reconnect()
+        catch
+        end
+        return connected
+    end
+    """)
+    @test !haskey(ds, "connected")
+
+    ds = get_dead_stores("""
+    function f(cached, ping, reconnect)
+        connected = cached
+        try
+            connected = (connected = ping()) ? true : reconnect()
+        catch
+        end
+        return connected
+    end
+    """)
+    @test !haskey(ds, "connected")
+end
+
 @testset "multiple dead stores" begin
     ds = get_dead_stores("""
     function f()

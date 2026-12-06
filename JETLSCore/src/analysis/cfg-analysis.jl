@@ -945,6 +945,7 @@ function linearize_cond_branch!(
         cfg_emit_label!(lin, true_label)
     else
         linearize_cfg_events!(lin, ctx3, cond, candidates, allow_noreturn_optimization)
+        cfg_emit_exception_edge!(lin) # as between statements
         cfg_emit_gotoifnot!(lin, false_label)
     end
 end
