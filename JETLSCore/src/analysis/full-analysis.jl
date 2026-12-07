@@ -1206,6 +1206,11 @@ function cache_sig_analysis!(workitem::SigWorkItem, result::SigAnalysisResult)
     return nothing
 end
 
+# Since JuliaLang/julia#62359, inference keeps `result.ci` local when the global cache already
+# holds an equivalent `CodeInstance`, and only that published one gets `max_world = typemax(UInt)`.
+published_codeinst(result::CC.InferenceResult) =
+    @static hasfield(CC.InferenceResult, :replacement_ci) ? something(result.replacement_ci, result.ci) : result.ci
+
 struct MethodDefinitionInfo
     file::String
     mod::Module
@@ -1266,7 +1271,7 @@ function (job::ReviseSignatureAnalysisJob)(server::Server)
             reports = JET.get_reports(task_analyzer, result)
             # Cache the result if CodeInstance is available
             if isdefined(result, :ci)
-                cache_sig_analysis!(workitem, SigAnalysisResult(reports, result.ci))
+                cache_sig_analysis!(workitem, SigAnalysisResult(reports, published_codeinst(result)))
             else
                 @static JETLS_DEV_MODE && @warn "Missing CodeInstance for method analysis instance for" siginfo.sig
             end
