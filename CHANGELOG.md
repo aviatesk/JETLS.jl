@@ -451,25 +451,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
-- Added the [`lowering/deprecated-binding`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/lowering/deprecated-binding) diagnostic that reports accesses to global bindings deprecated with `Base.@deprecate_binding` or `Base.deprecate`, both by name and as `Module.name`:
+- Added the [`lowering/deprecated-binding`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/lowering/deprecated-binding) diagnostic that reports accesses to global bindings deprecated with `@deprecate_binding` or `Base.deprecate`, both by name and as `Module.name`:
   ```julia
-  using Shapes # deprecates `Point` with `Base.@deprecate_binding Point Point2D`
+  using Shapes # deprecates `Point` with `@deprecate_binding Point Point2D`
 
   origin() = Point(0, 0) # `Shapes.Point` is deprecated, use Point2D instead.
   ```
   As with the warning Julia prints, a deprecated binding imported explicitly, as with `using Shapes: Point`, is reported at the import rather than at its uses.
   Global completion also lists such bindings after the other candidates and marks them as deprecated, which editors typically render with a strikethrough.
 
-- Added the [`lowering/deprecated-function`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/lowering/deprecated-function) diagnostic that reports uses of functions whose methods are all deprecated with `Base.@deprecate`, both by name and as `Module.name`, with the warning Julia prints when they are called:
+- Added the [`lowering/deprecated-function`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/lowering/deprecated-function) diagnostic that reports uses of functions whose methods are all deprecated with `@deprecate`, both by name and as `Module.name`, with the warning Julia prints when they are called:
   ```julia
-  using Geometry # deprecates `distance` with `Base.@deprecate distance(p, q) euclidean(p, q)`
+  using Geometry # deprecates `distance` with `@deprecate distance(p, q) euclidean(p, q)`
 
   nearest(p, points) = argmin(q -> distance(p, q), points) # `distance(p, q)` is deprecated, use `euclidean(p, q)` instead.
   ```
   Unlike deprecated bindings, such functions are reported at their uses even when imported explicitly, since Julia warns when they are called. Functions with only some of their methods deprecated are reported by `inference/deprecated-call` instead.
   Global completion also lists such functions after the other candidates and marks them as deprecated.
 
-- Added the [`inference/deprecated-call`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/inference/deprecated-call) diagnostic that reports calls to methods deprecated with `Base.@deprecate`, with the warning Julia prints when they are called. It covers functions with only some of their methods deprecated, using the inferred types of the arguments:
+- Added the [`inference/deprecated-call`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/inference/deprecated-call) diagnostic that reports calls to methods deprecated with `@deprecate`, with the warning Julia prints when they are called. It covers functions with only some of their methods deprecated, using the inferred types of the arguments:
   ```julia
   unit(i::CartesianIndex) = one(i) # `one(i::CartesianIndex)` is deprecated, use `oneunit(i)` instead.
   ```

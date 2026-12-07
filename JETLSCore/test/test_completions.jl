@@ -948,11 +948,11 @@ export new_func, new_value
 const new_value = 1
 Base.@deprecate_binding old_value new_value
 new_func(x) = x
-Base.@deprecate old_func(x) new_func(x)
+@deprecate old_func(x) new_func(x)
 partial_func(x::String) = x
-Base.@deprecate partial_func(x::Int) new_func(x)
+@deprecate partial_func(x::Int) new_func(x)
 default_func(x::String) = x
-Base.@deprecate default_func(x::Int, y = 1) new_func(x)
+@deprecate default_func(x::Int, y = 1) new_func(x)
 end
 
 module completion_deprecated_user

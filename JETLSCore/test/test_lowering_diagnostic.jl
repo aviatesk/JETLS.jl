@@ -2141,13 +2141,13 @@ end
 
 module TestDeprecatedFunctionOwner
 new_func(x) = x
-Base.@deprecate old_func(x) new_func(x)
-Base.@deprecate renamed_func new_func
-Base.@deprecate partial_func(x::Int) new_func(x)
+@deprecate old_func(x) new_func(x)
+@deprecate renamed_func new_func
+@deprecate partial_func(x::Int) new_func(x)
 partial_func(x::String) = x
-Base.@deprecate multi_func(x::Int) new_func(x)
-Base.@deprecate multi_func(x::String) new_func(x)
-Base.@deprecate default_func(x, y = 1; z = 2) new_func(x)
+@deprecate multi_func(x::Int) new_func(x)
+@deprecate multi_func(x::String) new_func(x)
+@deprecate default_func(x, y = 1; z = 2) new_func(x)
 export conditional_func, noinline_func
 @noinline noinline_func(x) = x
 @noinline function conditional_func(x; old::Bool = false)

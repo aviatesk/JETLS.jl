@@ -2421,19 +2421,19 @@ end
 module DeprecatedCallTarget
 new_func(x) = x
 partial_func(x::Int) = x
-Base.@deprecate partial_func(x::String) new_func(x)
+@deprecate partial_func(x::String) new_func(x)
 kw_func(x::String) = x
-Base.@deprecate kw_func(x::Int; k = 1) new_func(x)
-Base.@deprecate all_func(x) new_func(x)
+@deprecate kw_func(x::Int; k = 1) new_func(x)
+@deprecate all_func(x) new_func(x)
 get_all_func() = all_func
 get_catch_stack() = Base.catch_stack
 default_func(x::String) = x
-Base.@deprecate default_func(x::Int, y = 1) new_func(x)
+@deprecate default_func(x::Int, y = 1) new_func(x)
 abstract type Shape end
 struct Circle <: Shape end
 struct Square <: Shape end
 shape_func(::Circle) = 1
-Base.@deprecate shape_func(s::Square) new_func(s)
+@deprecate shape_func(s::Square) new_func(s)
 end
 
 module DeprecatedCallExternal

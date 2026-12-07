@@ -620,7 +620,7 @@ Running the example above as a file produces:
 **Default severity**: `Information`
 
 Reported when code accesses a global binding deprecated with
-`Base.@deprecate_binding` or `Base.deprecate`, either by name or as
+`@deprecate_binding` or `Base.deprecate`, either by name or as
 `Module.name`. The message includes the replacement suggested by
 `@deprecate_binding`.
 
@@ -638,7 +638,7 @@ struct Point2D
     y::Float64
 end
 
-Base.@deprecate_binding Point Point2D
+@deprecate_binding Point Point2D
 
 end
 ```
@@ -686,7 +686,7 @@ bindings.
 **Default severity**: `Information`
 
 Reported when code uses a function whose methods are all deprecated with
-`Base.@deprecate`, either by name or as `Module.name`. The message is the
+`@deprecate`, either by name or as `Module.name`. The message is the
 deprecation warning that Julia prints when the function is called, which
 includes the suggested replacement.
 
@@ -701,7 +701,7 @@ export euclidean
 
 euclidean(p, q) = sqrt(sum(abs2, p .- q))
 
-Base.@deprecate distance(p, q) euclidean(p, q)
+@deprecate distance(p, q) euclidean(p, q)
 
 end
 ```
@@ -2134,7 +2134,7 @@ Test sets that specify `failfast=false` and test sets of a custom type, e.g.
 
 **Default severity:** `Information`
 
-Calls to methods deprecated with `Base.@deprecate`. The message is the
+Calls to methods deprecated with `@deprecate`. The message is the
 deprecation warning that Julia prints when the method is called, which includes
 the suggested replacement. This covers functions with only some of their
 methods deprecated, since the inferred types of the arguments tell which
@@ -2164,7 +2164,7 @@ struct Circle <: Shape end
 struct Square <: Shape end
 area(::Circle) = 1.0
 area_of_square(::Square) = 1.0
-Base.@deprecate area(s::Square) area_of_square(s)
+@deprecate area(s::Square) area_of_square(s)
 
 total_area(s::Shape) = area(s)
 ```
