@@ -1039,7 +1039,7 @@ end
 struct ImportInfo
     uri::URI
     name_range::Range
-    delete_range::Range
+    delete_range::Union{Nothing,Range}
     import_kind::Symbol
 end
 # Undef-global candidate emitted by the per-file phase (with fresh `ctx3`),
