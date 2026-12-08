@@ -131,8 +131,10 @@ Test execution is separate and runs only when you trigger it. Configuration
 checks are separate as well and only concern the configuration file.
 
 Parsing and lowering (the live stages) report byte-precise source ranges, and
-configuration checks report at the keys they concern. Code loading, type
-inference, and test execution report at line granularity.
+configuration checks report at the keys they concern. Type inference reports
+byte-precise source ranges on Julia 1.14 and later, apart from most code within
+macro calls, and line granularity otherwise. Code loading and test execution
+report at line granularity.
 
 ###### [Parsing (`syntax/*`)](@id diagnostic/stage/syntax)
 
@@ -1748,8 +1750,10 @@ include("generated.jl")
 
 ### [Inference diagnostic (`inference/*`)](@id diagnostic/reference/inference)
 
-Inference diagnostics come from JET.jl's type inference during full analysis,
-at line granularity (see [Type inference](@ref diagnostic/stage/inference)).
+Inference diagnostics come from JET.jl's type inference during full analysis.
+On Julia 1.14 and later, they cover the code they report, apart from most code
+within macro calls, and otherwise the whole line (see
+[Type inference](@ref diagnostic/stage/inference)).
 
 Each corresponds to a concrete Julia runtime error that JET detects statically,
 before the code runs:
@@ -1887,7 +1891,7 @@ signature instead of the argument types:
 ```@diagnostics; codes = ["inference/method-error"]
 double(x::Int) = 2x
 
-invoke_double(x::Int) = @invoke double(x::Integer)
+invoke_double(x::Int) = invoke(double, Tuple{Integer}, x)
 ```
 
 #### [Undefined keyword (`inference/undef-keyword`)](@id diagnostic/reference/inference/undef-keyword)
@@ -1946,13 +1950,9 @@ the method and raises a `TypeError` at runtime.
 Examples:
 
 ```@diagnostics; codes = ["inference/type-error/invoke"]
-invoke_sin(x::Float64) = invoke(sin, Float64, x)
-```
+invoke_sin1(x::Float64) = invoke(sin, Float64, x)
 
-```@diagnostics; codes = ["inference/type-error/invoke"]
-double(x::Int) = 2x
-
-invoke_double(x::Float64) = @invoke double(x::Int)
+invoke_sin2(x::Float64) = invoke(sin, Tuple{Int}, x)
 ```
 
 This is only reported when inference can prove that the call fails, e.g. not

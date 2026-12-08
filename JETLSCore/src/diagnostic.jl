@@ -293,11 +293,9 @@ stackframe_filename(file::AbstractString) = chopprefix(file, "." * Base.Filesyst
 is_unknown_file(file::Symbol) = file === :none || file === Symbol("")
 is_unknown_file(filename::AbstractString) = filename == "none" || isempty(filename)
 
-function jet_frame_to_location(frame)
-    is_unknown_file(frame.file) && return nothing
-    return Location(;
-        uri = something(jet_frame_to_uri(frame)),
-        range = jet_frame_to_range(frame))
+function jet_frame_to_location(frame, file_info = Returns(nothing))
+    uri = @something jet_frame_to_uri(frame) return nothing
+    return Location(; uri, range = jet_frame_to_range(frame, file_info))
 end
 
 function jet_frame_to_uri(frame)
@@ -305,8 +303,25 @@ function jet_frame_to_uri(frame)
     return to_valid_uri(String(frame.file))
 end
 
-function jet_frame_to_range(frame)
+"""
+    jet_frame_to_range(frame::JET.VirtualFrame, file_info = Returns(nothing)) -> Range
+
+Return the range of the code that `frame` locates: the byte range of the code when `frame`
+records it and `file_info(uri)` returns the file info of the analyzed text of `frame.file`,
+or the whole line otherwise.
+"""
+function jet_frame_to_range(frame, file_info = Returns(nothing))
     line = JET.fixed_line_number(frame)
+    span = frame.span
+    if line == frame.line && span !== nothing
+        uri = jet_frame_to_uri(frame)
+        fi = uri === nothing ? nothing : file_info(uri)::Union{Nothing,FileInfo,SavedFileInfo}
+        if fi !== nothing
+            range = byte_range_to_range(JET.byte_range(span), fi)
+            # the text of `fi` may have been changed since the analysis
+            range.start.line == line - 1 && return range
+        end
+    end
     return line_range(line)
 end
 
@@ -367,7 +382,8 @@ function jet_result_to_diagnostics!(
         world::UInt, postprocessor::JET.PostProcessor;
         markdown_rendering::Bool = false,
         displaysize::Union{Nothing,Tuple{Int,Int}} = nothing,
-        ignore_toplevel_error_report::Bool = false
+        ignore_toplevel_error_report::Bool = false,
+        file_info = Returns(nothing)
     )
     report = result.res.toplevel_error_report
     if report !== nothing && report.file != "none" && !ignore_toplevel_error_report
@@ -383,7 +399,7 @@ function jet_result_to_diagnostics!(
         push!(uri2diagnostics[uri], diagnostic)
     end
     displayable_reports = collect_displayable_reports(result.res.inference_error_reports, keys(uri2diagnostics))
-    jet_inference_error_reports_to_diagnostics!(uri2diagnostics, displayable_reports, world, postprocessor)
+    jet_inference_error_reports_to_diagnostics!(uri2diagnostics, displayable_reports, world, postprocessor; file_info)
     return uri2diagnostics
 end
 
@@ -608,10 +624,11 @@ end
 
 function jet_inference_error_reports_to_diagnostics!(
         uri2diagnostics::URI2Diagnostics, reports::Vector{JET.InferenceErrorReport},
-        world::UInt, postprocessor::JET.PostProcessor
+        world::UInt, postprocessor::JET.PostProcessor;
+        file_info = Returns(nothing)
     )
     for report in reports
-        diagnostic = jet_inference_error_report_to_diagnostic(report, world, postprocessor)
+        diagnostic = jet_inference_error_report_to_diagnostic(report, world, postprocessor; file_info)
         topframeidx = first(inference_error_report_stack(report))
         topframe = report.vst[topframeidx]
         is_unknown_file(topframe.file) && continue # TODO Figure out why this is necessary
@@ -621,9 +638,20 @@ function jet_inference_error_reports_to_diagnostics!(
     return uri2diagnostics
 end
 
+"""
+    jet_inference_error_report_to_diagnostic(
+            report::JET.InferenceErrorReport, world::UInt, postprocessor::JET.PostProcessor;
+            file_info = Returns(nothing)
+        ) -> Diagnostic
+
+Convert `report` into a diagnostic. `file_info(uri)` returns the file info of the text of
+`uri` that the analysis analyzed, which makes the ranges of the code located with byte
+ranges precise, or `nothing`, which makes them cover the whole lines.
+"""
 function jet_inference_error_report_to_diagnostic(
         @nospecialize(report::JET.InferenceErrorReport),
-        world::UInt, postprocessor::JET.PostProcessor
+        world::UInt, postprocessor::JET.PostProcessor;
+        file_info = Returns(nothing)
     )
     rstack = inference_error_report_stack(report)
     topframe = report.vst[first(rstack)]
@@ -633,7 +661,7 @@ function jet_inference_error_report_to_diagnostic(
     relatedInformation = DiagnosticRelatedInformation[]
     for related_frame in inference_error_report_related_frames(report)
         frame = report.vst[related_frame.idx]
-        location = @something jet_frame_to_location(frame) continue
+        location = @something jet_frame_to_location(frame, file_info) continue
         sig = Base.invoke_in_world(world,
             sprint, JET.print_frame_sig, frame, JET.PrintConfig())::String
         label = related_frame_label(related_frame.kind)
@@ -642,7 +670,7 @@ function jet_inference_error_report_to_diagnostic(
     end
     code = inference_error_report_code(report)
     return Diagnostic(;
-        range = jet_frame_to_range(topframe),
+        range = jet_frame_to_range(topframe, file_info),
         severity = inference_error_report_severity(report),
         message,
         source = DIAGNOSTIC_SOURCE_SAVE,

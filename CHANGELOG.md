@@ -53,6 +53,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 >
 > Note: Path glob patterns use `/` as the separator on all platforms, including Windows; backslashes are not supported as separators.
 
+### Changed
+
+- `inference/*` diagnostics now highlight the code they report, such as the undefined name or the call without a matching method, instead of the whole line, on Julia 1.14 and later.
+  Most code within macro calls is still highlighted line by line.
+
 ## 2026-12-03
 
 - Commit: [`8215fb5`](https://github.com/aviatesk/JETLS.jl/commit/8215fb5)

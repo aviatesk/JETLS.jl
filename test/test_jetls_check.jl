@@ -20,6 +20,9 @@ using JETLSCore.LSP
 const JULIA_CMD = normpath(Sys.BINDIR, "julia")
 const JETLS_DIR = pkgdir(JETLS)
 
+const BYTE_PRECISE_LOCATIONS = isdefined(JETLSCore.CC, :source_location) &&
+    isdefinedglobal(Base, :JuliaLowering) && Core._lower === Base.JuliaLowering.core_lowering_hook
+
 function build_check_args(
         args::Vector{String};
         root::Union{String,Nothing} = nothing,
@@ -718,7 +721,7 @@ end
             @test result.exitcode == 1
             @test occursin("# @ <stdin>:3,12", result.stdout)
             @test !occursin("# @ <stdin>:3,1\n", result.stdout)
-            @test occursin("# @ <stdin>:5,1\n", result.stdout)
+            @test occursin(BYTE_PRECISE_LOCATIONS ? "# @ <stdin>:5,15\n" : "# @ <stdin>:5,1\n", result.stdout)
             @test occursin("inference/undef-global-var", result.stdout)
         end
 
@@ -760,7 +763,7 @@ end
         result = run_jetls_check(["--stdin-filename=src/sub.jl", "-"];
             root=pkgdir, input="sub() = SomePkg.undefined_name\n", skip_analysis=false)
         @test result.exitcode == 1
-        @test occursin("# @ src/sub.jl:1,1", result.stdout)
+        @test occursin(BYTE_PRECISE_LOCATIONS ? "# @ src/sub.jl:1,9" : "# @ src/sub.jl:1,1", result.stdout)
         @test occursin("`SomePkg.undefined_name` is not defined [warn:inference/undef-global-var]", result.stdout)
     end
 end

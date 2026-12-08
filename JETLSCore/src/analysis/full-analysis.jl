@@ -1044,14 +1044,18 @@ function analyze_parsed_if_exist(
         if isnothing(fi)
             return interp, JET.analyze_and_report_text!(interp, "", filename, args...; jetconfigs...)
         else
+            interp.analyzed_texts[uri] = fi
             syntax_node = JS.build_tree(JS.SyntaxNode, fi.parsed_stream; filename)
             return interp, JET.analyze_and_report_expr!(interp, syntax_node, filename, args...; jetconfigs...)
         end
     end
     fi = @something get_saved_file_info(server.state, uri) begin
         filepath = @something uri2filepath(uri) error(lazy"Unsupported URI: $uri")
-        return interp, JET.analyze_and_report_file!(interp, filepath, args...; jetconfigs...)
+        text = read(filepath, String)
+        interp.analyzed_texts[uri] = text
+        return interp, JET.analyze_and_report_text!(interp, text, filepath, args...; jetconfigs...)
     end
+    interp.analyzed_texts[uri] = fi
     filename = uri2filename(uri)
     return interp, JET.analyze_and_report_expr!(interp, fi.syntax_node, filename, args...; jetconfigs...)
 end
@@ -1076,6 +1080,13 @@ function intermediate_analysis_diagnostics(
     return uri2diagnostics
 end
 
+# The file info of the text of `uri` that the analysis read
+function analyzed_file_info!(texts::AbstractDict, state::ServerState, uri::URI)
+    text = get(texts, uri, nothing)
+    text isa String || return text
+    return texts[uri] = FileInfo(0, text, uri2filename(uri), state.encoding)
+end
+
 function new_analysis_result(
         interp::LSInterpreter, result::JET.JETToplevelResult; intermediate::Bool = false
     )
@@ -1094,11 +1105,15 @@ function new_analysis_result(
         uri2diagnostics = URI2Diagnostics(uri => Diagnostic[] for uri in keys(analyzed_file_infos))
         postprocessor = JET.PostProcessor(result.res.actual2virtual)
         toplevel_warning_reports_to_diagnostics!(uri2diagnostics, interp.warning_reports, interp.server, postprocessor)
+        file_info = let state = interp.server.state, infos = analyzed_file_infos, texts = interp.analyzed_texts
+            uri::URI -> haskey(infos, uri) ? analyzed_file_info!(texts, state, uri) : nothing
+        end
         jet_result_to_diagnostics!(uri2diagnostics, result, result_world, postprocessor;
             markdown_rendering = supports(interp.server, :textDocument, :diagnostic, :markupMessageSupport),
             displaysize = interp.server.state.cli_mode ? cli_message_displaysize() : nothing,
             ignore_toplevel_error_report = is_parse_error_recovery_report(
-                interp, result.res.toplevel_error_report))
+                interp, result.res.toplevel_error_report),
+            file_info)
         uri2diagnostics
     end
 
