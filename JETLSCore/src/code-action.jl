@@ -202,10 +202,12 @@ const DELETE_RANGE_TITLES = Dict{Symbol,String}(
     :unused_label     => "Remove unused label",
     :undef_export     => "Remove from export list",
     :undef_public     => "Remove from public list",
+    :undef_import     => "Remove undefined import",
 )
 
-# A typo in an `export`/`public` list is fixed by correcting the name rather than removing it
-const NON_PREFERRED_DELETE_RANGE_KINDS = (:undef_export, :undef_public)
+# A typo in an `export`/`public`/`import` list is fixed by correcting the name rather than
+# removing it
+const NON_PREFERRED_DELETE_RANGE_KINDS = (:undef_export, :undef_public, :undef_import)
 
 function delete_range_code_actions!(
         code_actions::Vector{Union{CodeAction,Command}},

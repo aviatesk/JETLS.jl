@@ -2196,6 +2196,136 @@ end
     end
 end
 
+# Julia warns about the undefined names when it runs the imports
+redirect_stderr(devnull) do
+    @eval module TestUndefImport
+    module Src
+    defined_func() = nothing
+    macro defined_macro() end
+    global declared_global::Int
+    end
+    # the nested statements that full analysis runs in the test case of nested statements
+    begin
+        using .Src: undef_in_block
+    end
+    @static if false
+    else
+        import .Src.undef_in_active_branch
+    end
+    @eval using .Src: undef_in_eval
+    end
+end
+
+@testset HierarchicalTestSet "Undefined import report" begin
+    let (text, positions) = JETLSCore.get_text_and_positions("""
+            using .Src: defined_func, │undef_func│, @defined_macro, │@undef_macro│, declared_global
+            import .Src: │undef_aliased│ as aliased, defined_func as defined_alias
+            import .Src.│undef_dotted│, Base.sin
+            using Base: │undef_base│
+            import Base: Docs.Binding, Docs.│undef_docs│
+            """)
+        diagnostics = get_lowering_diagnostics(text;
+            context_module=TestUndefImport, code=JETLSCore.LOWERING_UNDEF_IMPORT_CODE)
+        @test length(diagnostics) == 6
+        @test all(diagnostics) do diagnostic
+            diagnostic.source == JETLSCore.DIAGNOSTIC_SOURCE_LIVE &&
+            diagnostic.severity == DiagnosticSeverity.Warning
+        end
+        Src = TestUndefImport.Src
+        @test diagnostics[1].message == "`$(Src).undef_func` is imported but not defined"
+        @test diagnostics[1].range == Range(; start=positions[1], var"end"=positions[2])
+        @test diagnostics[2].message == "`$(Src).@undef_macro` is imported but not defined"
+        @test diagnostics[2].range == Range(; start=positions[3], var"end"=positions[4])
+        @test diagnostics[3].message == "`$(Src).undef_aliased` is imported but not defined"
+        @test diagnostics[3].range == Range(; start=positions[5], var"end"=positions[6])
+        @test diagnostics[4].message == "`$(Src).undef_dotted` is imported but not defined"
+        @test diagnostics[4].range == Range(; start=positions[7], var"end"=positions[8])
+        @test diagnostics[5].message == "`Base.undef_base` is imported but not defined"
+        @test diagnostics[5].range == Range(; start=positions[9], var"end"=positions[10])
+        @test diagnostics[6].message == "`Base.Docs.undef_docs` is imported but not defined"
+        @test diagnostics[6].range == Range(; start=positions[11], var"end"=positions[12])
+    end
+
+    # Nested statements are reported only when full analysis has run them
+    let diagnostics = get_lowering_diagnostics("""
+            begin
+                using .Src: undef_in_block
+            end
+            @static if false
+                using Base: undef_in_active_branch
+            else
+                import .Src.undef_in_active_branch
+            end
+            if false
+                using .Src: undef_in_untaken_branch
+            end
+            const lowered = Meta.@lower using .Src: undef_in_macro_arg
+            quote
+                using .Src: undef_in_quote
+            end
+            @eval using .Src: undef_in_eval
+            """; context_module=TestUndefImport, code=JETLSCore.LOWERING_UNDEF_IMPORT_CODE)
+        @test length(diagnostics) == 3
+        @test diagnostics[1].message == "`$(TestUndefImport.Src).undef_in_block` is imported but not defined"
+        @test diagnostics[2].message == "`$(TestUndefImport.Src).undef_in_active_branch` is imported but not defined"
+        @test diagnostics[2].range.start.line == 6
+        @test diagnostics[3].message == "`$(TestUndefImport.Src).undef_in_eval` is imported but not defined"
+        # Deleting the statement would leave `@eval` without its argument
+        @test diagnostics[1].data !== nothing
+        @test diagnostics[3].data === nothing
+    end
+
+    # Reported only once full analysis establishes the module context
+    @test isempty(get_lowering_diagnostics("using Base: undef_base";
+        context_module=nothing, code=JETLSCore.LOWERING_UNDEF_IMPORT_CODE))
+
+    @testset "statements run by full analysis" begin
+        script = """
+        module ImportScript
+        module Impl
+        end
+        module API
+        using ..Impl: later_func
+        end
+        using .API: later_func
+        begin
+            using Base: nested_undef
+        end
+        if false
+            using Base: untaken_undef
+        end
+        using Test: undef_test_name
+        end
+        """
+        withscript(script) do script_path
+            uri = filepath2uri(script_path)
+            withserver() do (; readmsg, server)
+                JETLSCore.cache_file_info!(server, uri, 1, script)
+                JETLSCore.cache_saved_file_info!(server.state, uri, script)
+                # Julia warns about the undefined names when full analysis runs the imports
+                redirect_stderr(devnull) do
+                    JETLSCore.request_analysis!(server, uri, #=invalidate=#false; wait=true, notify_diagnostics=false)
+                end
+                undef_import_diagnostics() =
+                    filter(scan_live_diagnostics!(server, readmsg)[uri].diagnostics) do d
+                        d.code == JETLSCore.LOWERING_UNDEF_IMPORT_CODE
+                    end
+                diagnostics = undef_import_diagnostics()
+                @test [d.range.start.line for d in diagnostics] == [4, 6, 8, 13]
+                @test diagnostics[1].message == "`ImportScript.Impl.later_func` is imported but not defined"
+                @test diagnostics[2].message == "`ImportScript.API.later_func` is imported but not defined"
+                @test diagnostics[3].message == "`Base.nested_undef` is imported but not defined"
+                @test diagnostics[4].message == "`Test.undef_test_name` is imported but not defined"
+
+                # Defining the name fixes the imports without waiting for the next full analysis
+                fixed = replace(script, "module Impl\n" => "module Impl\nlater_func() = nothing\n")
+                JETLSCore.cache_file_info!(server, uri, 2, fixed)
+                @test [d.range.start.line for d in undef_import_diagnostics()] == [9, 14]
+            end
+        end
+    end
+end
+
 module TestDeprecatedBindingOwner
 export new_global, new_value
 const new_value = 1
