@@ -1395,14 +1395,8 @@ function collect_undef_global_candidates!(
         # struct names. Only actual reads can be undefined-global candidates.
         any(o -> o.kind === :use, occurrences) || continue
         bmod = @something binfo.mod continue
-        Base.invoke_in_world(world, isdefinedglobal, bmod, Symbol(binfo.name))::Bool && continue
-        if !isnothing(analyzer)
-            b = convert(Core.Binding, GlobalRef(bmod, Symbol(binfo.name)))
-            # JET records the state of an imported global on the partition of its owner
-            bp = leaf_binding_partition(b, world)
-            haskey(JET.AnalyzerState(analyzer).binding_states, bp) && continue
-        end
         bn = binfo.name
+        is_undefined_global(bmod, bn, world, analyzer) || continue
         message = postprocessor("`$(bmod).$(bn)` is not defined")
         for occ in sort!(collect(occurrences); by = o -> JS.first_byte(o.tree))
             occ.kind === :use || continue
@@ -1414,9 +1408,117 @@ function collect_undef_global_candidates!(
             range = jsobj_to_range(last(provs), fi)
             key = LoweringDiagnosticKey(range, bk, bn)
             key in reported ? continue : push!(reported, key)
-            push!(candidates, UndefGlobalCandidate(bmod, bn, range, message))
+            push!(candidates, UndefGlobalCandidate(
+                LOWERING_UNDEF_GLOBAL_VAR_CODE, bmod, bn, range, message, nothing))
         end
     end
+end
+
+# Whether the global `bmod.name` is neither defined in `world` nor known to full analysis,
+# which may leave a global undefined without concretizing its definition
+function is_undefined_global(
+        bmod::Module, name::String, world::UInt, analyzer::Union{Nothing,LSAnalyzer}
+    )
+    Base.invoke_in_world(world, isdefinedglobal, bmod, Symbol(name))::Bool && return false
+    if !isnothing(analyzer)
+        b = convert(Core.Binding, GlobalRef(bmod, Symbol(name)))
+        # JET records the state of an imported global on the partition of its owner
+        bp = leaf_binding_partition(b, world)
+        haskey(JET.AnalyzerState(analyzer).binding_states, bp) && return false
+    end
+    return true
+end
+
+# This analysis reports `lowering/undef-export` for the names that `export`/`public`
+# statements list but `context_module` doesn't define. Lowering doesn't leave bindings for
+# these names, so they are taken from `st0`. As with `lowering/undef-global-var`, the
+# candidates are dropped later when the analysis unit defines them elsewhere. A statement
+# nested in another expression, e.g. in a branch of `if` or `@static if` or in a macro
+# argument, may not run, so its names are reported only when full analysis has run it,
+# i.e. made them exported or public.
+function collect_undef_export_candidates!(
+        candidates::Vector{UndefGlobalCandidate}, fi::FileInfo, st0::SyntaxTree,
+        context_module::Module, world::UInt, analyzer::Union{Nothing,LSAnalyzer},
+        postprocessor::LSPostProcessor
+    )
+    nested = JS.head(st0) ∉ (:export, :public)
+    traverse(st0) do st0′::SyntaxTree
+        kind = JS.head(st0′)
+        if kind === :quote || kind === :module
+            return traversal_no_recurse
+        end
+        kind === :export || kind === :public || return nothing
+        for i = 1:JS.numchildren(st0′)
+            name_st = st0′[i]
+            JS.head(name_st) === :identifier || continue
+            name = @something get_name_val(name_st) continue
+            startswith(name, '#') && continue
+            if nested
+                isvisible = kind === :export ? Base.isexported : Base.ispublic
+                Base.invoke_in_world(world, isvisible, context_module, Symbol(name))::Bool ||
+                    continue
+            end
+            is_undefined_global(context_module, name, world, analyzer) || continue
+            message = postprocessor(kind === :export ?
+                "`$(context_module).$(name)` is exported but not defined" :
+                "`$(context_module).$(name)` is declared public but not defined")
+            delete_range = export_name_delete_range(fi, st0′, i)
+            data = delete_range === nothing ? nothing :
+                DeleteRangeData(kind === :export ? :undef_export : :undef_public, delete_range)
+            push!(candidates, UndefGlobalCandidate(
+                LOWERING_UNDEF_EXPORT_CODE, context_module, name,
+                jsobj_to_range(name_st, fi), message, data))
+        end
+        return traversal_no_recurse
+    end
+    return candidates
+end
+
+# The range that deletes the `i`-th name of the `export`/`public` statement `st0`, or the
+# whole statement when it lists only that name. Other names are deleted with the comma that
+# separates them from the next name, or from the previous name for the last one, and the
+# whitespace around it, or with their whole line when it has nothing else. It is `nothing`
+# when the deletion would remove something else, such as a comment or parentheses.
+function export_name_delete_range(fi::FileInfo, st0::SyntaxTree, i::Int)
+    n = JS.numchildren(st0)
+    buf = fi.parsed_stream.textbuf
+    isblank(b::UInt8) = b == UInt8(' ') || b == UInt8('\t')
+    name = name_byte_range(fi, st0[i])
+    if n == 1
+        UInt8('#') in view(buf, JS.first_byte(st0):first(name)-1) && return nothing
+        return line_absorbing_delete_range(st0, fi)
+    elseif i < n
+        comma = last(name) + 1
+        while comma ≤ length(buf) && isblank(buf[comma]); comma += 1; end
+        comma ≤ length(buf) && buf[comma] == UInt8(',') || return nothing
+        first_byte, last_byte = first(name), comma
+        while last_byte < length(buf) && isblank(buf[last_byte+1]); last_byte += 1; end
+        line_start = first_byte
+        while line_start > 1 && isblank(buf[line_start-1]); line_start -= 1; end
+        if ((line_start == 1 || buf[line_start-1] == UInt8('\n')) &&
+            last_byte < length(buf) && buf[last_byte+1] == UInt8('\n'))
+            first_byte, last_byte = line_start, last_byte + 1
+        end
+    else
+        first_byte, last_byte = last(name_byte_range(fi, st0[i-1])) + 1, last(name)
+        separator = view(buf, first_byte:first(name)-1)
+        count(==(UInt8(',')), separator) == 1 || return nothing
+        all(b -> b == UInt8(',') || b == UInt8('\n') || b == UInt8('\r') || isblank(b),
+            separator) || return nothing
+    end
+    return Range(;
+        start = offset_to_xy(fi, first_byte),
+        var"end" = offset_to_xy(fi, last_byte + 1))
+end
+
+# The byte range of the name `name_st`, including the `var"` and `"` around it if any
+function name_byte_range(fi::FileInfo, name_st::SyntaxTree)
+    fb, lb = JS.first_byte(name_st), JS.last_byte(name_st)
+    buf = fi.parsed_stream.textbuf
+    if fb > 4 && lb < length(buf) && view(buf, fb-4:fb-1) == b"var\"" && buf[lb+1] == UInt8('"')
+        return fb-4:lb+1
+    end
+    return fb:lb
 end
 
 function leaf_binding_partition(b::Core.Binding, world::UInt)
@@ -1456,8 +1558,6 @@ function emit_undef_global_diagnostics!(
         diagnostics::Vector{Diagnostic}, candidates::Vector{UndefGlobalCandidate},
         mod_def_used_names::Dict{Module,DefUsedNames},
     )
-    code = LOWERING_UNDEF_GLOBAL_VAR_CODE
-    cdesc = diagnostic_code_description(code)
     for c in candidates
         def_used_names = get(mod_def_used_names, c.bmod, nothing)
         if def_used_names !== nothing && c.name in def_used_names.def
@@ -1468,8 +1568,9 @@ function emit_undef_global_diagnostics!(
             severity = DiagnosticSeverity.Warning,
             message = c.message,
             source = DIAGNOSTIC_SOURCE_LIVE,
-            code,
-            codeDescription = cdesc))
+            code = c.code,
+            codeDescription = diagnostic_code_description(c.code),
+            data = c.data))
     end
 end
 
@@ -2751,8 +2852,10 @@ function per_stmt_diagnostics!(
     @assert JS.head(st0) ∉ (:toplevel, :module)
 
     analyze_unsorted_imports!(diagnostics, fi, st0)
-    skip_analysis_requiring_context ||
+    if !skip_analysis_requiring_context
         analyze_deprecated_bindings0!(diagnostics, fi, st0, context_module, world, postprocessor, deprecated_binding_cache)
+        collect_undef_export_candidates!(candidates, fi, st0, context_module, world, analyzer, postprocessor)
+    end
 
     (st0, _) = desugar_main_macrocall(st0)
     macro_diags = MacroDiagnostic[]

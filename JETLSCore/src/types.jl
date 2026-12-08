@@ -640,6 +640,7 @@ const LOWERING_MACRO_EXPANSION_ERROR_CODE = "lowering/macro-expansion-error"
 const LOWERING_INTERNAL_ERROR_CODE = "lowering/internal-error"
 const LOWERING_UNDEF_GLOBAL_VAR_CODE = "lowering/undef-global-var"
 const LOWERING_UNDEF_LOCAL_VAR_CODE = "lowering/undef-local-var"
+const LOWERING_UNDEF_EXPORT_CODE = "lowering/undef-export"
 const LOWERING_UNCONSTRAINED_STATIC_PARAMETER_CODE = "lowering/unconstrained-static-parameter"
 const LOWERING_CAPTURED_BOXED_VARIABLE_CODE = "lowering/captured-boxed-variable"
 const LOWERING_UNSORTED_IMPORT_NAMES_CODE = "lowering/unsorted-import-names"
@@ -687,6 +688,7 @@ const ALL_DIAGNOSTIC_CODES = Set{String}(String[
     LOWERING_INTERNAL_ERROR_CODE,
     LOWERING_UNDEF_GLOBAL_VAR_CODE,
     LOWERING_UNDEF_LOCAL_VAR_CODE,
+    LOWERING_UNDEF_EXPORT_CODE,
     LOWERING_UNCONSTRAINED_STATIC_PARAMETER_CODE,
     LOWERING_CAPTURED_BOXED_VARIABLE_CODE,
     LOWERING_UNSORTED_IMPORT_NAMES_CODE,
@@ -1043,10 +1045,12 @@ end
 # Everything needed for the final `Diagnostic` is pre-computed so the cache
 # carries no reference to lowering contexts.
 struct UndefGlobalCandidate
+    code::String
     bmod::Module
     name::String
     range::Range
     message::String
+    data::Union{Nothing,DeleteRangeData}
 end
 struct PerFileDiagnosticsResult
     diagnostics::Vector{Diagnostic}

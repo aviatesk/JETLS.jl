@@ -327,6 +327,79 @@ end
     end
 end
 
+function get_undef_export_code_actions(marked_text::AbstractString)
+    text, positions = JETLSCore.get_text_and_positions(marked_text)
+    uri = LOWERING_DIAGNOSTICS_URI
+    diagnostics = get_lowering_diagnostics(text; code = JETLSCore.LOWERING_UNDEF_EXPORT_CODE)
+    code_actions = Union{CodeAction,Command}[]
+    JETLSCore.delete_range_code_actions!(code_actions, uri, diagnostics)
+    return code_actions, uri, positions
+end
+
+@testset "undefined export code actions" begin
+    # Single name: delete entire statement
+    let (code_actions, uri, positions) = get_undef_export_code_actions(
+            "│export undef_a\n│sin(1.0)")
+        action = only(code_actions)
+        @test action.title == "Remove from export list"
+        @test action.isPreferred == false
+        edit = only(action.edit.changes[uri])
+        @test edit.newText == ""
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+
+    # Last name: delete ", undef_a"
+    let (code_actions, uri, positions) = get_undef_export_code_actions(
+            "export sin│, undef_a│")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+
+    # First name: delete "undef_a, "
+    let (code_actions, uri, positions) = get_undef_export_code_actions(
+            "export │undef_a, │sin")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+
+    # Middle name of `public`: delete "undef_a, "
+    let (code_actions, uri, positions) = get_undef_export_code_actions(
+            "public cos, │undef_a, │sin")
+        action = only(code_actions)
+        @test action.title == "Remove from public list"
+        edit = only(action.edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+
+    # `var"..."` names are deleted with their quotes
+    let (code_actions, uri, positions) = get_undef_export_code_actions(
+            "export │var\"undef a\", │sin")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+
+    # A name on its own line is deleted with the line, keeping the comments around it
+    let (code_actions, uri, positions) = get_undef_export_code_actions("""
+            export
+                # Trigonometric functions
+                sin,
+            │    undef_a,
+            │    # Exponential functions
+                exp
+            """)
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+
+    # No quick fix when it would delete a comment or leave a parenthesis
+    for text in ("export sin, # Trigonometric functions\n    undef_a",
+                 "export\n    # Deprecated\n    undef_a",
+                 "export (⊗), sin")
+        diagnostic = only(get_lowering_diagnostics(text; code = JETLSCore.LOWERING_UNDEF_EXPORT_CODE))
+        @test diagnostic.data === nothing
+    end
+end
+
 function get_unreachable_code_actions(marked_text::AbstractString)
     text, positions = JETLSCore.get_text_and_positions(marked_text)
     uri = LOWERING_DIAGNOSTICS_URI
