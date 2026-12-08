@@ -1486,9 +1486,10 @@ end
 # from the next item, or from the previous item for the last one, and the whitespace around
 # it, or with their whole line when it has nothing else. An item that ends a line it does
 # not start is deleted up to the next item, and one whitespace is kept after a token right
-# before the item, such as `:` in `using M:x, y`. It is `nothing` when the deletion would
-# remove something else, such as a comment or parentheses, or would leave the expression
-# containing a `nested` statement, e.g. `@eval`, without its argument.
+# before the item, such as `:` in `using M:x, y`. An item is deleted with the parentheses
+# around it, e.g. `(==)`. It is `nothing` when the deletion would remove something else,
+# such as a comment or other parentheses, e.g. those of `Base.:(==)`, or would leave the
+# expression containing a `nested` statement, e.g. `@eval`, without its argument.
 function list_item_delete_range(
         fi::FileInfo, st0::SyntaxTree, items::Vector{UnitRange{Int}}, i::Int, nested::Bool
     )
@@ -1496,6 +1497,10 @@ function list_item_delete_range(
     buf = fi.parsed_stream.textbuf
     isblank(b::UInt8) = b == UInt8(' ') || b == UInt8('\t')
     name = items[i]
+    while (first(name) > 1 && last(name) < length(buf) &&
+           buf[first(name)-1] == UInt8('(') && buf[last(name)+1] == UInt8(')'))
+        name = first(name)-1:last(name)+1
+    end
     if n == 1
         UInt8('#') in view(buf, JS.first_byte(st0):first(name)-1) && return nothing
         if nested
@@ -1529,6 +1534,7 @@ function list_item_delete_range(
     else
         last(name) < length(buf) && buf[last(name)+1] == UInt8(')') && return nothing
         first_byte, last_byte = last(items[i-1]) + 1, last(name)
+        while first_byte < first(name) && buf[first_byte] == UInt8(')'); first_byte += 1; end
         separator = view(buf, first_byte:first(name)-1)
         count(==(UInt8(',')), separator) == 1 || return nothing
         all(b -> b == UInt8(',') || b == UInt8('\n') || b == UInt8('\r') || isblank(b),
