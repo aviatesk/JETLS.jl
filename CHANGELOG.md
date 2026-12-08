@@ -96,6 +96,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Fixed the uses of a name imported from a module that does not define it being reported by `inference/undef-global-var` as well as `lowering/undef-global-var`.
 
+- Fixed the "Remove unused import" quick fix breaking the statement when the name to remove or the name after it is renamed with `as`, e.g. turning `using Base: sin as s, cos` into `using Base: sin as cos`.
+
 ## 2026-12-03
 
 - Commit: [`8215fb5`](https://github.com/aviatesk/JETLS.jl/commit/8215fb5)
