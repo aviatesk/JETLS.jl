@@ -10,6 +10,12 @@ using JETLSCore.LSP
 using JETLSCore.URIs2
 using JETLSCore.Glob
 
+const BYTE_PRECISE_LOCATIONS = isdefined(JETLSCore.CC, :source_location) &&
+    isdefinedglobal(Base, :JuliaLowering) && Core._lower === Base.JuliaLowering.core_lowering_hook
+
+chars_range(line, char1, char2) =
+    Range(; start = Position(; line, character=char1), var"end" = Position(; line, character=char2))
+
 @testset "syntax error diagnostics" begin
     # Test with code that has syntax errors
     script_code = """
@@ -588,6 +594,139 @@ end
     end
 end
 
+@testset "`jet_frame_to_range`" begin
+    path = abspath("script.jl")
+    uri = filepath2uri(path)
+    text = "f(x) = x\ng(x) = sin(x, 1)\n"
+    fi = JETLSCore.FileInfo(0, text, path)
+    frame = (; file = Symbol(path), line = 2, span = JETLSCore.JET.SourceSpan(8, 17, 25), linfo = (; def = nothing))
+    @test JETLSCore.jet_frame_to_range(frame, u -> u == uri ? fi : nothing) == chars_range(1, 7, 16)
+    @test JETLSCore.jet_frame_to_range(frame) == JETLSCore.line_range(2)
+    @test JETLSCore.jet_frame_to_range((; frame..., span = nothing), Returns(fi)) == JETLSCore.line_range(2)
+    @test JETLSCore.jet_frame_to_range(frame, Returns(JETLSCore.FileInfo(0, "\n" * text, path))) == JETLSCore.line_range(2)
+end
+
+@testset "byte-precise inference diagnostic ranges" begin
+    scriptcode = """
+    struct MyStruct
+        property::Int
+    end
+    field_error(x::MyStruct) = ("😀"; sin(x.property) + x.propert)
+    \"\"\"
+        documented_field_error(x::MyStruct)
+    \"\"\"
+    documented_field_error(x::MyStruct) = x.propert
+    f32(x::Float32) = sin(x)
+    call_f32(x) = f32(x)
+    main32() = (y = "😀"; call_f32(rand()))
+    """
+    withscript(scriptcode) do script_path
+        uri = filepath2uri(script_path)
+        withserver() do (; writereadmsg)
+            (; raw_res) = writereadmsg(make_DidOpenTextDocumentNotification(uri, scriptcode))
+            @test raw_res isa PublishDiagnosticsNotification
+            diagnostics = raw_res.params.diagnostics
+            ranges = sort!([diag.range for diag in diagnostics
+                            if diag.code == JETLSCore.INFERENCE_FIELD_ERROR_CODE];
+                           by = range -> range.start.line)
+            diag = only(filter(diag -> diag.code == JETLSCore.INFERENCE_METHOD_ERROR_CODE, diagnostics))
+            related = only(something(diag.relatedInformation, DiagnosticRelatedInformation[]))
+            @test related.message == "entry: main32()"
+            @test related.location.uri == uri
+            if BYTE_PRECISE_LOCATIONS
+                @test ranges == [chars_range(3, 52, 61), chars_range(7, 38, 47)]
+                @test diag.range == chars_range(9, 14, 20)
+                @test related.location.range == chars_range(10, 22, 38)
+            else
+                @test ranges == [JETLSCore.line_range(4), JETLSCore.line_range(8)]
+                @test diag.range == JETLSCore.line_range(10)
+                @test related.location.range == JETLSCore.line_range(11)
+            end
+        end
+    end
+
+    # code within a macro call over multiple lines is highlighted by its line, and code
+    # within one on a single line may be highlighted as the whole macro call
+    let scriptcode = """
+        function sync_for(xs::Nothing)
+            @sync for x in xs
+                println(x)
+            end
+        end
+        time1(x::Float64) = @time sin(x, "a")
+        """
+        withscript(scriptcode) do script_path
+            uri = filepath2uri(script_path)
+            withserver() do (; writereadmsg)
+                (; raw_res) = writereadmsg(make_DidOpenTextDocumentNotification(uri, scriptcode))
+                @test raw_res isa PublishDiagnosticsNotification
+                ranges = sort!([diag.range for diag in raw_res.params.diagnostics
+                                if diag.code == JETLSCore.INFERENCE_METHOD_ERROR_CODE];
+                               by = range -> range.start.line)
+                if BYTE_PRECISE_LOCATIONS
+                    @test ranges == [JETLSCore.line_range(2), chars_range(5, 20, 37)]
+                else
+                    @test ranges == [JETLSCore.line_range(2), JETLSCore.line_range(6)]
+                end
+            end
+        end
+    end
+
+    # the ranges are computed from the text of each file, including a file read from disk
+    mktempdir() do dir
+        main_path = joinpath(dir, "main.jl")
+        included_path = joinpath(dir, "callee.jl")
+        write(included_path, """
+            f32(x::Float32) = sin(x)
+            call_f32(x) = ("😀"; f32(x))
+            """)
+        write(main_path, """
+            include("callee.jl")
+            main32() = (y = "😀"; call_f32(rand()))
+            """)
+        diagnostics = get_included_diagnostics(dir, main_path, included_path, nothing)
+        diag = only(filter(diag -> diag.code == JETLSCore.INFERENCE_METHOD_ERROR_CODE, diagnostics))
+        related = only(something(diag.relatedInformation, DiagnosticRelatedInformation[]))
+        @test related.location.uri == filepath2uri(main_path)
+        if BYTE_PRECISE_LOCATIONS
+            @test diag.range == chars_range(1, 21, 27)
+            @test related.location.range == chars_range(1, 22, 38)
+        else
+            @test diag.range == JETLSCore.line_range(2)
+            @test related.location.range == JETLSCore.line_range(2)
+        end
+    end
+
+    mktempdir() do dir
+        main_path = joinpath(dir, "main.jl")
+        included_path = joinpath(dir, "callee.jl")
+        included_uri = filepath2uri(included_path)
+        write(included_path, """
+            f32(x::Float32) = sin(x)
+            call_f32(x) = (label = "ok"; f32(x))
+            """)
+        write(main_path, """
+            include("callee.jl")
+            main32() = call_f32(rand())
+            """)
+        withserver() do (; server)
+            uri = filepath2uri(main_path)
+            request = JETLSCore.AnalysisRequest(JETLSCore.ScriptAnalysisEntry(uri), uri,
+                #=generation=#1, #=token=#nothing, #=notify=#false)
+            execution = JETLSCore.AnalysisExecution(request, #=prev_result=#nothing)
+            interp, result = JETLSCore.analyze_parsed_if_exist(server, execution)
+            write(included_path, """
+                f32(x::Float32) = sin(x)
+                call_f32(x) = (label = "👍"; f32(x))
+                """)
+            (; uri2diagnostics) = first(JETLSCore.new_analysis_result(interp, result))
+            diag = only(filter(diag -> diag.code == JETLSCore.INFERENCE_METHOD_ERROR_CODE, uri2diagnostics[included_uri]))
+            @test diag.range == (BYTE_PRECISE_LOCATIONS ? chars_range(1, 29, 35) : JETLSCore.line_range(2))
+            @test !haskey(JETLSCore.load(server.state.unsynced_file_cache), included_uri)
+        end
+    end
+end
+
 @testset "inference diagnostic for possibly `missing` call results" begin
     scriptcode = """
     check_flag(x) = x == :flag ? 1 : 2
@@ -733,6 +872,31 @@ end
     end
 end
 
+@testset "`inference/undef-global-var` hidden for an imported name" begin
+    script_code = """
+    using Base: undefined_imported
+    imported() = undefined_imported
+    """
+    withscript(script_code) do script_path
+        uri = filepath2uri(script_path)
+        withserver() do (; server, writereadmsg, readmsg)
+            # Julia warns about the undefined name when full analysis runs the import
+            (; raw_res) = redirect_stderr(devnull) do
+                writereadmsg(make_DidOpenTextDocumentNotification(uri, script_code))
+            end
+            @test raw_res isa PublishDiagnosticsNotification
+            diagnostics = scan_live_diagnostics!(server, readmsg)[uri].diagnostics
+            diagnostic = only(filter(diagnostics) do d
+                d.code == JETLSCore.LOWERING_UNDEF_GLOBAL_VAR_CODE ||
+                d.code == JETLSCore.INFERENCE_UNDEF_GLOBAL_VAR_CODE
+            end)
+            @test diagnostic.code == JETLSCore.LOWERING_UNDEF_GLOBAL_VAR_CODE
+            @test diagnostic.message == "`Base.undefined_imported` is not defined"
+            @test diagnostic.range.start.line == 1
+        end
+    end
+end
+
 # aviatesk/JETLS.jl#1035
 @testset "module docstring interpolation" begin
     script_code = """
@@ -799,6 +963,40 @@ end
                 diag = only(filter(diag -> occursin(name, diag.message), abstract_fields))
                 @test diag.range.start.line == line
             end
+        end
+    end
+
+    let code = """
+        for name in (:EvalD,)
+            @eval struct \$name
+                "documented"
+                x::Integer
+            end
+        end
+        """
+        withscript(code) do script_path
+            diagnostics = get_open_diagnostics(dirname(script_path), script_path, code)
+            diag = only(filter(diag -> diag.code == JETLSCore.TOPLEVEL_ABSTRACT_FIELD_CODE, diagnostics))
+            BYTE_PRECISE_LOCATIONS && @test diag.range.start.line == diag.range.var"end".line == 3
+        end
+    end
+
+    let code = """
+        for name in (:EvalE,)
+            prefix = (:(id::Int), :(body::AbstractVector))
+            suffix = ()
+            @eval struct \$name
+                \$(prefix...)
+                checksum::UInt
+                \$(suffix...)
+            end
+        end
+        """
+        withscript(code) do script_path
+            diagnostics = get_open_diagnostics(dirname(script_path), script_path, code)
+            diag = only(filter(diag -> diag.code == JETLSCore.TOPLEVEL_ABSTRACT_FIELD_CODE, diagnostics))
+            @test occursin("body", diag.message)
+            @test diag.range.start.line == (BYTE_PRECISE_LOCATIONS ? 3 : 4)
         end
     end
 end

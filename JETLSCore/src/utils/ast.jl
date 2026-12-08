@@ -1647,13 +1647,7 @@ function try_extract_field_line(
         node::JS.SyntaxNode, structname::Symbol, fname::Symbol; interpolated::Bool = false
     )
     if JS.kind(node) === JS.K"struct" && JS.numchildren(node) ≥ 2
-        structnm = node[1]
-        if JS.kind(structnm) === JS.K"<:" && JS.numchildren(structnm) ≥ 1
-            structnm = structnm[1]
-        end
-        if JS.kind(structnm) === JS.K"curly" && JS.numchildren(structnm) ≥ 1
-            structnm = structnm[1]
-        end
+        structnm = struct_name_node(node)
         if (interpolated ? JS.kind(structnm) === JS.K"$" :
             (let data = structnm.data; data !== nothing && data.val === structname; end))
             for i = 1:JS.numchildren(node[2])
@@ -1677,6 +1671,75 @@ function try_extract_field_line(
         return nothing
     end
 end
+
+"""
+    find_struct_field_node(
+            node::JS.SyntaxNode, rng::UnitRange{Int}, structname::Symbol, fieldidx::Int,
+            nfields::Int
+        ) -> Union{Nothing,JS.SyntaxNode}
+
+Find the declaration of the `fieldidx`-th field of the `struct` within the bytes `rng` of
+`node`, if the `struct` declares `nfields` fields, none of them by a splatted interpolation
+like `\$(fields...)`. The `struct` is the only one within `rng`, or the only one named
+`structname` there.
+"""
+function find_struct_field_node(
+        node::JS.SyntaxNode, rng::UnitRange{Int}, structname::Symbol, fieldidx::Int,
+        nfields::Int
+    )
+    structnodes = collect_struct_nodes!(JS.SyntaxNode[], node, rng)
+    if length(structnodes) > 1
+        filter!(structnodes) do structnode
+            JS.numchildren(structnode) ≥ 1 || return false
+            data = struct_name_node(structnode).data
+            return data !== nothing && data.val === structname
+        end
+    end
+    length(structnodes) == 1 || return nothing
+    structnode = only(structnodes)
+    JS.numchildren(structnode) ≥ 2 || return nothing
+    body = structnode[2]
+    fields = JS.SyntaxNode[]
+    for i = 1:JS.numchildren(body)
+        field = body[i]
+        JS.kind(field) === JS.K"doc" && (field = field[end])
+        is_field_declaration(field) || continue
+        is_splat_interpolation(field) && return nothing
+        push!(fields, field)
+    end
+    length(fields) == nfields || return nothing
+    return fields[fieldidx]
+end
+
+function struct_name_node(structnode::JS.SyntaxNode)
+    structnm = structnode[1]
+    if JS.kind(structnm) === JS.K"<:" && JS.numchildren(structnm) ≥ 1
+        structnm = structnm[1]
+    end
+    if JS.kind(structnm) === JS.K"curly" && JS.numchildren(structnm) ≥ 1
+        structnm = structnm[1]
+    end
+    return structnm
+end
+
+function collect_struct_nodes!(structnodes::Vector{JS.SyntaxNode}, node::JS.SyntaxNode, rng::UnitRange{Int})
+    if JS.kind(node) === JS.K"struct"
+        JS.first_byte(node) in rng && JS.last_byte(node) in rng && push!(structnodes, node)
+        return structnodes
+    end
+    for i = 1:JS.numchildren(node)
+        collect_struct_nodes!(structnodes, node[i], rng)
+    end
+    return structnodes
+end
+
+function is_field_declaration(node::JS.SyntaxNode)
+    kind = JS.kind(node)
+    return kind === JS.K"Identifier" || kind === JS.K"::" || kind === JS.K"const" || kind === JS.K"$"
+end
+
+is_splat_interpolation(node::JS.SyntaxNode) =
+    JS.kind(node) === JS.K"$" && JS.numchildren(node) ≥ 1 && JS.kind(node[1]) === JS.K"..."
 
 """
     is_from_user_ast(provs::SyntaxList) -> Bool

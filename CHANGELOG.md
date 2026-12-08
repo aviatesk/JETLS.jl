@@ -19,12 +19,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## Unreleased
 
 - Commit: [`HEAD`](https://github.com/aviatesk/JETLS.jl/commit/HEAD)
-- Diff: [`bfa71ef...HEAD`](https://github.com/aviatesk/JETLS.jl/compare/bfa71ef...HEAD)
+- Diff: [`8215fb5...HEAD`](https://github.com/aviatesk/JETLS.jl/compare/8215fb5...HEAD)
 
 ### Announcement
 
 > [!important]
-> JETLS supports Julia 1.12.2 through 1.14.
+> JETLS supports Julia 1.12.2 through 1.13.
+> Until Julia 1.14 is released, JETLS supports it on a best-effort basis, and only its latest prerelease at the time of each JETLS release; earlier 1.14 prereleases are not supported.
 > It also runs on Julia 1.15 nightly builds, but may break at any time as Julia changes.
 > It does not support Julia 1.12.1 or earlier.
 
@@ -51,6 +52,74 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 > Note that `analysis_overrides` is provided as a temporary workaround and may be removed or changed at any time. A proper fix is being worked on.
 >
 > Note: Path glob patterns use `/` as the separator on all platforms, including Windows; backslashes are not supported as separators.
+
+### Added
+
+- Added the [`lowering/undef-export`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/lowering/undef-export) diagnostic that reports names in `export` and `public` statements that the module does not define, such as typos (Closed https://github.com/aviatesk/JETLS.jl/issues/1036):
+  ```julia
+  module Greetings
+  export greet, greeet     # `Greetings.greeet` is exported but not defined (JETLS lowering/undef-export)
+  public farewell, farwell # `Greetings.farwell` is declared public but not defined (JETLS lowering/undef-export)
+
+  greet() = "Hello"
+  farewell() = "Goodbye"
+  end
+  ```
+  An `export` or `public` statement nested in another expression, such as a branch of `if` or `@static if`, is checked only when full analysis has run it, i.e. only where the branch is taken.
+  The "Remove from export list" and "Remove from public list" quick fixes delete the reported name.
+
+- Added the [`lowering/undef-import`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/lowering/undef-import) diagnostic that reports names that `import` and `using` statements import from a module that does not define them, such as typos:
+  ```julia
+  module UndefImport
+  using Base: sinn # `Base.sinn` is imported but not defined (JETLS lowering/undef-import)
+
+  f(x) = sinn(x)   # `Base.sinn` is not defined (JETLS lowering/undef-global-var)
+  end
+  ```
+  An `import` or `using` statement nested in another expression, such as a branch of `if` or `@static if`, is checked only when full analysis has run it, i.e. only where the branch is taken.
+  The "Remove undefined import" quick fix deletes the reported name.
+
+### Changed
+
+- `inference/*` diagnostics now highlight the code they report, such as the undefined name or the call without a matching method, instead of the whole line, on Julia 1.14 and later.
+  Most code within macro calls is still highlighted line by line.
+
+- `lowering/undef-global-var` now reports a use of a name imported from a module that does not define it as the name of that module, e.g. `Base.sinn` after `using Base: sinn`, as `inference/undef-global-var` does.
+
+### Fixed
+
+- Fixed false [`lowering/undef-local-var`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/lowering/undef-local-var) reports on local functions used in another local function defined before them, as in mutual recursion:
+  ```julia
+  function countdown(n)
+      function a(k)
+          return k <= 0 ? 0 : b(k - 1) # was reported as possibly undefined
+      end
+      function b(k)
+          return a(k)
+      end
+      return a(n)
+  end
+  ```
+  JETLS now reports a variable used in a named local function only if it may be undefined both where the function is defined and where the function is called or passed on.
+  A variable assigned only in a local function that is never called or passed on is now reported as "used before it is defined" where it is used outside the function.
+  Anonymous functions are still checked where they are defined.
+  (Closed https://github.com/aviatesk/JETLS.jl/issues/1017)
+
+- Fixed the uses of a name imported from a module that does not define it being reported by `inference/undef-global-var` as well as `lowering/undef-global-var`.
+
+- Fixed the "Remove unused import" quick fix breaking the statement when the name to remove or the name after it is renamed with `as`, e.g. turning `using Base: sin as s, cos` into `using Base: sin as cos`.
+
+- Fixed the "Remove unused import" quick fix deleting comments between the imported names, leaving the opening parenthesis of a parenthesized name, e.g. turning `import Base: (==), isequal` into `import Base: (isequal`, and leaving `@eval` without its argument in `@eval using Base: sin`.
+  It now keeps the comments, or is not offered when it would have to delete one.
+
+## 2026-12-03
+
+- Commit: [`8215fb5`](https://github.com/aviatesk/JETLS.jl/commit/8215fb5)
+- Diff: [`bfa71ef...8215fb5`](https://github.com/aviatesk/JETLS.jl/compare/bfa71ef...8215fb5)
+- Installation:
+  ```bash
+  julia -e 'using Pkg; Pkg.Apps.add(; url="https://github.com/aviatesk/JETLS.jl", rev="2026-12-03")'
+  ```
 
 ### Changed
 
@@ -436,25 +505,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
-- Added the [`lowering/deprecated-binding`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/lowering/deprecated-binding) diagnostic that reports accesses to global bindings deprecated with `Base.@deprecate_binding` or `Base.deprecate`, both by name and as `Module.name`:
+- Added the [`lowering/deprecated-binding`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/lowering/deprecated-binding) diagnostic that reports accesses to global bindings deprecated with `@deprecate_binding` or `Base.deprecate`, both by name and as `Module.name`:
   ```julia
-  using Shapes # deprecates `Point` with `Base.@deprecate_binding Point Point2D`
+  using Shapes # deprecates `Point` with `@deprecate_binding Point Point2D`
 
   origin() = Point(0, 0) # `Shapes.Point` is deprecated, use Point2D instead.
   ```
   As with the warning Julia prints, a deprecated binding imported explicitly, as with `using Shapes: Point`, is reported at the import rather than at its uses.
   Global completion also lists such bindings after the other candidates and marks them as deprecated, which editors typically render with a strikethrough.
 
-- Added the [`lowering/deprecated-function`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/lowering/deprecated-function) diagnostic that reports uses of functions whose methods are all deprecated with `Base.@deprecate`, both by name and as `Module.name`, with the warning Julia prints when they are called:
+- Added the [`lowering/deprecated-function`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/lowering/deprecated-function) diagnostic that reports uses of functions whose methods are all deprecated with `@deprecate`, both by name and as `Module.name`, with the warning Julia prints when they are called:
   ```julia
-  using Geometry # deprecates `distance` with `Base.@deprecate distance(p, q) euclidean(p, q)`
+  using Geometry # deprecates `distance` with `@deprecate distance(p, q) euclidean(p, q)`
 
   nearest(p, points) = argmin(q -> distance(p, q), points) # `distance(p, q)` is deprecated, use `euclidean(p, q)` instead.
   ```
   Unlike deprecated bindings, such functions are reported at their uses even when imported explicitly, since Julia warns when they are called. Functions with only some of their methods deprecated are reported by `inference/deprecated-call` instead.
   Global completion also lists such functions after the other candidates and marks them as deprecated.
 
-- Added the [`inference/deprecated-call`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/inference/deprecated-call) diagnostic that reports calls to methods deprecated with `Base.@deprecate`, with the warning Julia prints when they are called. It covers functions with only some of their methods deprecated, using the inferred types of the arguments:
+- Added the [`inference/deprecated-call`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/inference/deprecated-call) diagnostic that reports calls to methods deprecated with `@deprecate`, with the warning Julia prints when they are called. It covers functions with only some of their methods deprecated, using the inferred types of the arguments:
   ```julia
   unit(i::CartesianIndex) = one(i) # `one(i::CartesianIndex)` is deprecated, use `oneunit(i)` instead.
   ```
