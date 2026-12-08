@@ -402,6 +402,23 @@ end
         edit = only(only(code_actions).edit.changes[uri])
         @test edit.range == Range(; start=positions[1], var"end"=positions[2])
     end
+    let (code_actions, uri, positions) = get_undef_export_code_actions(
+            "export\r\n    sin,\r\n│    undef_a,\r\n│    exp")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+
+    # A name that ends a line it does not start is deleted up to the next name
+    let (code_actions, uri, positions) = get_undef_export_code_actions(
+            "export │undef_a,\n    │sin")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+    let (code_actions, uri, positions) = get_undef_export_code_actions(
+            "export │undef_a,│\n    # Trigonometric functions\n    sin")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
 
     # No quick fix when it would delete a comment or leave a parenthesis
     for text in ("export sin, # Trigonometric functions\n    undef_a",
@@ -448,6 +465,21 @@ end
     end
     let (code_actions, uri, positions) = get_undef_import_code_actions(
             "import Base.sin│, Base.undef_a│")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+    let (code_actions, uri, positions) = get_undef_import_code_actions(
+            "import │Base.undef_a,\n       │Base.sin")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+    let (code_actions, uri, positions) = get_undef_import_code_actions(
+            "import Base:│undef_a,\n   │ ==")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+    let (code_actions, uri, positions) = get_undef_import_code_actions(
+            "import Base:│undef_a,│ ==")
         edit = only(only(code_actions).edit.changes[uri])
         @test edit.range == Range(; start=positions[1], var"end"=positions[2])
     end
