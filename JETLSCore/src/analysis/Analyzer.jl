@@ -2,9 +2,8 @@ module Analyzer
 
 export LSAnalyzer
 export declared_argtypes, inference_error_report_related_frames,
-    inference_error_report_related_stack, inference_error_report_severity,
-    inference_error_report_stack, is_parametric_closure_type,
-    reset_report_target_modules!
+    inference_error_report_severity, inference_error_report_stack,
+    is_parametric_closure_type, reset_report_target_modules!
 export AmbiguousMethodReport, BoundsErrorReport, DeprecatedCallReport, FailingTestReport,
     FieldErrorReport, InvokeTypeErrorReport, KeywordTypeErrorReport, MethodErrorReport,
     NoMethodMatchReport, NonBooleanCondErrorReport, TypeAssertErrorReport, TypeErrorReport,

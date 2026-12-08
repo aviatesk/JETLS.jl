@@ -53,6 +53,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 >
 > Note: Path glob patterns use `/` as the separator on all platforms, including Windows; backslashes are not supported as separators.
 
+### Added
+
+- Added the [`lowering/undef-export`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/lowering/undef-export) diagnostic that reports names in `export` and `public` statements that the module does not define, such as typos (Closed https://github.com/aviatesk/JETLS.jl/issues/1036):
+  ```julia
+  module Greetings
+  export greet, greeet     # `Greetings.greeet` is exported but not defined (JETLS lowering/undef-export)
+  public farewell, farwell # `Greetings.farwell` is declared public but not defined (JETLS lowering/undef-export)
+
+  greet() = "Hello"
+  farewell() = "Goodbye"
+  end
+  ```
+  An `export` or `public` statement nested in another expression, such as a branch of `if` or `@static if`, is checked only when full analysis has run it, i.e. only where the branch is taken.
+  The "Remove from export list" and "Remove from public list" quick fixes delete the reported name.
+
 ### Changed
 
 - `inference/*` diagnostics now highlight the code they report, such as the undefined name or the call without a matching method, instead of the whole line, on Julia 1.14 and later.

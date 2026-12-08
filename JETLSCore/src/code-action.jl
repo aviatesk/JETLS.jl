@@ -200,7 +200,12 @@ const DELETE_RANGE_TITLES = Dict{Symbol,String}(
     :unreachable_code => "Delete unreachable code",
     :unused_import    => "Remove unused import",
     :unused_label     => "Remove unused label",
+    :undef_export     => "Remove from export list",
+    :undef_public     => "Remove from public list",
 )
+
+# A typo in an `export`/`public` list is fixed by correcting the name rather than removing it
+const NON_PREFERRED_DELETE_RANGE_KINDS = (:undef_export, :undef_public)
 
 function delete_range_code_actions!(
         code_actions::Vector{Union{CodeAction,Command}},
@@ -215,7 +220,7 @@ function delete_range_code_actions!(
             title,
             kind = CodeActionKind.QuickFix,
             diagnostics = Diagnostic[diagnostic],
-            isPreferred = true,
+            isPreferred = data.kind ∉ NON_PREFERRED_DELETE_RANGE_KINDS,
             edit = WorkspaceEdit(;
                 changes = Dict{URI,Vector{TextEdit}}(
                     uri => TextEdit[TextEdit(;

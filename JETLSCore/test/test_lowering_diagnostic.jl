@@ -2038,6 +2038,110 @@ end
     end
 end
 
+module TestUndefExport
+module Sub
+export sub_exported
+sub_exported() = nothing
+end
+using .Sub
+defined_func() = nothing
+macro defined_macro() end
+# the nested statements that full analysis runs in the test case of nested statements
+begin
+    export undef_in_block
+end
+@static if false
+else
+    export undef_in_active_branch
+end
+end
+
+@testset HierarchicalTestSet "Undefined export report" begin
+    let (text, positions) = JETLSCore.get_text_and_positions("""
+            export defined_func, │undef_func│, @defined_macro, │@undef_macro│
+            public sin, sub_exported, │undef_public│
+            """)
+        diagnostics = get_lowering_diagnostics(text;
+            context_module=TestUndefExport, code=JETLSCore.LOWERING_UNDEF_EXPORT_CODE)
+        @test length(diagnostics) == 3
+        @test all(diagnostics) do diagnostic
+            diagnostic.source == JETLSCore.DIAGNOSTIC_SOURCE_LIVE &&
+            diagnostic.severity == DiagnosticSeverity.Warning
+        end
+        @test diagnostics[1].message == "`$(TestUndefExport).undef_func` is exported but not defined"
+        @test diagnostics[1].range == Range(; start=positions[1], var"end"=positions[2])
+        @test diagnostics[2].message == "`$(TestUndefExport).@undef_macro` is exported but not defined"
+        @test diagnostics[2].range == Range(; start=positions[3], var"end"=positions[4])
+        @test diagnostics[3].message == "`$(TestUndefExport).undef_public` is declared public but not defined"
+        @test diagnostics[3].range == Range(; start=positions[5], var"end"=positions[6])
+    end
+
+    # Names defined elsewhere in the analysis unit count as defined
+    @test isempty(get_lowering_diagnostics("""
+        export later_func, @later_macro, LaterType, later_const
+        later_func() = nothing
+        macro later_macro() end
+        struct LaterType end
+        const later_const = 1
+        """; context_module=TestUndefExport, code=JETLSCore.LOWERING_UNDEF_EXPORT_CODE))
+
+    # Nested statements are reported only when full analysis has run them
+    let diagnostics = get_lowering_diagnostics("""
+            begin
+                export undef_in_block
+            end
+            @static if false
+                using Base: undef_in_active_branch
+            else
+                export undef_in_active_branch
+            end
+            if false
+                export undef_in_untaken_branch
+            end
+            const lowered = Meta.@lower export undef_in_macro_arg
+            quote
+                export undef_in_quote
+            end
+            """; context_module=TestUndefExport, code=JETLSCore.LOWERING_UNDEF_EXPORT_CODE)
+        @test length(diagnostics) == 2
+        @test diagnostics[1].message == "`$(TestUndefExport).undef_in_block` is exported but not defined"
+        @test diagnostics[2].message == "`$(TestUndefExport).undef_in_active_branch` is exported but not defined"
+    end
+
+    # Reported only once full analysis establishes the module context
+    @test isempty(get_lowering_diagnostics("export undef_func";
+        context_module=nothing, code=JETLSCore.LOWERING_UNDEF_EXPORT_CODE))
+
+    @testset "nested statements run by full analysis" begin
+        script = """
+        module ExportScript
+        export toplevel_undef
+        begin
+            export nested_undef
+        end
+        if false
+            export untaken_undef
+        end
+        end
+        """
+        withscript(script) do script_path
+            uri = filepath2uri(script_path)
+            withserver() do (; readmsg, server)
+                JETLSCore.cache_file_info!(server, uri, 1, script)
+                JETLSCore.cache_saved_file_info!(server.state, uri, script)
+                JETLSCore.request_analysis!(server, uri, #=invalidate=#false; wait=true, notify_diagnostics=false)
+
+                params = scan_live_diagnostics!(server, readmsg)[uri]
+                diagnostics = filter(params.diagnostics) do d
+                    d.code == JETLSCore.LOWERING_UNDEF_EXPORT_CODE
+                end
+                @test length(diagnostics) == 2
+                @test [d.range.start.line for d in diagnostics] == [1, 3]
+            end
+        end
+    end
+end
+
 module TestDeprecatedBindingOwner
 export new_global, new_value
 const new_value = 1
