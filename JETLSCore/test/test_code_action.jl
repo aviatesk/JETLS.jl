@@ -337,6 +337,40 @@ end
         edit = only(only(code_actions).edit.changes[uri])
         @test edit.range == Range(; start=positions[1], var"end"=positions[2])
     end
+
+    # Comments are kept
+    let (code_actions, uri, positions) = get_unused_import_code_actions(
+            "using Base: │sin, │# Trigonometric functions\n    cos\ncos(1.0)")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+
+    # Parentheses go with the name they are around
+    let (code_actions, uri, positions) = get_unused_import_code_actions(
+            "import Base: isequal│, (==)│\nisequal(1, 2)")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+    let (code_actions, uri, positions) = get_unused_import_code_actions(
+            "import Base: (==)│, isequal│\nx == y")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+
+    # A statement after `;` is deleted alone
+    let (code_actions, uri, positions) = get_unused_import_code_actions(
+            "x = 1; │using Base: cos│")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+
+    # No quick fix when it would delete a comment or leave `@eval` without its argument
+    for text in ("using Base: sin, # Trigonometric functions\n    cos\nsin(1.0)",
+                 "@eval using Base: cos",
+                 "@eval import Base.cos")
+        diagnostic = only(get_lowering_diagnostics(text; code = JETLSCore.LOWERING_UNUSED_IMPORT_CODE))
+        @test diagnostic.data === nothing
+    end
 end
 
 function get_undef_export_code_actions(marked_text::AbstractString)

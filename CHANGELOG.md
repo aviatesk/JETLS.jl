@@ -109,6 +109,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Fixed the "Remove unused import" quick fix breaking the statement when the name to remove or the name after it is renamed with `as`, e.g. turning `using Base: sin as s, cos` into `using Base: sin as cos`.
 
+- Fixed the "Remove unused import" quick fix deleting comments between the imported names, leaving the opening parenthesis of a parenthesized name, e.g. turning `import Base: (==), isequal` into `import Base: (isequal`, and leaving `@eval` without its argument in `@eval using Base: sin`.
+  It now keeps the comments, or is not offered when it would have to delete one.
+
 ## 2026-12-03
 
 - Commit: [`8215fb5`](https://github.com/aviatesk/JETLS.jl/commit/8215fb5)

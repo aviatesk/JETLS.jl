@@ -3309,7 +3309,8 @@ function analyze_unused_imports!(
                     code = LOWERING_UNUSED_IMPORT_CODE,
                     codeDescription = diagnostic_code_description(LOWERING_UNUSED_IMPORT_CODE),
                     tags = DiagnosticTag.Ty[DiagnosticTag.Unnecessary],
-                    data = DeleteRangeData(:unused_import, info.delete_range)))
+                    data = info.delete_range === nothing ? nothing :
+                        DeleteRangeData(:unused_import, info.delete_range)))
             end
         end
     end
@@ -3321,9 +3322,15 @@ function collect_explicit_imports_by_module(
         state::ServerState, uri::URI, fi::FileInfo, st0_top::SyntaxTree
     )
     mod_imported_names = Dict{Module,Dict{String,Vector{ImportInfo}}}()
+    toplevel_first_bytes = Set{Int}()
+    iterate_toplevel_tree(st0_top) do st0::SyntaxTree
+        push!(toplevel_first_bytes, JS.first_byte(st0))
+        return nothing
+    end
     foreach_effective_import(state, uri, fi, st0_top) do st0, context_module, _
         import_kind = JS.head(st0) === :import ? :import : :using
-        for (name, name_range, delete_range) in collect_explicit_import_names(st0, fi)
+        nested = JS.first_byte(st0) ∉ toplevel_first_bytes
+        for (name, name_range, delete_range) in collect_explicit_import_names(st0, fi, nested)
             imported_names =
                 get!(Dict{String,Vector{ImportInfo}}, mod_imported_names, context_module)
             push!(get!(Vector{ImportInfo}, imported_names, name),
@@ -3375,48 +3382,24 @@ function foreach_effective_import(
     return nothing
 end
 
-# Returns tuples of (name, name_range, delete_range).
-# For single imports like `using M: x`, delete_range covers the entire import statement.
-# For multiple imports like `using M: x, y`, delete_range covers the name plus comma/whitespace.
-function collect_explicit_import_names(st0::SyntaxTree, fi::FileInfo)
+# Returns tuples of (name, name_range, delete_range), where `delete_range` deletes the name
+# from the statement, or the whole statement when it imports only that name, and is
+# `nothing` when the deletion would remove something else (see `list_item_delete_range`).
+function collect_explicit_import_names(st0::SyntaxTree, fi::FileInfo, nested::Bool)
     kind = JS.head(st0)
-    names = Tuple{String,Range,Range}[]
+    names = Tuple{String,Range,Union{Nothing,Range}}[]
     kind ∈ (:import, :using) || return names
     if JS.numchildren(st0) == 1
         child = st0[1]
         ckind = JS.head(child)
         if ckind === :(:)
             # `using M: a, b` or `import M: a, b`
-            nnames = JS.numchildren(child) - 1
+            items = import_item_byte_ranges(fi, st0)
             for i = 2:JS.numchildren(child)
-                name_child = child[i]
-                id_st = @something get_local_import_identifier(name_child) continue
+                id_st = @something get_local_import_identifier(child[i]) continue
                 name = JS.sourcetext(id_st)
                 name_range = jsobj_to_range(id_st, fi)
-                if nnames == 1
-                    # Single import: delete entire statement
-                    delete_range = line_absorbing_delete_range(st0, fi)
-                else
-                    # Multiple imports: delete name with comma
-                    idx = i - 1  # 1-based index among names
-                    if idx == nnames
-                        # Last name: delete ", name" (previous comma to end of name)
-                        prev_child = child[i - 1]
-                        delete_first = JS.last_byte(prev_child) + 1
-                        delete_last = JS.last_byte(name_child)
-                    else
-                        # Not last: delete "name, " (name to before next name)
-                        # Use identifier positions, not importpath, since importpath
-                        # includes leading whitespace
-                        first_id = @something get_import_path_first_identifier(name_child) continue
-                        next_id = @something get_import_path_first_identifier(child[i + 1]) continue
-                        delete_first = JS.first_byte(first_id)
-                        delete_last = JS.first_byte(next_id) - 1
-                    end
-                    delete_range = Range(;
-                        start = offset_to_xy(fi, delete_first),
-                        var"end" = offset_to_xy(fi, delete_last + 1))
-                end
+                delete_range = list_item_delete_range(fi, st0, items, i - 1, nested)
                 push!(names, (name, name_range, delete_range))
             end
         elseif ckind === :. && kind === :import
@@ -3426,9 +3409,9 @@ function collect_explicit_import_names(st0::SyntaxTree, fi::FileInfo)
             if npath >= 2
                 last_st = child[npath]
                 if JS.head(last_st) === :identifier
-                    # Single import: delete entire statement
                     name_range = jsobj_to_range(last_st, fi)
-                    delete_range = line_absorbing_delete_range(st0, fi)
+                    delete_range = list_item_delete_range(
+                        fi, st0, import_item_byte_ranges(fi, st0), 1, nested)
                     push!(names, (JS.sourcetext(last_st), name_range, delete_range))
                 end
             end
