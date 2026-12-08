@@ -1484,9 +1484,11 @@ end
 # statement `st0` lists, e.g. the names of an `export` statement, or the whole statement
 # when it lists only that item. Other items are deleted with the comma that separates them
 # from the next item, or from the previous item for the last one, and the whitespace around
-# it, or with their whole line when it has nothing else. It is `nothing` when the deletion
-# would remove something else, such as a comment or parentheses, or would leave the
-# expression containing a `nested` statement, e.g. `@eval`, without its argument.
+# it, or with their whole line when it has nothing else. An item that ends a line it does
+# not start is deleted up to the next item, and one whitespace is kept after a token right
+# before the item, such as `:` in `using M:x, y`. It is `nothing` when the deletion would
+# remove something else, such as a comment or parentheses, or would leave the expression
+# containing a `nested` statement, e.g. `@eval`, without its argument.
 function list_item_delete_range(
         fi::FileInfo, st0::SyntaxTree, items::Vector{UnitRange{Int}}, i::Int, nested::Bool
     )
@@ -1510,9 +1512,19 @@ function list_item_delete_range(
         while last_byte < length(buf) && isblank(buf[last_byte+1]); last_byte += 1; end
         line_start = first_byte
         while line_start > 1 && isblank(buf[line_start-1]); line_start -= 1; end
-        if ((line_start == 1 || buf[line_start-1] == UInt8('\n')) &&
-            last_byte < length(buf) && buf[last_byte+1] == UInt8('\n'))
-            first_byte, last_byte = line_start, last_byte + 1
+        line_end = last_byte + 1
+        line_end ≤ length(buf) && buf[line_end] == UInt8('\r') && (line_end += 1)
+        if line_end ≤ length(buf) && buf[line_end] == UInt8('\n')
+            if line_start == 1 || buf[line_start-1] == UInt8('\n')
+                first_byte, last_byte = line_start, line_end
+            elseif all(b -> b == UInt8('\n') || b == UInt8('\r') || isblank(b),
+                       view(buf, line_end+1:first(items[i+1])-1))
+                last_byte = first(items[i+1]) - 1
+            end
+        end
+        prev = buf[first_byte-1]
+        if !isblank(prev) && prev != UInt8('\n') && last_byte > comma
+            last_byte -= 1
         end
     else
         last(name) < length(buf) && buf[last(name)+1] == UInt8(')') && return nothing
