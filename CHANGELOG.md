@@ -73,6 +73,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `inference/*` diagnostics now highlight the code they report, such as the undefined name or the call without a matching method, instead of the whole line, on Julia 1.14 and later.
   Most code within macro calls is still highlighted line by line.
 
+### Fixed
+
+- Fixed false [`lowering/undef-local-var`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/lowering/undef-local-var) reports on local functions used in another local function defined before them, as in mutual recursion:
+  ```julia
+  function countdown(n)
+      function a(k)
+          return k <= 0 ? 0 : b(k - 1) # was reported as possibly undefined
+      end
+      function b(k)
+          return a(k)
+      end
+      return a(n)
+  end
+  ```
+  JETLS now reports a variable used in a named local function only if it may be undefined both where the function is defined and where the function is called or passed on.
+  A variable assigned only in a local function that is never called or passed on is now reported as "used before it is defined" where it is used outside the function.
+  Anonymous functions are still checked where they are defined.
+  (Closed https://github.com/aviatesk/JETLS.jl/issues/1017)
+
 ## 2026-12-03
 
 - Commit: [`8215fb5`](https://github.com/aviatesk/JETLS.jl/commit/8215fb5)

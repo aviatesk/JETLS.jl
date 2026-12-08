@@ -1750,6 +1750,306 @@ end
     @test status["x"] === nothing  # may be undefined (not must be undefined)
 end
 
+@testset "local functions run where they are read" begin
+    # Mutually recursive local functions are called only after both are defined.
+    let status = get_undef_status("""
+        function countdown(n)
+            function a(k)
+                return k <= 0 ? 0 : b(k - 1)
+            end
+            function b(k)
+                return a(k)
+            end
+            return a(n)
+        end
+        """)
+        @test status["a"] === false
+        @test status["b"] === false
+    end
+    let status = get_undef_status("""
+        function f(n)
+            g(k) = h(k) + 1
+            h(k) = 2k
+            return g(n)
+        end
+        """)
+        @test status["h"] === false
+    end
+    # The body of a function with keyword arguments is in a separate function.
+    let status = get_undef_status("""
+        function f(n)
+            g(k; y=1) = h(k) + y
+            h(k) = 2k
+            return g(n; y=2)
+        end
+        """)
+        @test status["h"] === false
+    end
+    # `f(3)` throws, since `a` is called before `b` is defined.
+    let status = get_undef_status("""
+        function f(n)
+            function a(k)
+                return k <= 0 ? 0 : b(k - 1)
+            end
+            r = a(n)
+            function b(k)
+                return a(k)
+            end
+            return r
+        end
+        """)
+        @test status["b"] === nothing
+    end
+    # A function passed on may be called anytime after.
+    let status = get_undef_status("""
+        function f(xs)
+            g(x) = x + y
+            ys = map(g, xs)
+            y = 1
+            return ys
+        end
+        """)
+        @test status["y"] === nothing
+    end
+    # So may one whose definition is used as a value.
+    let status = get_undef_status("""
+        function f(xs)
+            foreach(function g(x)
+                h(x)
+            end, xs)
+            h(x) = x
+        end
+        """)
+        @test status["h"] === nothing
+    end
+    # A call does not continue after another call of the same function.
+    let status = get_undef_status("""
+        function f()
+            z = 1
+            g() = z
+            g()
+            y = 2
+            g()
+            return y
+        end
+        """)
+        @test status["y"] === false
+    end
+    # A function never read never assigns.
+    let status = get_undef_status("""
+        function f()
+            local x
+            setx!() = (x = 1)
+            return x
+        end
+        """)
+        @test status["x"] === true
+    end
+    let status = get_undef_status("""
+        function f()
+            local x
+            setx!() = (x = 1)
+            setx!()
+            return x
+        end
+        """)
+        @test status["x"] === nothing
+    end
+    # A call may reassign the condition variable of an implication, also through another
+    # local function.
+    let status = get_undef_status("""
+        function f(d::Bool)
+            c = d
+            if c
+                y = 1
+            end
+            g() = h()
+            h() = (c = true)
+            g()
+            if c
+                println(y)
+            end
+        end
+        """)
+        @test status["y"] === nothing
+    end
+    # The implications where the function is defined hold in it.
+    let status = get_undef_status("""
+        function f(flag)
+            if flag
+                prefix = "debug:"
+            end
+            render(s) = flag ? prefix * s : s
+            return render("hi")
+        end
+        """)
+        @test status["prefix"] === false
+    end
+    # A function is read in a nested closure when the closure runs.
+    let status = get_undef_status("""
+        function f(xs)
+            g(x) = h(x)
+            h(x) = 2x
+            return map(xs) do x
+                g(x)
+            end
+        end
+        """)
+        @test status["h"] === false
+    end
+    # The value of a definition at the end of a branch is discarded with the `if`.
+    let status = get_undef_status("""
+        function f(c, n)
+            if c
+                g() = h()
+            end
+            h() = n
+            return c ? g() : 0
+        end
+        """)
+        @test status["h"] === false
+    end
+    # A function also assigned otherwise stays where it is defined.
+    let status = get_undef_status("""
+        function f()
+            g() = h()
+            g = nothing
+            h() = 1
+            return g
+        end
+        """)
+        @test status["h"] === nothing
+    end
+    # A read enters every method of the function, also those defined after it and those
+    # of a function that is not defined, so a variable is also checked where the method is
+    # defined.
+    let status = get_undef_status("""
+        function f(xs)
+            g(x) = 2x
+            a = map(g, xs)
+            scale = 3
+            g(x, y) = scale * x * y
+            return a, g(1, 2)
+        end
+        """)
+        @test status["scale"] === false
+    end
+    let status = get_undef_status("""
+        function f(c, x)
+            if c
+                g() = x
+            else
+                y = x
+                h() = y
+            end
+            return c ? g() : h()
+        end
+        """)
+        @test status["y"] === false
+    end
+    # An exception through a `finally` in the function goes to the handler of the read.
+    let status = get_undef_status("""
+        function f(readfn, closefn)
+            count = 1
+            local total
+            try
+                readone() = try
+                    readfn(count)
+                finally
+                    closefn()
+                end
+                readone()
+            catch
+            end
+            total += count
+            return total
+        end
+        """)
+        @test status["total"] === true
+    end
+    # Outside any `try` body, it leaves the enclosing function: `f(Int[])` throws an
+    # `ArgumentError` instead.
+    let status = get_undef_status("""
+        function f(xs)
+            n = length(xs)
+            validate() = n > 0 || throw(ArgumentError("empty"))
+            validate()
+            total += n
+            return total
+        end
+        """; allow_noreturn_optimization=[:throw])
+        @test status["total"] === nothing
+    end
+    # Through the function that Julia generates for the keyword arguments, called by the
+    # function read.
+    let status = get_undef_status("""
+        function f(readfn, closefn)
+            count = 1
+            local total
+            try
+                readone(; scale=1) = try
+                    readfn(scale * count)
+                finally
+                    closefn()
+                end
+                readone()
+            catch
+            end
+            total += count
+            return total
+        end
+        """)
+        @test status["total"] === true
+    end
+    let status = get_undef_status("""
+        function f(readfn, closefn)
+            count = 1
+            readone(; scale=1) = try
+                readfn(scale * count)
+            finally
+                closefn()
+            end
+            readone()
+            total += count
+            return total
+        end
+        """)
+        @test status["total"] === nothing
+    end
+    # A call that does not return may run after the `try` (`checked`), or end the process
+    # (`help`).
+    let status = get_undef_status("""
+        function f(openrows)
+            limit = 10
+            checked(x) = x <= limit ? x : throw(DomainError(x))
+            rows = try
+                Iterators.map(checked, openrows())
+            catch
+                ()
+            end
+            subtotal = sum(rows; init=0)
+            total += subtotal
+            return total
+        end
+        """; allow_noreturn_optimization=[:throw])
+        @test status["total"] === nothing
+    end
+    let status = get_undef_status("""
+        function f(args)
+            usage = "usage: f [--help]"
+            help() = (println(usage); exit(0))
+            try
+                "--help" in args && help()
+            catch
+            end
+            total += length(args)
+            return total
+        end
+        """; allow_noreturn_optimization=[:exit])
+        @test status["total"] === nothing
+    end
+end
+
 @testset "noreturn optimization" begin
     noreturn_syms = Symbol[:throw, :error, :rethrow, :exit]
 
@@ -3223,6 +3523,23 @@ end
         end
         """)
         @test urs == ["x = 2", "y = 3", "z = 4"]
+    end
+end
+
+@testset "local function called only after return" begin
+    # The analysis of the enclosing lambda does not report the body of the local function.
+    let urs = get_unreachable_statements("""
+        function f()
+            x = 1
+            function g()
+                println(x)
+                return x
+            end
+            return 0
+            g()
+        end
+        """)
+        @test urs == ["g()"]
     end
 end
 
