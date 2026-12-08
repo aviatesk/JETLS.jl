@@ -512,9 +512,13 @@ end
 
 area(side) = side^2
 end
+
+println(Shapes.Render.describe(3))
 ```
 
-Julia warns about it as well, though:
+Julia warns about it as well, but the code works, since the import refers to
+the binding `Shapes.area` itself, which is defined by the time `describe`
+calls it:
 
 > `julia defined-later.jl`
 ```@diagnostics-run; workspace = "undef-import", file = "defined-later.jl"
