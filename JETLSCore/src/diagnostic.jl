@@ -3249,9 +3249,9 @@ function collect_explicit_import_names(st0::SyntaxTree, fi::FileInfo)
                         # Not last: delete "name, " (name to before next name)
                         # Use identifier positions, not importpath, since importpath
                         # includes leading whitespace
-                        next_child = child[i + 1]
-                        next_id = @something get_local_import_identifier(next_child) continue
-                        delete_first = JS.first_byte(id_st)
+                        first_id = @something get_import_path_first_identifier(name_child) continue
+                        next_id = @something get_import_path_first_identifier(child[i + 1]) continue
+                        delete_first = JS.first_byte(first_id)
                         delete_last = JS.first_byte(next_id) - 1
                     end
                     delete_range = Range(;

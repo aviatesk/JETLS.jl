@@ -442,6 +442,16 @@ function get_local_import_identifier(st0::SyntaxTree)
     end
 end
 
+# The first identifier of the path of the `import`/`using` item `st0`, e.g. `a` for `a as b`
+function get_import_path_first_identifier(st0::SyntaxTree)
+    path = JS.head(st0) === :as ? st0[1] : st0
+    if JS.head(path) === :.
+        JS.numchildren(path) ≥ 1 || return nothing
+        path = path[1]
+    end
+    return JS.head(path) === :identifier ? path : nothing
+end
+
 function get_import_sort_key(st0::SyntaxTree)
     kind = JS.head(st0)
     if kind === :as

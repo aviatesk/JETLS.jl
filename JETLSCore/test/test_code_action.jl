@@ -325,6 +325,18 @@ end
         @test edit.range.start == positions[1]
         @test edit.range.var"end" == positions[2]
     end
+
+    # Aliased names are deleted with their original names
+    let (code_actions, uri, positions) = get_unused_import_code_actions(
+            "using Base: │sin as s, │cos\ncos(1.0)")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+    let (code_actions, uri, positions) = get_unused_import_code_actions(
+            "using Base: │sin, │cos as c\nc(1.0)")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
 end
 
 function get_undef_export_code_actions(marked_text::AbstractString)
