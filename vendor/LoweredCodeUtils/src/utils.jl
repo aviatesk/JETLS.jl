@@ -185,10 +185,16 @@ function ismethod_with_name(src::CodeInfo, @nospecialize(stmt), target::Abstract
     return match(Regex("(^|#)$target(\$|#)"), isa(name, GlobalRef) ? string(name.name) : string(name)) !== nothing
 end
 
+# JuliaLowering creates the types of closures with `Core.eval_closure_type`, which
+# its lowered code references by name (earlier versions embedded their own
+# `eval_closure_type` function)
+is_eval_closure_type(@nospecialize f) = is_global_ref(f, Core, :eval_closure_type) ||
+    (isa(f, Function) && nameof(f) === :eval_closure_type)
+
 # anonymous function types are defined in a :thunk expr with a characteristic CodeInfo
 function isanonymous_typedef(@nospecialize stmt)
     if isa(stmt, Expr)
-        stmt.head === :call && return isa(stmt.args[1], Function) && nameof(stmt.args[1]) === :eval_closure_type
+        stmt.head === :call && return is_eval_closure_type(stmt.args[1])
         stmt.head === :thunk || return false
         stmt = stmt.args[1]
     end

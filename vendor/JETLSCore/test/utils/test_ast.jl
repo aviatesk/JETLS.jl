@@ -1113,6 +1113,51 @@ end
     end
 end
 
+@testset "`find_struct_field_node`" begin
+    byte_range(node) = Int(JS.first_byte(node)):Int(JS.last_byte(node))
+    let node = jsparse("""
+            for (name, field) in ((:A, :y),)
+                @eval mutable struct \$name
+                    "documented"
+                    x::Integer
+                    \$field::Integer
+                    const z
+                    \$name() = new(1, 2, 3)
+                end
+            end
+        """)
+        rng = byte_range(node)
+        @test JS.sourcetext(JETLSCore.find_struct_field_node(node, rng, :A, 1, 3)) == "x::Integer"
+        @test JS.sourcetext(JETLSCore.find_struct_field_node(node, rng, :A, 2, 3)) == "\$field::Integer"
+        @test JS.sourcetext(JETLSCore.find_struct_field_node(node, rng, :A, 3, 3)) == "const z"
+        @test isnothing(JETLSCore.find_struct_field_node(node, rng, :A, 1, 2))
+    end
+    let node = jsparse("""
+            begin
+                struct A
+                    x::Integer
+                end
+                struct B
+                    y::Integer
+                end
+            end
+        """)
+        rng = byte_range(node)
+        @test JS.sourcetext(JETLSCore.find_struct_field_node(node, rng, :B, 1, 1)) == "y::Integer"
+        @test isnothing(JETLSCore.find_struct_field_node(node, rng, :C, 1, 1))
+        @test JS.sourcetext(JETLSCore.find_struct_field_node(node, byte_range(node[1][1]), :C, 1, 1)) ==
+            "x::Integer"
+    end
+    let node = jsparse("""
+            @eval struct \$name
+                \$(prefix...)
+                checksum::UInt
+            end
+        """)
+        @test isnothing(JETLSCore.find_struct_field_node(node, byte_range(node), :A, 2, 2))
+    end
+end
+
 @testset "iterate_toplevel_tree" begin
     let cnt = Ref(0), func1 = Ref(false), struct1 = Ref(false)
         JETLSCore.iterate_toplevel_tree(jlparse("""

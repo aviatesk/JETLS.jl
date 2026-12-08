@@ -640,6 +640,8 @@ const LOWERING_MACRO_EXPANSION_ERROR_CODE = "lowering/macro-expansion-error"
 const LOWERING_INTERNAL_ERROR_CODE = "lowering/internal-error"
 const LOWERING_UNDEF_GLOBAL_VAR_CODE = "lowering/undef-global-var"
 const LOWERING_UNDEF_LOCAL_VAR_CODE = "lowering/undef-local-var"
+const LOWERING_UNDEF_EXPORT_CODE = "lowering/undef-export"
+const LOWERING_UNDEF_IMPORT_CODE = "lowering/undef-import"
 const LOWERING_UNCONSTRAINED_STATIC_PARAMETER_CODE = "lowering/unconstrained-static-parameter"
 const LOWERING_CAPTURED_BOXED_VARIABLE_CODE = "lowering/captured-boxed-variable"
 const LOWERING_UNSORTED_IMPORT_NAMES_CODE = "lowering/unsorted-import-names"
@@ -687,6 +689,8 @@ const ALL_DIAGNOSTIC_CODES = Set{String}(String[
     LOWERING_INTERNAL_ERROR_CODE,
     LOWERING_UNDEF_GLOBAL_VAR_CODE,
     LOWERING_UNDEF_LOCAL_VAR_CODE,
+    LOWERING_UNDEF_EXPORT_CODE,
+    LOWERING_UNDEF_IMPORT_CODE,
     LOWERING_UNCONSTRAINED_STATIC_PARAMETER_CODE,
     LOWERING_CAPTURED_BOXED_VARIABLE_CODE,
     LOWERING_UNSORTED_IMPORT_NAMES_CODE,
@@ -1035,18 +1039,23 @@ end
 struct ImportInfo
     uri::URI
     name_range::Range
-    delete_range::Range
+    delete_range::Union{Nothing,Range}
     import_kind::Symbol
 end
 # Undef-global candidate emitted by the per-file phase (with fresh `ctx3`),
 # consumed by the cross-file phase (which only does a cheap def-name lookup).
 # Everything needed for the final `Diagnostic` is pre-computed so the cache
-# carries no reference to lowering contexts.
+# carries no reference to lowering contexts. The candidate is dropped when the
+# analysis unit defines `name` in `bmod`, or `owner`, the binding that
+# `bmod.name` is imported from.
 struct UndefGlobalCandidate
+    code::String
     bmod::Module
     name::String
+    owner::GlobalRef
     range::Range
     message::String
+    data::Union{Nothing,DeleteRangeData}
 end
 struct PerFileDiagnosticsResult
     diagnostics::Vector{Diagnostic}

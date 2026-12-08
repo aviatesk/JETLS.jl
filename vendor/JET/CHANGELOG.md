@@ -6,7 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 <!-- links start -->
-[Unreleased]: https://github.com/aviatesk/JET.jl/compare/v0.13.5...HEAD
+[Unreleased]: https://github.com/aviatesk/JET.jl/compare/v0.13.6...HEAD
+[0.13.6]: https://github.com/aviatesk/JET.jl/compare/v0.13.5...v0.13.6
 [0.13.5]: https://github.com/aviatesk/JET.jl/compare/v0.13.4...v0.13.5
 [0.13.4]: https://github.com/aviatesk/JET.jl/compare/v0.13.3...v0.13.4
 [0.13.3]: https://github.com/aviatesk/JET.jl/compare/v0.13.2...v0.13.3
@@ -70,10 +71,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `VirtualFrame.span` is now `nothing` for code located at a call to a macro
+  defined in another file when the call spans multiple lines, e.g. the code on
+  the first line of `@sync for x in xs ... end`, whose span covered the whole
+  call. Reports print only the line for such code, as for code within other
+  macro calls.
+
+## [0.13.6]
+
+### Added
+
+- Added the byte column and byte range of the reported code to `VirtualFrame`,
+  as its `span` field of the new `SourceSpan` type, on Julia 1.14 and later,
+  where JuliaLowering records them for code lowered from source text. Reports
+  print the column after the line, e.g. `@ Main /path/to/file.jl:2:17`. These
+  are mostly unavailable for code within macro calls, such as `@inbounds`, and
+  for documented structs with macro calls, whose locations record only lines.
+
 ### Fixed
 
 - Fixed the messages of syntax error reports repeating `syntax: ` on Julia 1.15,
   e.g. `Syntax error: syntax: function argument name not unique`.
+- Fixed reports qualifying infix operators and the names that a module takes by `using`,
+  such as those of `Base`, with the module: `report_file` printed `(c::Char :* 2)`, and
+  code in a module `M` printed `(c::Char Main.M.:* 2)` and `Main.M.sin(s::String)`. They
+  are now printed as `(c::Char * 2)` and `sin(s::String)`.
 
 ## [0.13.5]
 

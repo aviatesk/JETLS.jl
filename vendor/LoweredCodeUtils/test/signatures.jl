@@ -33,6 +33,11 @@ module LoweringWorldAge
 function fworld end   # forward-declare the binding so it predates the world snapshot taken in the test
 end
 
+# For a copy of Base's `merge` of NamedTuples, defined with the lowering in use: Base's own was
+# lowered while bootstrapping, by flisp even where JuliaLowering lowers what follows, and the
+# two do not make the same generator for it
+module NamedTupleMerge end
+
 # Extract signatures from `ex`. Both this and `extract_signatures_in_world` are defined at top
 # level (not as closures at the call site) so they predate the world snapshot taken in the test
 # and are reachable by `invoke_in_world`.
@@ -295,15 +300,18 @@ bodymethtest5(x, y=Dict(1=>2)) = 5
             end
         end
     end
-    frame = Frame(Base, ex)
+    Core.eval(NamedTupleMerge, ex)
+    frame = Frame(NamedTupleMerge, ex)
     rename_framemethods!(frame)
     empty!(signatures)
     stmt = JuliaInterpreter.pc_expr(frame)
     if !LoweredCodeUtils.ismethod(stmt)
         JuliaInterpreter.next_until!(LoweredCodeUtils.is_frame_at_method, frame, true)
     end
-    methoddef!(signatures, frame; define=false)  # this tests that the return isn't `nothing`
-    methoddef!(signatures, frame; define=false)
+    @test methoddef!(signatures, frame; define=false) !== nothing
+    # flisp defines the generator before the method, JuliaLowering within its definition,
+    # where the first call finds it too
+    length(signatures) < 2 && methoddef!(signatures, frame; define=false)
     @test length(signatures) == 2  # both the GeneratedFunctionStub and the main method
 
     # With anonymous functions in signatures

@@ -7,14 +7,10 @@ TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
 
 [sources.JSON3]
-subdir = "vendor/JSON3"
-rev = "ba947058f3c9801b809f1b96e6df10fa37f3c283"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../vendor/JSON3"
 
 [sources.JETLSCore]
-subdir = "vendor/JETLSCore"
-rev = "ba947058f3c9801b809f1b96e6df10fa37f3c283"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../vendor/JETLSCore"
 
 [compat]
 Struct2JSONSchema = "0.6"

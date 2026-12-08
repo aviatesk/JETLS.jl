@@ -18,6 +18,8 @@ Counter() = Counter(0)
 increment!(counter::Counter) = counter.count += 1
 Base.getindex(counter::Counter) = counter.count
 
+const AnalyzedTexts = Dict{URI,Union{String,JETLSCore.FileInfo,JETLSCore.SavedFileInfo}}
+
 struct LSInterpreter{S<:Server} <: JET.ConcreteInterpreter
     server::S
     execution::AnalysisExecution
@@ -26,23 +28,26 @@ struct LSInterpreter{S<:Server} <: JET.ConcreteInterpreter
     activation_done::Union{Nothing,Base.Event}
     warning_reports::Vector{JETLSCore.ToplevelWarningReport}
     current_node::Base.RefValue{JS.SyntaxNode}
+    # the texts of the files that the analysis reads
+    analyzed_texts::AnalyzedTexts
     state::JET.InterpretationState
     function LSInterpreter(
             server::S, execution::AnalysisExecution, analyzer::LSAnalyzer, counter::Counter,
             activation_done::Union{Nothing,Base.Event}
         ) where S<:Server
         return new{S}(server, execution, analyzer, counter, activation_done,
-            JETLSCore.ToplevelWarningReport[], Base.RefValue{JS.SyntaxNode}())
+            JETLSCore.ToplevelWarningReport[], Base.RefValue{JS.SyntaxNode}(), AnalyzedTexts())
     end
     function LSInterpreter(
             server::S, execution::AnalysisExecution, analyzer::LSAnalyzer, counter::Counter,
             activation_done::Union{Nothing,Base.Event},
             warning_reports::Vector{JETLSCore.ToplevelWarningReport},
             current_node::Base.RefValue{JS.SyntaxNode},
+            analyzed_texts::AnalyzedTexts,
             state::JET.InterpretationState,
         ) where S<:Server
         return new{S}(server, execution, analyzer, counter, activation_done,
-            warning_reports, current_node, state)
+            warning_reports, current_node, analyzed_texts, state)
     end
 end
 
@@ -63,7 +68,8 @@ JET.InterpretationState(interp::LSInterpreter) = interp.state
 function JET.ConcreteInterpreter(interp::LSInterpreter, state::JET.InterpretationState)
     return LSInterpreter(
         interp.server, interp.execution, interp.analyzer, interp.counter,
-        interp.activation_done, interp.warning_reports, interp.current_node, state)
+        interp.activation_done, interp.warning_reports, interp.current_node,
+        interp.analyzed_texts, state)
 end
 JET.ToplevelAbstractAnalyzer(interp::LSInterpreter) = interp.analyzer
 function JET.concretization_patterns(interp::LSInterpreter, filename::AbstractString)
@@ -325,6 +331,7 @@ function JET.try_read_file(interp::LSInterpreter, include_context::Module, filen
     end
     fi = JETLSCore.get_saved_file_info(interp.server.state, uri)
     if !isnothing(fi)
+        interp.analyzed_texts[uri] = fi
         parsed_stream = fi.parsed_stream
         if !JS.any_error(parsed_stream)
             return fi.syntax_node
@@ -333,14 +340,16 @@ function JET.try_read_file(interp::LSInterpreter, include_context::Module, filen
         end
     end
     # fallback to the default file-system-based include
-    return @invoke JET.try_read_file(
+    text = @invoke JET.try_read_file(
         interp::JET.ConcreteInterpreter, include_context::Module, filename::AbstractString)
+    text isa String && (interp.analyzed_texts[uri] = text)
+    return text
 end
 
 # XXX This is an ad-hoc overload to make `node` available in the following `JuliaInterpreter.step_expr!`
-function JET.lower_with_err_handling(interp::LSInterpreter, node::JS.SyntaxNode, xblk::Expr)
+function JET.lower_with_err_handling(interp::LSInterpreter, node::JS.SyntaxNode, xblk::Expr, st)
     interp.current_node[] = node
-    @invoke JET.lower_with_err_handling(interp::JET.ConcreteInterpreter, node::JS.SyntaxNode, xblk::Expr)
+    @invoke JET.lower_with_err_handling(interp::JET.ConcreteInterpreter, node::JS.SyntaxNode, xblk::Expr, st::Any)
 end
 
 function JuliaInterpreter.step_expr!(
@@ -352,7 +361,7 @@ function JuliaInterpreter.step_expr!(
     if func === Core._typebody!
         structtyp = JuliaInterpreter.lookup(frame, node.args[3])
         ftypes = JuliaInterpreter.lookup(frame, node.args[4])::Core.SimpleVector
-        report_abstract_fields!(interp, frame, structtyp, ftypes)
+        report_abstract_fields!(interp, frame, frame.pc, structtyp, ftypes)
     end
     pc = frame.pc
     ret = @invoke JuliaInterpreter.step_expr!(
@@ -364,7 +373,7 @@ function JuliaInterpreter.step_expr!(
         for structtyp in frame.framedata.ssavalues[pc]
             structtyp isa Type || continue
             ftypes = (Base.unwrap_unionall(structtyp)::DataType).types
-            report_abstract_fields!(interp, frame, structtyp, ftypes)
+            report_abstract_fields!(interp, frame, pc, structtyp, ftypes)
         end
     end
     return ret
@@ -377,7 +386,7 @@ is_resolve_typegroup(@nospecialize func) = false
 end
 
 function report_abstract_fields!(
-        interp::LSInterpreter, frame::JuliaInterpreter.Frame, @nospecialize(structtyp),
+        interp::LSInterpreter, frame::JuliaInterpreter.Frame, pc::Int, @nospecialize(structtyp),
         ftypes::Core.SimpleVector
     )
     # Field types of closure types are determined by lowering and can't be annotated
@@ -391,7 +400,7 @@ function report_abstract_fields!(
         if JETLSCore.is_abstract_fieldtype(ft)
             filename = JET.InterpretationState(interp).filename
             fieldline = @something extract_field_line(
-                interp, frame, nameof(structtyp), fname) continue
+                interp, frame, pc, nameof(structtyp), fname, i, length(ftypes)) continue
             push!(interp.warning_reports, JETLSCore.AbstractFieldReport(filename, fieldline, structtyp, fname, ft))
         end
     end
@@ -399,20 +408,45 @@ function report_abstract_fields!(
 end
 
 # TODO Use lowered `SyntaxTree` for finding field line for macro-generated structs
-function extract_field_line(interp::LSInterpreter, frame::JuliaInterpreter.Frame, structname::Symbol, fname::Symbol)
+function extract_field_line(
+        interp::LSInterpreter, frame::JuliaInterpreter.Frame, pc::Int, structname::Symbol,
+        fname::Symbol, fieldidx::Int, nfields::Int
+    )
     node = isassigned(interp.current_node) ? interp.current_node[] : nothing
+    filename = JET.InterpretationState(interp).filename
     if node !== nothing
         fieldline = JETLSCore.try_extract_field_line(node, structname, fname)
         fieldline === nothing || return fieldline
+        # e.g. the struct that `@eval` defines with an interpolated name
+        rng = frame_byte_range(frame, pc, filename)
+        if rng !== nothing
+            fieldline = JETLSCore.find_struct_field_node(node, rng, structname, fieldidx, nfields)
+            fieldline === nothing || return fieldline
+        end
     end
-    line = JuliaInterpreter.linenumber(frame)
+    line = JuliaInterpreter.linenumber(frame, pc)
     line === nothing || return line
     # e.g. the frame defining a struct in `Core.eval`ed code carries no line information
     if node !== nothing
         fieldline = JETLSCore.try_extract_field_line(node, structname, fname; interpolated=true)
         fieldline === nothing || return fieldline
     end
-    return caller_line(frame, JET.InterpretationState(interp).filename)
+    return caller_line(frame, filename)
+end
+
+# The byte range of the code in `filename` of the statement at `pc` of `frame`, which
+# JuliaLowering records for code lowered from source text
+function frame_byte_range(frame::JuliaInterpreter.Frame, pc::Int, filename::String)
+    @static if isdefined(CC, :source_location)
+        di = frame.framecode.src.debuginfo
+        while CC.has_prev_debuginfo(di, pc)
+            di, pc = CC.prev_debuginfo(di, pc)
+        end
+        JETLSCore.paths_equal(String(CC.IRShow.debuginfo_file1(di)), filename) || return nothing
+        loc = CC.source_location(di, pc)
+        loc.col > 0 && return loc.byte:loc.byte_end
+    end
+    return nothing
 end
 
 # the line of the innermost caller in `filename`, e.g. that of `@eval`

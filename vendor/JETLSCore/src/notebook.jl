@@ -603,7 +603,11 @@ function global_to_cell_range(concat::ConcatenatedNotebook, range::Range)
     start_result = @something global_to_cell_position(concat, range.start) return nothing
     cell_uri, start_pos = start_result
     end_result = @something global_to_cell_position(concat, range.var"end") return nothing
-    _, end_pos = end_result
+    end_cell_uri, end_pos = end_result
+    if end_cell_uri != cell_uri
+        # e.g. a range computed for a cell before an edit that shortened it
+        end_pos = Position(; line = start_pos.line, character = Int(typemax(Int32)))
+    end
     return cell_uri, Range(; start = start_pos, var"end" = end_pos)
 end
 

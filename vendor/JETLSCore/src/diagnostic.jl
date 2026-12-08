@@ -293,11 +293,9 @@ stackframe_filename(file::AbstractString) = chopprefix(file, "." * Base.Filesyst
 is_unknown_file(file::Symbol) = file === :none || file === Symbol("")
 is_unknown_file(filename::AbstractString) = filename == "none" || isempty(filename)
 
-function jet_frame_to_location(frame)
-    is_unknown_file(frame.file) && return nothing
-    return Location(;
-        uri = something(jet_frame_to_uri(frame)),
-        range = jet_frame_to_range(frame))
+function jet_frame_to_location(frame, file_info = Returns(nothing))
+    uri = @something jet_frame_to_uri(frame) return nothing
+    return Location(; uri, range = jet_frame_to_range(frame, file_info))
 end
 
 function jet_frame_to_uri(frame)
@@ -305,8 +303,25 @@ function jet_frame_to_uri(frame)
     return to_valid_uri(String(frame.file))
 end
 
-function jet_frame_to_range(frame)
+"""
+    jet_frame_to_range(frame::JET.VirtualFrame, file_info = Returns(nothing)) -> Range
+
+Return the range of the code that `frame` locates: the byte range of the code when `frame`
+records it and `file_info(uri)` returns the file info of the analyzed text of `frame.file`,
+or the whole line otherwise.
+"""
+function jet_frame_to_range(frame, file_info = Returns(nothing))
     line = JET.fixed_line_number(frame)
+    span = frame.span
+    if line == frame.line && span !== nothing
+        uri = jet_frame_to_uri(frame)
+        fi = uri === nothing ? nothing : file_info(uri)::Union{Nothing,FileInfo,SavedFileInfo}
+        if fi !== nothing
+            range = byte_range_to_range(JET.byte_range(span), fi)
+            # the text of `fi` may have been changed since the analysis
+            range.start.line == line - 1 && return range
+        end
+    end
     return line_range(line)
 end
 
@@ -367,7 +382,8 @@ function jet_result_to_diagnostics!(
         world::UInt, postprocessor::JET.PostProcessor;
         markdown_rendering::Bool = false,
         displaysize::Union{Nothing,Tuple{Int,Int}} = nothing,
-        ignore_toplevel_error_report::Bool = false
+        ignore_toplevel_error_report::Bool = false,
+        file_info = Returns(nothing)
     )
     report = result.res.toplevel_error_report
     if report !== nothing && report.file != "none" && !ignore_toplevel_error_report
@@ -383,7 +399,7 @@ function jet_result_to_diagnostics!(
         push!(uri2diagnostics[uri], diagnostic)
     end
     displayable_reports = collect_displayable_reports(result.res.inference_error_reports, keys(uri2diagnostics))
-    jet_inference_error_reports_to_diagnostics!(uri2diagnostics, displayable_reports, world, postprocessor)
+    jet_inference_error_reports_to_diagnostics!(uri2diagnostics, displayable_reports, world, postprocessor; file_info)
     return uri2diagnostics
 end
 
@@ -608,10 +624,11 @@ end
 
 function jet_inference_error_reports_to_diagnostics!(
         uri2diagnostics::URI2Diagnostics, reports::Vector{JET.InferenceErrorReport},
-        world::UInt, postprocessor::JET.PostProcessor
+        world::UInt, postprocessor::JET.PostProcessor;
+        file_info = Returns(nothing)
     )
     for report in reports
-        diagnostic = jet_inference_error_report_to_diagnostic(report, world, postprocessor)
+        diagnostic = jet_inference_error_report_to_diagnostic(report, world, postprocessor; file_info)
         topframeidx = first(inference_error_report_stack(report))
         topframe = report.vst[topframeidx]
         is_unknown_file(topframe.file) && continue # TODO Figure out why this is necessary
@@ -621,9 +638,20 @@ function jet_inference_error_reports_to_diagnostics!(
     return uri2diagnostics
 end
 
+"""
+    jet_inference_error_report_to_diagnostic(
+            report::JET.InferenceErrorReport, world::UInt, postprocessor::JET.PostProcessor;
+            file_info = Returns(nothing)
+        ) -> Diagnostic
+
+Convert `report` into a diagnostic. `file_info(uri)` returns the file info of the text of
+`uri` that the analysis analyzed, which makes the ranges of the code located with byte
+ranges precise, or `nothing`, which makes them cover the whole lines.
+"""
 function jet_inference_error_report_to_diagnostic(
         @nospecialize(report::JET.InferenceErrorReport),
-        world::UInt, postprocessor::JET.PostProcessor
+        world::UInt, postprocessor::JET.PostProcessor;
+        file_info = Returns(nothing)
     )
     rstack = inference_error_report_stack(report)
     topframe = report.vst[first(rstack)]
@@ -633,7 +661,7 @@ function jet_inference_error_report_to_diagnostic(
     relatedInformation = DiagnosticRelatedInformation[]
     for related_frame in inference_error_report_related_frames(report)
         frame = report.vst[related_frame.idx]
-        location = @something jet_frame_to_location(frame) continue
+        location = @something jet_frame_to_location(frame, file_info) continue
         sig = Base.invoke_in_world(world,
             sprint, JET.print_frame_sig, frame, JET.PrintConfig())::String
         label = related_frame_label(related_frame.kind)
@@ -642,7 +670,7 @@ function jet_inference_error_report_to_diagnostic(
     end
     code = inference_error_report_code(report)
     return Diagnostic(;
-        range = jet_frame_to_range(topframe),
+        range = jet_frame_to_range(topframe, file_info),
         severity = inference_error_report_severity(report),
         message,
         source = DIAGNOSTIC_SOURCE_SAVE,
@@ -1367,15 +1395,13 @@ function collect_undef_global_candidates!(
         # struct names. Only actual reads can be undefined-global candidates.
         any(o -> o.kind === :use, occurrences) || continue
         bmod = @something binfo.mod continue
-        Base.invoke_in_world(world, isdefinedglobal, bmod, Symbol(binfo.name))::Bool && continue
-        if !isnothing(analyzer)
-            b = convert(Core.Binding, GlobalRef(bmod, Symbol(binfo.name)))
-            # JET records the state of an imported global on the partition of its owner
-            bp = leaf_binding_partition(b, world)
-            haskey(JET.AnalyzerState(analyzer).binding_states, bp) && continue
-        end
         bn = binfo.name
-        message = postprocessor("`$(bmod).$(bn)` is not defined")
+        is_undefined_global(bmod, bn, world, analyzer) || continue
+        # As in `inference/undef-global-var`, whose report on the same use is hidden when the
+        # messages match, an imported name is reported as the binding it is imported from,
+        # e.g. `Base.typo` after `using Base: typo`
+        owner = leaf_binding(convert(Core.Binding, GlobalRef(bmod, Symbol(bn))), world).first.globalref
+        message = postprocessor("`$(owner.mod).$(owner.name)` is not defined")
         for occ in sort!(collect(occurrences); by = o -> JS.first_byte(o.tree))
             occ.kind === :use || continue
             provs = BS.flattened_provenance(occ.tree)
@@ -1386,18 +1412,233 @@ function collect_undef_global_candidates!(
             range = jsobj_to_range(last(provs), fi)
             key = LoweringDiagnosticKey(range, bk, bn)
             key in reported ? continue : push!(reported, key)
-            push!(candidates, UndefGlobalCandidate(bmod, bn, range, message))
+            push!(candidates, UndefGlobalCandidate(
+                LOWERING_UNDEF_GLOBAL_VAR_CODE, bmod, bn, owner, range, message, nothing))
         end
     end
 end
 
-function leaf_binding_partition(b::Core.Binding, world::UInt)
+# Whether the global `bmod.name` is neither defined in `world` nor known to full analysis,
+# which may leave a global undefined without concretizing its definition
+function is_undefined_global(
+        bmod::Module, name::String, world::UInt, analyzer::Union{Nothing,LSAnalyzer}
+    )
+    Base.invoke_in_world(world, isdefinedglobal, bmod, Symbol(name))::Bool && return false
+    if !isnothing(analyzer)
+        b = convert(Core.Binding, GlobalRef(bmod, Symbol(name)))
+        # JET records the state of an imported global on the partition of its owner
+        bp = leaf_binding(b, world).second
+        haskey(JET.AnalyzerState(analyzer).binding_states, bp) && return false
+    end
+    return true
+end
+
+# This analysis reports `lowering/undef-export` for the names that `export`/`public`
+# statements list but `context_module` doesn't define. Lowering doesn't leave bindings for
+# these names, so they are taken from `st0`. As with `lowering/undef-global-var`, the
+# candidates are dropped later when the analysis unit defines them elsewhere. A statement
+# nested in another expression, e.g. in a branch of `if` or `@static if` or in a macro
+# argument, may not run, so its names are reported only when full analysis has run it,
+# i.e. made them exported or public.
+function collect_undef_export_candidates!(
+        candidates::Vector{UndefGlobalCandidate}, fi::FileInfo, st0::SyntaxTree,
+        context_module::Module, world::UInt, analyzer::Union{Nothing,LSAnalyzer},
+        postprocessor::LSPostProcessor
+    )
+    nested = JS.head(st0) ∉ (:export, :public)
+    traverse(st0) do st0′::SyntaxTree
+        kind = JS.head(st0′)
+        if kind === :quote || kind === :module
+            return traversal_no_recurse
+        end
+        kind === :export || kind === :public || return nothing
+        for i = 1:JS.numchildren(st0′)
+            name_st = st0′[i]
+            JS.head(name_st) === :identifier || continue
+            name = @something get_name_val(name_st) continue
+            startswith(name, '#') && continue
+            if nested
+                isvisible = kind === :export ? Base.isexported : Base.ispublic
+                Base.invoke_in_world(world, isvisible, context_module, Symbol(name))::Bool ||
+                    continue
+            end
+            is_undefined_global(context_module, name, world, analyzer) || continue
+            message = postprocessor(kind === :export ?
+                "`$(context_module).$(name)` is exported but not defined" :
+                "`$(context_module).$(name)` is declared public but not defined")
+            names = UnitRange{Int}[name_byte_range(fi, st0′[k]) for k = 1:JS.numchildren(st0′)]
+            delete_range = list_item_delete_range(fi, st0′, names, i, nested)
+            data = delete_range === nothing ? nothing :
+                DeleteRangeData(kind === :export ? :undef_export : :undef_public, delete_range)
+            push!(candidates, UndefGlobalCandidate(
+                LOWERING_UNDEF_EXPORT_CODE, context_module, name,
+                GlobalRef(context_module, Symbol(name)), jsobj_to_range(name_st, fi), message,
+                data))
+        end
+        return traversal_no_recurse
+    end
+    return candidates
+end
+
+# The range that deletes the `i`-th of the items at the byte ranges `items` that the
+# statement `st0` lists, e.g. the names of an `export` statement, or the whole statement
+# when it lists only that item. Other items are deleted with the comma that separates them
+# from the next item, or from the previous item for the last one, and the whitespace around
+# it, or with their whole line when it has nothing else. An item that ends a line it does
+# not start is deleted up to the next item, and one whitespace is kept after a token right
+# before the item, such as `:` in `using M:x, y`. An item is deleted with the parentheses
+# around it, e.g. `(==)`. It is `nothing` when the deletion would remove something else,
+# such as a comment or other parentheses, e.g. those of `Base.:(==)`, or would leave the
+# expression containing a `nested` statement, e.g. `@eval`, without its argument.
+function list_item_delete_range(
+        fi::FileInfo, st0::SyntaxTree, items::Vector{UnitRange{Int}}, i::Int, nested::Bool
+    )
+    n = length(items)
+    buf = fi.parsed_stream.textbuf
+    isblank(b::UInt8) = b == UInt8(' ') || b == UInt8('\t')
+    name = items[i]
+    while (first(name) > 1 && last(name) < length(buf) &&
+           buf[first(name)-1] == UInt8('(') && buf[last(name)+1] == UInt8(')'))
+        name = first(name)-1:last(name)+1
+    end
+    if n == 1
+        UInt8('#') in view(buf, JS.first_byte(st0):first(name)-1) && return nothing
+        if nested
+            line_start = JS.first_byte(st0)
+            while line_start > 1 && isblank(buf[line_start-1]); line_start -= 1; end
+            line_start == 1 || buf[line_start-1] == UInt8('\n') || return nothing
+        end
+        return line_absorbing_delete_range(st0, fi)
+    elseif i < n
+        comma = last(name) + 1
+        while comma ≤ length(buf) && isblank(buf[comma]); comma += 1; end
+        comma ≤ length(buf) && buf[comma] == UInt8(',') || return nothing
+        first_byte, last_byte = first(name), comma
+        while last_byte < length(buf) && isblank(buf[last_byte+1]); last_byte += 1; end
+        line_start = first_byte
+        while line_start > 1 && isblank(buf[line_start-1]); line_start -= 1; end
+        line_end = last_byte + 1
+        line_end ≤ length(buf) && buf[line_end] == UInt8('\r') && (line_end += 1)
+        if line_end ≤ length(buf) && buf[line_end] == UInt8('\n')
+            if line_start == 1 || buf[line_start-1] == UInt8('\n')
+                first_byte, last_byte = line_start, line_end
+            elseif all(b -> b == UInt8('\n') || b == UInt8('\r') || isblank(b),
+                       view(buf, line_end+1:first(items[i+1])-1))
+                last_byte = first(items[i+1]) - 1
+            end
+        end
+        prev = buf[first_byte-1]
+        if !isblank(prev) && prev != UInt8('\n') && last_byte > comma
+            last_byte -= 1
+        end
+    else
+        last(name) < length(buf) && buf[last(name)+1] == UInt8(')') && return nothing
+        first_byte, last_byte = last(items[i-1]) + 1, last(name)
+        while first_byte < first(name) && buf[first_byte] == UInt8(')'); first_byte += 1; end
+        separator = view(buf, first_byte:first(name)-1)
+        count(==(UInt8(',')), separator) == 1 || return nothing
+        all(b -> b == UInt8(',') || b == UInt8('\n') || b == UInt8('\r') || isblank(b),
+            separator) || return nothing
+    end
+    return Range(;
+        start = offset_to_xy(fi, first_byte),
+        var"end" = offset_to_xy(fi, last_byte + 1))
+end
+
+# The byte range of the name `name_st`, including the `var"` and `"` around it if any
+function name_byte_range(fi::FileInfo, name_st::SyntaxTree)
+    fb, lb = JS.first_byte(name_st), JS.last_byte(name_st)
+    buf = fi.parsed_stream.textbuf
+    if fb > 4 && lb < length(buf) && view(buf, fb-4:fb-1) == b"var\"" && buf[lb+1] == UInt8('"')
+        return fb-4:lb+1
+    end
+    return fb:lb
+end
+
+# This analysis reports `lowering/undef-import` for the names that `import`/`using`
+# statements import from a module where they are undeclared, i.e. where Julia warns when
+# it runs such a statement. The uses of the name throw an `UndefVarError`, which
+# `lowering/undef-global-var` reports. As with `lowering/undef-export`, the candidates are
+# dropped later when the analysis unit defines the names, and a statement nested in another
+# expression is reported only when full analysis has run it, i.e. made the name an explicit
+# import of the binding.
+function collect_undef_import_candidates!(
+        candidates::Vector{UndefGlobalCandidate}, fi::FileInfo, st0::SyntaxTree,
+        context_module::Module, world::UInt, analyzer::Union{Nothing,LSAnalyzer},
+        postprocessor::LSPostProcessor
+    )
+    nested = JS.head(st0) ∉ (:import, :using)
+    traverse(st0) do st0′::SyntaxTree
+        kind = JS.head(st0′)
+        if kind === :quote || kind === :module
+            return traversal_no_recurse
+        end
+        kind === :import || kind === :using || return nothing
+        foreach_imported_name(st0′, context_module, world) do name_st, local_st, mod::Module, i::Int
+            name = @something get_name_val(name_st) return
+            local_name = @something get_name_val(local_st) return
+            if nested
+                is_explicit_import_of(context_module, local_name, mod, name, world) || return
+            end
+            owner = @something undeclared_global_owner(mod, name, world, analyzer) return
+            message = postprocessor("`$(mod).$(name)` is imported but not defined")
+            delete_range = list_item_delete_range(fi, st0′, import_item_byte_ranges(fi, st0′), i, nested)
+            data = delete_range === nothing ? nothing : DeleteRangeData(:undef_import, delete_range)
+            push!(candidates, UndefGlobalCandidate(
+                LOWERING_UNDEF_IMPORT_CODE, mod, name, owner, jsobj_to_range(name_st, fi),
+                message, data))
+        end
+        return traversal_no_recurse
+    end
+    return candidates
+end
+
+# The binding that the global `mod.name` resolves to in `world` when it is undeclared there,
+# as Julia checks when importing it, unless full analysis knows it; `nothing` otherwise
+function undeclared_global_owner(
+        mod::Module, name::String, world::UInt, analyzer::Union{Nothing,LSAnalyzer}
+    )
+    (owner, bpart) = leaf_binding(convert(Core.Binding, GlobalRef(mod, Symbol(name))), world)
+    Base.is_some_guard(Base.binding_kind(bpart)) || return nothing
+    if analyzer !== nothing && haskey(JET.AnalyzerState(analyzer).binding_states, bpart)
+        return nothing
+    end
+    return owner.globalref
+end
+
+# The byte ranges of the items that the `import`/`using` statement `st0` lists, i.e. the
+# names after `:` or the paths without it, from their first name to their last name or alias
+function import_item_byte_ranges(fi::FileInfo, st0::SyntaxTree)
+    is_colon = JS.numchildren(st0) == 1 && JS.head(st0[1]) === :(:)
+    items = is_colon ? st0[1] : st0
+    ranges = UnitRange{Int}[]
+    for k = (is_colon ? 2 : 1):JS.numchildren(items)
+        item = items[k]
+        path = JS.head(item) === :as ? item[1] : item
+        first_st = JS.head(path) === :. ? path[1] : path
+        last_st = JS.head(item) === :as ? item[2] :
+            JS.head(path) === :. ? path[JS.numchildren(path)] : path
+        push!(ranges, first(name_byte_range(fi, first_st)):last(name_byte_range(fi, last_st)))
+    end
+    return ranges
+end
+
+# Whether `context_module` binds `local_name` as an explicit import of `mod.name` in `world`
+function is_explicit_import_of(
+        context_module::Module, local_name::String, mod::Module, name::String, world::UInt
+    )
+    bpart = Base.lookup_binding_partition(world, GlobalRef(context_module, Symbol(local_name)))
+    Base.is_some_explicit_imported(Base.binding_kind(bpart)) || return false
+    return Base.partition_restriction(bpart) === convert(Core.Binding, GlobalRef(mod, Symbol(name)))
+end
+
+function leaf_binding(b::Core.Binding, world::UInt)
     partition = Base.lookup_binding_partition(world, b)
     @static if isdefinedglobal(CC, :LeafAccess)
-        return CC.walk_binding_partition(b, partition, world, #=write=#false).second.partition
+        leaf = CC.walk_binding_partition(b, partition, world, #=write=#false).second
+        return leaf.binding => leaf.partition
     else
-        _, (_, bp) = CC.walk_binding_partition(b, partition, world)
-        return bp
+        return CC.walk_binding_partition(b, partition, world).second
     end
 end
 
@@ -1428,20 +1669,21 @@ function emit_undef_global_diagnostics!(
         diagnostics::Vector{Diagnostic}, candidates::Vector{UndefGlobalCandidate},
         mod_def_used_names::Dict{Module,DefUsedNames},
     )
-    code = LOWERING_UNDEF_GLOBAL_VAR_CODE
-    cdesc = diagnostic_code_description(code)
+    function is_defined(mod::Module, name::String)
+        def_used_names = get(mod_def_used_names, mod, nothing)
+        return def_used_names !== nothing && name in def_used_names.def
+    end
     for c in candidates
-        def_used_names = get(mod_def_used_names, c.bmod, nothing)
-        if def_used_names !== nothing && c.name in def_used_names.def
-            continue
-        end
+        is_defined(c.bmod, c.name) && continue
+        is_defined(c.owner.mod, String(c.owner.name)) && continue
         push!(diagnostics, Diagnostic(;
             range = c.range,
             severity = DiagnosticSeverity.Warning,
             message = c.message,
             source = DIAGNOSTIC_SOURCE_LIVE,
-            code,
-            codeDescription = cdesc))
+            code = c.code,
+            codeDescription = diagnostic_code_description(c.code),
+            data = c.data))
     end
 end
 
@@ -1658,6 +1900,57 @@ function foreach_import_reference(
     return nothing
 end
 
+# Calls `callback(name_st, local_st, mod, i)` for each name `name_st` that the `i`-th item of
+# the `import`/`using` statement `st0` imports from the module `mod` and binds as
+# `local_st`, with the paths resolved in `world`. The last name of a path without `:` is
+# imported only by `import`, since `using` requires it to name a module.
+function foreach_imported_name(
+        callback, st0::SyntaxTree, context_module::Module, world::UInt
+    )
+    local_names = import_local_names(st0)
+    if JS.numchildren(st0) == 1 && JS.head(st0[1]) === :(:)
+        colon = st0[1]
+        mod = @something resolve_import_path(Returns(nothing), colon[1], context_module,
+            local_names, world) return nothing
+        for i = 2:JS.numchildren(colon)
+            item = colon[i]
+            path = JS.head(item) === :as ? item[1] : item
+            # e.g. `Tokens` in `Tokenize` for `using CSTParser: Tokenize.Tokens`
+            (name_st, item_mod) = @something resolve_import_item(path, mod, world) continue
+            local_st = @something get_local_import_identifier(item) continue
+            callback(name_st, local_st, item_mod, i - 1)
+        end
+    elseif JS.head(st0) === :import
+        for i = 1:JS.numchildren(st0)
+            item = st0[i]
+            path = JS.head(item) === :as ? item[1] : item
+            JS.head(path) === :. && JS.numchildren(path) ≥ 1 || continue
+            name_st = path[JS.numchildren(path)]
+            local_st = @something get_local_import_identifier(item) continue
+            resolve_import_path(path, context_module, local_names, world) do id::SyntaxTree, mod::Module
+                id === name_st && callback(name_st, local_st, mod, i)
+            end
+        end
+    end
+    return nothing
+end
+
+# The last name of the path `path` of an item after `:` in an `import`/`using` statement,
+# together with the module it is looked up in, where the path starts from `mod`
+function resolve_import_item(path::SyntaxTree, mod::Module, world::UInt)
+    JS.head(path) === :identifier && return path, mod
+    JS.head(path) === :. || return nothing
+    n = JS.numchildren(path)
+    n ≥ 1 || return nothing
+    for j = 1:n-1
+        id = path[j]
+        JS.head(id) === :identifier || return nothing
+        mod = @something global_module(mod, Symbol(name_val(id)), world) return nothing
+    end
+    name_st = path[n]
+    return JS.head(name_st) === :identifier ? (name_st, mod) : nothing
+end
+
 # The names that the `import`/`using` statement `st0` binds in the importing module
 function import_local_names(st0::SyntaxTree)
     names = Symbol[]
@@ -1706,7 +1999,8 @@ function resolve_import_root(
         context_module::Module, name::Symbol, local_names::Vector{Symbol}, world::UInt
     )
     mod = global_module(context_module, name, world)
-    mod !== nothing && parentmodule(mod) === mod && return mod
+    # `Base` is a root module, although its parent module is `Main`
+    mod !== nothing && Base.is_root_module(mod) && return mod
     for local_name in local_names
         bpart = Base.lookup_binding_partition(world, GlobalRef(context_module, local_name))
         kind = Base.binding_kind(bpart)
@@ -2723,8 +3017,11 @@ function per_stmt_diagnostics!(
     @assert JS.head(st0) ∉ (:toplevel, :module)
 
     analyze_unsorted_imports!(diagnostics, fi, st0)
-    skip_analysis_requiring_context ||
+    if !skip_analysis_requiring_context
         analyze_deprecated_bindings0!(diagnostics, fi, st0, context_module, world, postprocessor, deprecated_binding_cache)
+        collect_undef_export_candidates!(candidates, fi, st0, context_module, world, analyzer, postprocessor)
+        collect_undef_import_candidates!(candidates, fi, st0, context_module, world, analyzer, postprocessor)
+    end
 
     (st0, _) = desugar_main_macrocall(st0)
     macro_diags = MacroDiagnostic[]
@@ -3012,7 +3309,8 @@ function analyze_unused_imports!(
                     code = LOWERING_UNUSED_IMPORT_CODE,
                     codeDescription = diagnostic_code_description(LOWERING_UNUSED_IMPORT_CODE),
                     tags = DiagnosticTag.Ty[DiagnosticTag.Unnecessary],
-                    data = DeleteRangeData(:unused_import, info.delete_range)))
+                    data = info.delete_range === nothing ? nothing :
+                        DeleteRangeData(:unused_import, info.delete_range)))
             end
         end
     end
@@ -3024,9 +3322,15 @@ function collect_explicit_imports_by_module(
         state::ServerState, uri::URI, fi::FileInfo, st0_top::SyntaxTree
     )
     mod_imported_names = Dict{Module,Dict{String,Vector{ImportInfo}}}()
+    toplevel_first_bytes = Set{Int}()
+    iterate_toplevel_tree(st0_top) do st0::SyntaxTree
+        push!(toplevel_first_bytes, JS.first_byte(st0))
+        return nothing
+    end
     foreach_effective_import(state, uri, fi, st0_top) do st0, context_module, _
         import_kind = JS.head(st0) === :import ? :import : :using
-        for (name, name_range, delete_range) in collect_explicit_import_names(st0, fi)
+        nested = JS.first_byte(st0) ∉ toplevel_first_bytes
+        for (name, name_range, delete_range) in collect_explicit_import_names(st0, fi, nested)
             imported_names =
                 get!(Dict{String,Vector{ImportInfo}}, mod_imported_names, context_module)
             push!(get!(Vector{ImportInfo}, imported_names, name),
@@ -3078,48 +3382,24 @@ function foreach_effective_import(
     return nothing
 end
 
-# Returns tuples of (name, name_range, delete_range).
-# For single imports like `using M: x`, delete_range covers the entire import statement.
-# For multiple imports like `using M: x, y`, delete_range covers the name plus comma/whitespace.
-function collect_explicit_import_names(st0::SyntaxTree, fi::FileInfo)
+# Returns tuples of (name, name_range, delete_range), where `delete_range` deletes the name
+# from the statement, or the whole statement when it imports only that name, and is
+# `nothing` when the deletion would remove something else (see `list_item_delete_range`).
+function collect_explicit_import_names(st0::SyntaxTree, fi::FileInfo, nested::Bool)
     kind = JS.head(st0)
-    names = Tuple{String,Range,Range}[]
+    names = Tuple{String,Range,Union{Nothing,Range}}[]
     kind ∈ (:import, :using) || return names
     if JS.numchildren(st0) == 1
         child = st0[1]
         ckind = JS.head(child)
         if ckind === :(:)
             # `using M: a, b` or `import M: a, b`
-            nnames = JS.numchildren(child) - 1
+            items = import_item_byte_ranges(fi, st0)
             for i = 2:JS.numchildren(child)
-                name_child = child[i]
-                id_st = @something get_local_import_identifier(name_child) continue
+                id_st = @something get_local_import_identifier(child[i]) continue
                 name = JS.sourcetext(id_st)
                 name_range = jsobj_to_range(id_st, fi)
-                if nnames == 1
-                    # Single import: delete entire statement
-                    delete_range = line_absorbing_delete_range(st0, fi)
-                else
-                    # Multiple imports: delete name with comma
-                    idx = i - 1  # 1-based index among names
-                    if idx == nnames
-                        # Last name: delete ", name" (previous comma to end of name)
-                        prev_child = child[i - 1]
-                        delete_first = JS.last_byte(prev_child) + 1
-                        delete_last = JS.last_byte(name_child)
-                    else
-                        # Not last: delete "name, " (name to before next name)
-                        # Use identifier positions, not importpath, since importpath
-                        # includes leading whitespace
-                        next_child = child[i + 1]
-                        next_id = @something get_local_import_identifier(next_child) continue
-                        delete_first = JS.first_byte(id_st)
-                        delete_last = JS.first_byte(next_id) - 1
-                    end
-                    delete_range = Range(;
-                        start = offset_to_xy(fi, delete_first),
-                        var"end" = offset_to_xy(fi, delete_last + 1))
-                end
+                delete_range = list_item_delete_range(fi, st0, items, i - 1, nested)
                 push!(names, (name, name_range, delete_range))
             end
         elseif ckind === :. && kind === :import
@@ -3129,9 +3409,9 @@ function collect_explicit_import_names(st0::SyntaxTree, fi::FileInfo)
             if npath >= 2
                 last_st = child[npath]
                 if JS.head(last_st) === :identifier
-                    # Single import: delete entire statement
                     name_range = jsobj_to_range(last_st, fi)
-                    delete_range = line_absorbing_delete_range(st0, fi)
+                    delete_range = list_item_delete_range(
+                        fi, st0, import_item_byte_ranges(fi, st0), 1, nested)
                     push!(names, (JS.sourcetext(last_st), name_range, delete_range))
                 end
             end
