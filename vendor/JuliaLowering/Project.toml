@@ -14,12 +14,12 @@ BaseSyntax = "bfd32023-066c-5f76-8dc3-939c60a69aeb"
 
 [sources.JuliaSyntax]
 subdir = "vendor/JuliaSyntax"
-rev = "ba947058f3c9801b809f1b96e6df10fa37f3c283"
+rev = "c41c33076a7fa1e01c3dd53727e84e940a2e9531"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.BaseSyntax]
 subdir = "vendor/BaseSyntax"
-rev = "ba947058f3c9801b809f1b96e6df10fa37f3c283"
+rev = "c41c33076a7fa1e01c3dd53727e84e940a2e9531"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [targets]

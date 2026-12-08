@@ -200,9 +200,16 @@ module ModSelective end
     frame = Frame(ModSelective, ex)
     src = frame.framecode.src
     edges = CodeEdges(ModSelective, src)
-    # Mark just the load of Core.eval
-    haseval(stmt) = (isa(stmt, Expr) && JuliaInterpreter.hasarg(isequal(:eval), stmt.args)) ||
-                    (isa(stmt, Expr) && stmt.head === :call && is_quotenode(stmt.args[1], Core.eval))
+    # Mark just the load of Core.eval (or, with JuliaLowering, the call of its
+    # `at_eval_hook`, which `@eval` lowers to)
+    function haseval(stmt)
+        isa(stmt, Expr) || return false
+        JuliaInterpreter.hasarg(isequal(:eval), stmt.args) && return true
+        stmt.head === :(=) && (stmt = stmt.args[2])
+        Meta.isexpr(stmt, :call) || return false
+        f = stmt.args[1]
+        return is_quotenode(f, Core.eval) || (isa(f, Function) && nameof(f) === :at_eval_hook)
+    end
     isrequired = map(haseval, src.code)
     @test sum(isrequired) == 1
     isrequired[edges.succs[findfirst(isrequired)]] .= true   # add lines that use Core.eval

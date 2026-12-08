@@ -74,6 +74,72 @@ EventBlock(id::Int) = EventBlock(id, Int[], nothing)
 
 const MAX_FINALLY_COPY_DEPTH = 2
 
+# The local functions whose methods are linearized where the function is read, instead of
+# where they are defined; see `collect_deferred_functions`.
+struct DeferredFunctions
+    # Each function mapped to the `:lambda`s of its methods.
+    lambdas::Dict{JL.IdTag,Vector{SyntaxTree}}
+    # The `:lambda`s in `lambdas`, which are skipped where they are defined.
+    lambda_set::Set{SyntaxTree}
+    # Reads of a binding that neither call it nor pass it on, e.g. in its method definitions.
+    ignored_reads::Set{SyntaxTree}
+    # Each function mapped to the variables that its methods, or the functions they read,
+    # assign.
+    assigned::Dict{JL.IdTag,Set{JL.IdTag}}
+end
+
+DeferredFunctions() = DeferredFunctions(
+    Dict{JL.IdTag,Vector{SyntaxTree}}(), Set{SyntaxTree}(), Set{SyntaxTree}(),
+    Dict{JL.IdTag,Set{JL.IdTag}}())
+
+# Where a `:lambda` of a deferred local function is defined: the blocks (one per copy of an
+# enclosing finally body), and the implications and active conditions there.
+struct DeferredDefinition
+    blocks::BitSet
+    cond_implies_defined::Dict{Set{JL.IdTag},Set{JL.IdTag}}
+    active_cond_vars::Vector{Set{JL.IdTag}}
+end
+
+# The blocks of a linearized `:lambda` of the deferred local function `fid`, with the blocks
+# where the `:lambda` is defined.
+struct DeferredRange
+    blocks::UnitRange{Int}
+    fid::JL.IdTag
+    definition_blocks::BitSet
+end
+
+# The state of linearizing the methods of the deferred local functions in `functions`.
+mutable struct DeferredState
+    const functions::DeferredFunctions
+    # The functions read so far, in order, and the labels where their methods are entered
+    # (see `linearize_deferred_functions!`).
+    const order::Vector{JL.IdTag}
+    const entry_labels::Dict{JL.IdTag,Int}
+    # Where each `:lambda` in `functions` is defined.
+    const definitions::Dict{SyntaxTree,DeferredDefinition}
+    # The functions with a read outside any `try` body, from which an exception leaving their
+    # methods leaves the lambda. Includes the functions read outside any `try` body in the
+    # methods of the functions in this set.
+    const unhandled::Set{JL.IdTag}
+    # Each function mapped to those whose methods read it outside any `try` body.
+    const unhandled_readers::Dict{JL.IdTag,Set{JL.IdTag}}
+    # The function whose methods are being linearized, if any.
+    current::Union{Nothing,JL.IdTag}
+    # The blocks from this one on are in the methods of the functions.
+    first_block::Int
+    const ranges::Vector{DeferredRange}
+    # The blocks where the methods of each function complete normally. They have no
+    # successors, but return to a read rather than leave the lambda.
+    const ends::BitSet
+    # The blocks ending with a call that does not return (see `allow_noreturn_optimization`).
+    const noreturn_blocks::BitSet
+end
+
+DeferredState(functions::DeferredFunctions) = DeferredState(
+    functions, JL.IdTag[], Dict{JL.IdTag,Int}(), Dict{SyntaxTree,DeferredDefinition}(),
+    Set{JL.IdTag}(), Dict{JL.IdTag,Set{JL.IdTag}}(), nothing, typemax(Int), DeferredRange[],
+    BitSet(), BitSet())
+
 mutable struct EventLinearizer
     const blocks::Vector{EventBlock}
     current_block::Int
@@ -132,13 +198,17 @@ mutable struct EventLinearizer
     # with `@label`s, where a jump to a label may bypass the assignments that implications
     # are recorded from, and the conditions in `active_cond_vars`.
     use_cond_implies::Bool
-    function EventLinearizer(use_cond_implies::Bool)
+    # Created only for a lambda with deferred local functions.
+    const deferred::Union{Nothing,DeferredState}
+    function EventLinearizer(
+            use_cond_implies::Bool, deferred::Union{Nothing,DeferredFunctions} = nothing
+        )
         blocks = EventBlock[EventBlock(1)]
         new(blocks, 1, Dict{Int,Int}(), Tuple{Int,Int}[], 0,
             Dict{String,Tuple{Int,Int}}(), Dict{String,Int}(),
             Dict{Set{JL.IdTag},Set{JL.IdTag}}(), Set{JL.IdTag}[],
             StatementRecord[], Int[], Int[], Vector{Pair{Tuple{Int,Int},Int}}[], 0,
-            use_cond_implies)
+            use_cond_implies, isnothing(deferred) ? nothing : DeferredState(deferred))
     end
 end
 
@@ -460,6 +530,7 @@ function linearize_cfg_events!(
         vid = var_id(ex3)
         if vid in candidates
             cfg_emit_event!(lin, :use, vid, ex3)
+            cfg_branch_to_deferred_function!(lin, vid, ex3)
         end
 
     elseif k == :symbolicblock
@@ -547,39 +618,11 @@ function linearize_cfg_events!(
         # (won't cause UndefVarError), so don't emit use event for the BindingId inside
 
     elseif k == :lambda
-        # Handle captured variables from outer scope by recursing into lambda body
-        # We don't know when/if the closure is called, so wrap in an uncertain branch
-        nested_lb = JL.lambda_bindings(ex3[1])
-        has_outer_capture = any(is_capt && id in candidates for (id, is_capt) in nested_lb.locals_capt)
-        if has_outer_capture && JS.numchildren(ex3) >= 4
-            skip_label = cfg_make_label!(lin)
-            cfg_emit_gotoifnot!(lin, skip_label)
-            push!(lin.return_labels, skip_label)
-            # The closure's `@label`s are separate from the enclosing lambda's ones.
-            outer_goto_targets = copy(lin.goto_targets)
-            empty!(lin.goto_targets)
-            outer_use_cond_implies = lin.use_cond_implies
-            lin.use_cond_implies = !undef_has_symboliclabel(ex3[4])
-            # A jump in the enclosing code may have bypassed what its implications and the
-            # conditions in `active_cond_vars` assume, so a closure that uses implications
-            # starts without them. Since the closure does not track their invalidations,
-            # they are also dropped afterwards.
-            fresh = !outer_use_cond_implies && lin.use_cond_implies
-            outer_active_cond_vars = copy(lin.active_cond_vars)
-            let saved = undef_save_cond_implied(lin)
-                if fresh
-                    empty!(lin.cond_implies_defined)
-                    empty!(lin.active_cond_vars)
-                end
-                linearize_cfg_events!(lin, ctx3, ex3[4], candidates, allow_noreturn_optimization)
-                fresh && empty!(lin.cond_implies_defined)
-                undef_restore_cond_implied!(lin, saved)
-            end
-            copy!(lin.active_cond_vars, outer_active_cond_vars)
-            lin.use_cond_implies = outer_use_cond_implies
-            copy!(lin.goto_targets, outer_goto_targets)
-            pop!(lin.return_labels)
-            cfg_emit_label!(lin, skip_label)
+        deferred = lin.deferred
+        if !isnothing(deferred) && ex3 in deferred.functions.lambda_set
+            record_deferred_definition!(lin, deferred, ex3)
+        else
+            linearize_closure!(lin, ctx3, ex3, candidates, allow_noreturn_optimization)
         end
 
     elseif k == :local
@@ -597,47 +640,31 @@ function linearize_cfg_events!(
         end
 
     elseif k == :if || k == :elseif
-        # if cond then_branch [else_branch]
-        cond = ex3[1]
-        end_label = cfg_make_label!(lin)
-        else_label = cfg_make_label!(lin)
+        else_branch = JS.numchildren(ex3) >= 3 ? ex3[3] : nothing
+        linearize_if!(lin, ctx3, ex3[1], ex3[2], else_branch, candidates, allow_noreturn_optimization)
 
-        linearize_cond_branch!(lin, ctx3, cond, else_label, candidates, allow_noreturn_optimization)
-
-        # Special case: if the condition implies @isdefined(var), the var is
-        # definitely defined on that branch. This handles direct
-        # `if @isdefined(var)`, `if ... && @isdefined(var)`, and negated
-        # conditions like `if !(@isdefined(var)); ...; else ...`.
-        undef_emit_isdefined_hints!(lin, ctx3, cond, candidates, true)
-
-        undef_emit_cond_implied_hints!(lin, cond, candidates)
-
-        cond_vars = JL.IdTag[]
-        all_bindings = undef_cond_binding_ids!(cond_vars, cond)
-        cond_key = (all_bindings && !isempty(cond_vars)) ? Set{JL.IdTag}(cond_vars) : nothing
-
-        isnothing(cond_key) || push!(lin.active_cond_vars, cond_key)
-        let saved = undef_save_cond_implied(lin)
-            linearize_cfg_events!(lin, ctx3, ex3[2], candidates, allow_noreturn_optimization)
-            undef_restore_cond_implied!(lin, saved; lift_with=cond_key)
-        end
-        isnothing(cond_key) || pop!(lin.active_cond_vars)
-
-        # Record implications AFTER restore so they live in the outer scope.
-        undef_record_cond_implies!(lin, cond_key, undef_collect_branch_direct_assigns(ex3[2], candidates))
-
-        cfg_emit_goto!(lin, end_label)
-
-        cfg_emit_label!(lin, else_label)
-        undef_emit_isdefined_hints!(lin, ctx3, cond, candidates, false)
-        let saved = undef_save_cond_implied(lin)
-            if JS.numchildren(ex3) >= 3
-                linearize_cfg_events!(lin, ctx3, ex3[3], candidates, allow_noreturn_optimization)
+    elseif k == :&& || k == :||
+        # `a && b && c` runs as `if a && b; c; else false; end` and `a || b || c` as
+        # `if a || b; true; else c; end`.
+        ex3 = JL.flatten_ex(ex3)
+        n = JS.numchildren(ex3)
+        if n == 1
+            linearize_cfg_events!(lin, ctx3, ex3[1], candidates, allow_noreturn_optimization)
+        elseif n > 1
+            # An `&&`/`||` of this kind, so that `linearize_cond_branch!` evaluates an
+            # operand of the other kind, or a block ending in one, as a value.
+            x1 = ex3[1]
+            if JS.head(x1) == :block && JS.numchildren(x1) >= 1
+                x1 = x1[end]
             end
-            undef_restore_cond_implied!(lin, saved)
+            cond = n == 2 && JS.head(x1) ∉ (:&&, :||) ? ex3[1] :
+                BS.@mknode(ex3; children=collect(ex3[1:end-1]))
+            if k == :&&
+                linearize_if!(lin, ctx3, cond, ex3[end], nothing, candidates, allow_noreturn_optimization)
+            else
+                linearize_if!(lin, ctx3, cond, nothing, ex3[end], candidates, allow_noreturn_optimization)
+            end
         end
-
-        cfg_emit_label!(lin, end_label)
 
     elseif k == :_while
         top_label = cfg_make_label!(lin)
@@ -831,10 +858,62 @@ function linearize_cfg_events!(
 
         if !isempty(allow_noreturn_optimization) &&
                 is_noreturn_call(ctx3, ex3, allow_noreturn_optimization)
+            deferred = lin.deferred
+            isnothing(deferred) || push!(deferred.noreturn_blocks, lin.current_block)
             unreachable = cfg_new_block!(lin)
             cfg_switch_to_block!(lin, unreachable)
         end
     end
+end
+
+function linearize_if!(
+        lin::EventLinearizer, ctx3::JL.VariableAnalysisContext, cond::SyntaxTree,
+        then_branch::Union{Nothing,SyntaxTree}, else_branch::Union{Nothing,SyntaxTree},
+        candidates::Set{JL.IdTag}, allow_noreturn_optimization::Vector{Symbol}
+    )
+    end_label = cfg_make_label!(lin)
+    else_label = cfg_make_label!(lin)
+
+    linearize_cond_branch!(lin, ctx3, cond, else_label, candidates, allow_noreturn_optimization)
+
+    # Special case: if the condition implies @isdefined(var), the var is
+    # definitely defined on that branch. This handles direct
+    # `if @isdefined(var)`, `if ... && @isdefined(var)`, and negated
+    # conditions like `if !(@isdefined(var)); ...; else ...`.
+    undef_emit_isdefined_hints!(lin, ctx3, cond, candidates, true)
+
+    undef_emit_cond_implied_hints!(lin, cond, candidates)
+
+    cond_vars = JL.IdTag[]
+    all_bindings = undef_cond_binding_ids!(cond_vars, cond)
+    cond_key = (all_bindings && !isempty(cond_vars)) ? Set{JL.IdTag}(cond_vars) : nothing
+
+    isnothing(cond_key) || push!(lin.active_cond_vars, cond_key)
+    let saved = undef_save_cond_implied(lin)
+        if !isnothing(then_branch)
+            linearize_cfg_events!(lin, ctx3, then_branch, candidates, allow_noreturn_optimization)
+        end
+        undef_restore_cond_implied!(lin, saved; lift_with=cond_key)
+    end
+    isnothing(cond_key) || pop!(lin.active_cond_vars)
+
+    # Record implications AFTER restore so they live in the outer scope.
+    if !isnothing(then_branch)
+        undef_record_cond_implies!(lin, cond_key, undef_collect_branch_direct_assigns(then_branch, candidates))
+    end
+
+    cfg_emit_goto!(lin, end_label)
+
+    cfg_emit_label!(lin, else_label)
+    undef_emit_isdefined_hints!(lin, ctx3, cond, candidates, false)
+    let saved = undef_save_cond_implied(lin)
+        if !isnothing(else_branch)
+            linearize_cfg_events!(lin, ctx3, else_branch, candidates, allow_noreturn_optimization)
+        end
+        undef_restore_cond_implied!(lin, saved)
+    end
+
+    cfg_emit_label!(lin, end_label)
 end
 
 # Linearize a direct child `st` of a `:block`, recording it as a "statement" tagged with both
@@ -883,13 +962,14 @@ function linearize_cond_branch!(
             lin, ctx3, cond[end], false_label, candidates, allow_noreturn_optimization)
         push!(lin.statement_blocks, StatementRecord(before_block, lin.current_block, cond[end]))
     elseif k == :&&
-        for operand in JS.children(cond)
+        for operand in JS.children(JL.flatten_ex(cond))
             linearize_cfg_events!(lin, ctx3, operand, candidates, allow_noreturn_optimization)
             cfg_emit_exception_edge!(lin) # as between statements
             cfg_emit_gotoifnot!(lin, false_label)
             undef_emit_isdefined_hints!(lin, ctx3, operand, candidates, true)
         end
     elseif k == :||
+        cond = JL.flatten_ex(cond)
         true_label = cfg_make_label!(lin)
         for (i, operand) in enumerate(JS.children(cond))
             linearize_cfg_events!(lin, ctx3, operand, candidates, allow_noreturn_optimization)
@@ -906,11 +986,179 @@ function linearize_cond_branch!(
                 undef_emit_isdefined_hints!(lin, ctx3, operand, candidates, true)
             end
         end
+        JS.numchildren(cond) == 0 && cfg_emit_goto!(lin, false_label)
         cfg_emit_label!(lin, true_label)
     else
         linearize_cfg_events!(lin, ctx3, cond, candidates, allow_noreturn_optimization)
+        cfg_emit_exception_edge!(lin) # as between statements
         cfg_emit_gotoifnot!(lin, false_label)
     end
+end
+
+# Linearize the body of the closure `lambda` for the variables it captures from the enclosing
+# lambda. Since it is unknown whether the closure runs, the body is in a branch that may skip
+# it.
+function linearize_closure!(
+        lin::EventLinearizer, ctx3::JL.VariableAnalysisContext, lambda::SyntaxTree,
+        candidates::Set{JL.IdTag}, allow_noreturn_optimization::Vector{Symbol}
+    )
+    JS.numchildren(lambda) >= 4 || return
+    nested_lb = JL.lambda_bindings(lambda[1])
+    any(is_capt && id in candidates for (id, is_capt) in nested_lb.locals_capt) || return
+    skip_label = cfg_make_label!(lin)
+    cfg_emit_gotoifnot!(lin, skip_label)
+    push!(lin.return_labels, skip_label)
+    # The closure's `@label`s are separate from the enclosing lambda's ones.
+    outer_goto_targets = copy(lin.goto_targets)
+    empty!(lin.goto_targets)
+    outer_use_cond_implies = lin.use_cond_implies
+    lin.use_cond_implies = !undef_has_symboliclabel(lambda[4])
+    # A jump in the enclosing code may have bypassed what its implications and the
+    # conditions in `active_cond_vars` assume, so a closure that uses implications
+    # starts without them. Since the closure does not track their invalidations,
+    # they are also dropped afterwards.
+    fresh = !outer_use_cond_implies && lin.use_cond_implies
+    outer_active_cond_vars = copy(lin.active_cond_vars)
+    let saved = undef_save_cond_implied(lin)
+        if fresh
+            empty!(lin.cond_implies_defined)
+            empty!(lin.active_cond_vars)
+        end
+        linearize_cfg_events!(lin, ctx3, lambda[4], candidates, allow_noreturn_optimization)
+        fresh && empty!(lin.cond_implies_defined)
+        undef_restore_cond_implied!(lin, saved)
+    end
+    copy!(lin.active_cond_vars, outer_active_cond_vars)
+    lin.use_cond_implies = outer_use_cond_implies
+    copy!(lin.goto_targets, outer_goto_targets)
+    pop!(lin.return_labels)
+    cfg_emit_label!(lin, skip_label)
+end
+
+# Branch from the current block to the methods of the deferred local function `fid`, if
+# `read` may call it or pass it on.
+function cfg_branch_to_deferred_function!(
+        lin::EventLinearizer, fid::JL.IdTag, read::SyntaxTree
+    )
+    deferred = lin.deferred
+    isnothing(deferred) && return
+    functions = deferred.functions
+    haskey(functions.lambdas, fid) || return
+    read in functions.ignored_reads && return
+    label = get(deferred.entry_labels, fid, nothing)
+    if isnothing(label)
+        label = deferred.entry_labels[fid] = cfg_make_label!(lin)
+        push!(deferred.order, fid)
+    end
+    if isempty(lin.active_handler_labels)
+        reader = deferred.current
+        if isnothing(reader)
+            push!(deferred.unhandled, fid)
+        else
+            push!(get!(Set{JL.IdTag}, deferred.unhandled_readers, fid), reader)
+        end
+    end
+    cfg_emit_gotoifnot!(lin, label)
+    # The methods may run from here on, reassigning the variables of the implications.
+    for assigned in functions.assigned[fid]
+        undef_invalidate_cond_implies!(lin, assigned)
+    end
+end
+
+function record_deferred_definition!(
+        lin::EventLinearizer, deferred::DeferredState, lambda::SyntaxTree
+    )
+    def = get(deferred.definitions, lambda, nothing)
+    if isnothing(def)
+        deferred.definitions[lambda] = DeferredDefinition(BitSet((lin.current_block,)),
+            copy(lin.cond_implies_defined), copy(lin.active_cond_vars))
+    else
+        push!(def.blocks, lin.current_block)
+        empty!(def.cond_implies_defined)
+        empty!(def.active_cond_vars)
+    end
+end
+
+# Linearize the methods of the deferred local functions read so far, after the enclosing code.
+# Each function's methods are linearized once and entered from every read of it. They do not
+# continue back to the reads: an execution entering from one read could otherwise continue
+# after another one, bypassing the assignments in between.
+function linearize_deferred_functions!(
+        lin::EventLinearizer, ctx3::JL.VariableAnalysisContext,
+        candidates::Set{JL.IdTag}, allow_noreturn_optimization::Vector{Symbol}
+    )
+    deferred = lin.deferred
+    (isnothing(deferred) || isempty(deferred.order)) && return
+    nstatements = length(lin.statement_blocks)
+    deferred.first_block = length(lin.blocks) + 1
+    i = 0
+    # The methods may read functions not read before, which are appended to `order`.
+    while i < length(deferred.order)
+        i += 1
+        fid = deferred.order[i]
+        deferred.current = fid
+        cfg_switch_to_block!(lin, cfg_new_block!(lin))
+        cfg_emit_label!(lin, deferred.entry_labels[fid])
+        for lambda in deferred.functions.lambdas[fid]
+            # As when the methods were linearized where they are defined, the implications
+            # there are assumed to hold.
+            def = get(deferred.definitions, lambda, nothing)
+            if isnothing(def)
+                empty!(lin.cond_implies_defined)
+                empty!(lin.active_cond_vars)
+            else
+                copy!(lin.cond_implies_defined, def.cond_implies_defined)
+                copy!(lin.active_cond_vars, def.active_cond_vars)
+            end
+            first_block = length(lin.blocks) + 1
+            linearize_closure!(lin, ctx3, lambda, candidates, allow_noreturn_optimization)
+            push!(deferred.ranges, DeferredRange(first_block:length(lin.blocks), fid,
+                isnothing(def) ? BitSet() : def.blocks))
+        end
+        push!(deferred.ends, lin.current_block)
+    end
+    deferred.current = nothing
+    changed = true
+    while changed
+        changed = false
+        for (fid, readers) in deferred.unhandled_readers
+            if fid ∉ deferred.unhandled && any(in(deferred.unhandled), readers)
+                push!(deferred.unhandled, fid)
+                changed = true
+            end
+        end
+    end
+    # The analysis of the methods' own lambdas reports their unreachable statements.
+    resize!(lin.statement_blocks, nstatements)
+end
+
+# Whether the use in `block` can be reported given `visited`, the blocks that an execution
+# from the entry reaches while the variable is undefined. A use in a method of a deferred
+# local function is reported only if the variable may also be undefined where the method is
+# defined: a read enters every method of the function, including those defined after the
+# read and those on paths where the function itself is undefined.
+function deferred_use_reportable(deferred::DeferredState, block::Int, visited::BitSet)
+    block < deferred.first_block && return true
+    for range in deferred.ranges
+        block in range.blocks && return any(in(visited), range.definition_blocks)
+    end
+    return true
+end
+
+# Whether `block`, which has no successors, leaves the lambda. The methods of a deferred
+# local function return to a read, and an exception thrown in them goes to the handler of the
+# read, which the exception edges of the read already reach, unless the read is outside any
+# `try` body. A call that does not return is assumed to leave the lambda even inside a `try`
+# body, as when the methods are not deferred: it may be `exit`, or run after the `try`.
+function cfg_is_exit(lin::EventLinearizer, block::Int)
+    deferred = lin.deferred
+    (isnothing(deferred) || block < deferred.first_block) && return true
+    block in deferred.noreturn_blocks && return true
+    block in deferred.ends && return false
+    for range in deferred.ranges
+        block in range.blocks && return range.fid in deferred.unhandled
+    end
+    return true
 end
 
 # Check if `start` can reach any block in `targets` WITHOUT going through any block in `avoid`.
@@ -1043,12 +1291,145 @@ function group_blocks_by_tree(block_ids, event_trees::Dict{Int,SyntaxTree})
     return groups
 end
 
+# Collect the local functions among `candidates` whose methods are linearized where the
+# function is read instead of where they are defined, or `nothing` if there are none. A local
+# function runs only through a read of its binding, so e.g. mutually recursive local
+# functions, which read each other before both are defined, see each other defined when
+# called after both definitions. Functions also assigned with `=` or given methods in a nested
+# lambda stay where defined, as do those whose definition evaluates to a value that is used,
+# e.g. anonymous functions: they are read where they are defined, and their methods
+# linearized there continue to the code after them.
+function collect_deferred_functions(body::SyntaxTree, candidates::Set{JL.IdTag})
+    found = DeferredFunctions()
+    excluded = Set{JL.IdTag}()
+    scan_local_functions!(found, excluded, body, candidates, nothing, false)
+    deferred = DeferredFunctions()
+    for (fid, lambdas) in found.lambdas
+        fid in excluded && continue
+        any(lambdas) do lambda::SyntaxTree
+            JS.numchildren(lambda) >= 4 || return false
+            nested_lb = JL.lambda_bindings(lambda[1])
+            return any(is_capt && id in candidates for (id, is_capt) in nested_lb.locals_capt)
+        end || continue
+        deferred.lambdas[fid] = lambdas
+        union!(deferred.lambda_set, lambdas)
+    end
+    isempty(deferred.lambdas) && return nothing
+    union!(deferred.ignored_reads, found.ignored_reads)
+
+    reads = Dict{JL.IdTag,Set{JL.IdTag}}()
+    for (fid, lambdas) in deferred.lambdas
+        assigned = deferred.assigned[fid] = Set{JL.IdTag}()
+        read = reads[fid] = Set{JL.IdTag}()
+        for lambda in lambdas
+            traverse(lambda) do st::SyntaxTree
+                k = JS.head(st)
+                if k == :(=) && JS.head(st[1]) == :bindingid
+                    push!(assigned, var_id(st[1]))
+                elseif k == :bindingid && haskey(deferred.lambdas, var_id(st)) &&
+                        !(st in deferred.ignored_reads)
+                    push!(read, var_id(st))
+                end
+                return nothing
+            end
+        end
+    end
+    changed = true
+    while changed
+        changed = false
+        for (fid, read) in reads, other in read
+            assigned = deferred.assigned[fid]
+            n = length(assigned)
+            union!(assigned, deferred.assigned[other])
+            changed |= length(assigned) != n
+        end
+    end
+    return deferred
+end
+
+# `defining` is the function whose `:method_defs` contains `node` outside its `:lambda`s, and
+# `nested` tells if `node` is in a nested lambda.
+function scan_local_functions!(
+        found::DeferredFunctions, excluded::Set{JL.IdTag}, node::SyntaxTree,
+        candidates::Set{JL.IdTag}, defining::Union{Nothing,JL.IdTag}, nested::Bool
+    )
+    (JS.is_leaf(node) || JL.is_quoted(node)) && return
+    k = JS.head(node)
+    if k == :lambda
+        if !isnothing(defining)
+            push!(get!(Vector{SyntaxTree}, found.lambdas, defining), node)
+        end
+        if JS.numchildren(node) >= 4
+            scan_local_functions!(found, excluded, node[4], candidates, nothing, true)
+        end
+        return
+    end
+    if k == :(=) && JS.head(node[1]) == :bindingid && var_id(node[1]) in candidates
+        push!(excluded, var_id(node[1]))
+    elseif k in (:method_defs, :no_method_defs, :method, :function_type) &&
+            JS.numchildren(node) >= 1 && JS.head(node[1]) == :bindingid
+        push!(found.ignored_reads, node[1])
+        if k == :method_defs && var_id(node[1]) in candidates
+            if nested
+                push!(excluded, var_id(node[1]))
+            else
+                defining = var_id(node[1])
+            end
+        end
+    elseif k == :block
+        for i in 1:JS.numchildren(node)-1
+            add_discarded_read!(found.ignored_reads, node[i])
+        end
+        # The enclosing nodes are scanned first, so a discarded value is already ignored.
+        value = definition_value(node)
+        if !isnothing(value) && !(value in found.ignored_reads)
+            push!(excluded, var_id(value))
+        end
+    end
+    for child in JS.children(node)
+        scan_local_functions!(found, excluded, child, candidates, defining, nested)
+    end
+end
+
+# Add the read that is the value of the statement `st` whose value is discarded, like the
+# function a definition statement evaluates to.
+function add_discarded_read!(ignored_reads::Set{SyntaxTree}, st::SyntaxTree)
+    k = JS.head(st)
+    if k == :bindingid
+        push!(ignored_reads, st)
+    elseif (k == :removable || k == :block) && JS.numchildren(st) >= 1
+        add_discarded_read!(ignored_reads, st[end])
+    elseif k == :if || k == :elseif
+        for i in 2:JS.numchildren(st)
+            add_discarded_read!(ignored_reads, st[i])
+        end
+    end
+end
+
+# The read of the function that the definition statement `block` evaluates to, if it is one.
+function definition_value(block::SyntaxTree)
+    JS.numchildren(block) >= 2 || return nothing
+    value = block[end]
+    if JS.head(value) == :removable && JS.numchildren(value) >= 1
+        value = value[1]
+    end
+    JS.head(value) == :bindingid || return nothing
+    fid = var_id(value)
+    for child in JS.children(block)
+        if JS.head(child) == :function_decl && JS.numchildren(child) >= 1 &&
+                JS.head(child[1]) == :bindingid && var_id(child[1]) == fid
+            return value
+        end
+    end
+    return nothing
+end
+
 # Collect candidate variables captured by any nested closure.  The CFG
-# places closure uses/assigns at the closure *definition* site (inside an
-# uncertain branch), not at the call site.  This means a use inside a
-# closure does not correctly block assignments that come after the closure
-# definition, leading to false-positive dead store reports.  Variables
-# identified here are excluded from dead store analysis.
+# places closure uses/assigns at the closure *definition* site, or, for local
+# functions, where they are read (inside an uncertain branch), not at the call
+# site.  This means a use inside a closure does not correctly block assignments
+# that come after the closure is placed, leading to false-positive dead store
+# reports.  Variables identified here are excluded from dead store analysis.
 function collect_closure_captured_vars(body::SyntaxTree, candidates::Set{JL.IdTag})
     result = Set{JL.IdTag}()
     traverse(body) do st::SyntaxTree
@@ -1102,8 +1483,8 @@ Fields:
   closures; excluded from dead-store analysis
 - `var_events::Dict{JL.IdTag, Vector{VarEvent}}`: per-variable event list indexed by
   `var_id`, avoiding O(blocks × candidates) scans during analysis
-- `exit_blocks::BitSet`: CFG blocks with no successors, used for
-  strict-undef queries during undef analysis
+- `exit_blocks::BitSet`: CFG blocks with no successors that leave the lambda (see
+  `cfg_is_exit`), used for strict-undef queries during undef analysis
 - `reachable::BitSet`: CFG blocks reachable from the lambda entry
 """
 struct LambdaCFG
@@ -1133,17 +1514,17 @@ function build_lambda_cfg(
         end
     end
 
-    closure_captured = if JS.numchildren(lambda_st3) >= 4
-        collect_closure_captured_vars(lambda_st3[4], candidates)
-    else
-        Set{JL.IdTag}()
-    end
-
-    lin = EventLinearizer(
-        JS.numchildren(lambda_st3) < 4 || !undef_has_symboliclabel(lambda_st3[4]))
     if JS.numchildren(lambda_st3) >= 4
-        linearize_cfg_events!(
-            lin, ctx3, lambda_st3[4], candidates, allow_noreturn_optimization)
+        body = lambda_st3[4]
+        closure_captured = collect_closure_captured_vars(body, candidates)
+        deferred = isempty(closure_captured) ? nothing :
+            collect_deferred_functions(body, candidates)
+        lin = EventLinearizer(!undef_has_symboliclabel(body), deferred)
+        linearize_cfg_events!(lin, ctx3, body, candidates, allow_noreturn_optimization)
+        linearize_deferred_functions!(lin, ctx3, candidates, allow_noreturn_optimization)
+    else
+        closure_captured = Set{JL.IdTag}()
+        lin = EventLinearizer(true)
     end
     cfg_finalize!(lin)
 
@@ -1161,7 +1542,7 @@ function build_lambda_cfg(
     # Pre-compute exit blocks (no successors) for strict-undef checks.
     exit_blocks = BitSet()
     for b in lin.blocks
-        isempty(b.succs) && push!(exit_blocks, b.id)
+        isempty(b.succs) && cfg_is_exit(lin, b.id) && push!(exit_blocks, b.id)
     end
 
     reachable = compute_reachable_blocks(lin.blocks)
@@ -1275,6 +1656,10 @@ function analyze_local_def_use!(
             undef_info[binfo] = UndefInfo(defs, undef_uses)
         else
             reached = cfg_reachable_targets(cfg.lin.blocks, 1, use_blocks, assign_blocks, visited)
+            deferred = cfg.lin.deferred
+            if !isnothing(deferred)
+                filter!(ub -> deferred_use_reportable(deferred, ub, visited), reached)
+            end
             if !isempty(reached)
                 if isnothing(preds)
                     preds = cfg_predecessors(cfg.lin.blocks)

@@ -439,7 +439,8 @@ function print_reports(io::IO,
 end
 
 # Frames are printed once per source location, regardless of the statements they point to.
-location_hash(frame::VirtualFrame) = hash(frame.linfo, hash(frame.line, hash(frame.file)))
+location_hash(frame::VirtualFrame) =
+    hash(frame.linfo, hash(frame.span, hash(frame.line, hash(frame.file))))
 
 # The depth of the first frame that `print_stack` prints for `report`.
 function first_printed_depth(report::InferenceErrorReport, wrote_linfos::Set{UInt64})
@@ -510,6 +511,8 @@ function print_frame_loc(io, frame, config, color)
         path = format_path(String(frame.file), config.sourceinfo)
         line = fixed_line_number(frame)
         printstyled(io, ' ', path, ':', line; color)
+        span = frame.span
+        span === nothing || printstyled(io, ':', span.column; color)
     end
 end
 
@@ -596,11 +599,17 @@ function _print_signature(io, @nospecialize(x); kwargs...)
         printstyled(io, "[quote]"; kwargs...)
     elseif isa(x, MethodInstance)
         printstyled(io, sprint(show_mi, x); kwargs...)
-    elseif isa(x, GlobalRef) && (x.mod === Main || Base.isexported(x.mod, x.name))
+    elseif isa(x, GlobalRef) && (x.mod === Main || isexported_binding(x))
         printstyled(io, x.name; kwargs...)
     else
         printstyled(io, x; kwargs...)
     end
+end
+
+function isexported_binding(x::GlobalRef)
+    Base.isexported(x.mod, x.name) && return true
+    owner = Base.binding_module(x.mod, x.name)
+    return owner !== x.mod && Base.isexported(owner, x.name)
 end
 
 # for printing Julia-representations

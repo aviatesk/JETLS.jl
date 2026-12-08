@@ -325,6 +325,232 @@ end
         @test edit.range.start == positions[1]
         @test edit.range.var"end" == positions[2]
     end
+
+    # Aliased names are deleted with their original names
+    let (code_actions, uri, positions) = get_unused_import_code_actions(
+            "using Base: │sin as s, │cos\ncos(1.0)")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+    let (code_actions, uri, positions) = get_unused_import_code_actions(
+            "using Base: │sin, │cos as c\nc(1.0)")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+
+    # Comments are kept
+    let (code_actions, uri, positions) = get_unused_import_code_actions(
+            "using Base: │sin, │# Trigonometric functions\n    cos\ncos(1.0)")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+
+    # Parentheses go with the name they are around
+    let (code_actions, uri, positions) = get_unused_import_code_actions(
+            "import Base: isequal│, (==)│\nisequal(1, 2)")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+    let (code_actions, uri, positions) = get_unused_import_code_actions(
+            "import Base: (==)│, isequal│\nx == y")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+
+    # A statement after `;` is deleted alone
+    let (code_actions, uri, positions) = get_unused_import_code_actions(
+            "x = 1; │using Base: cos│")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+
+    # No quick fix when it would delete a comment or leave `@eval` without its argument
+    for text in ("using Base: sin, # Trigonometric functions\n    cos\nsin(1.0)",
+                 "@eval using Base: cos",
+                 "@eval import Base.cos")
+        diagnostic = only(get_lowering_diagnostics(text; code = JETLSCore.LOWERING_UNUSED_IMPORT_CODE))
+        @test diagnostic.data === nothing
+    end
+end
+
+function get_undef_export_code_actions(marked_text::AbstractString)
+    text, positions = JETLSCore.get_text_and_positions(marked_text)
+    uri = LOWERING_DIAGNOSTICS_URI
+    diagnostics = get_lowering_diagnostics(text; code = JETLSCore.LOWERING_UNDEF_EXPORT_CODE)
+    code_actions = Union{CodeAction,Command}[]
+    JETLSCore.delete_range_code_actions!(code_actions, uri, diagnostics)
+    return code_actions, uri, positions
+end
+
+@testset "undefined export code actions" begin
+    # Single name: delete entire statement
+    let (code_actions, uri, positions) = get_undef_export_code_actions(
+            "│export undef_a\n│sin(1.0)")
+        action = only(code_actions)
+        @test action.title == "Remove from export list"
+        @test action.isPreferred == false
+        edit = only(action.edit.changes[uri])
+        @test edit.newText == ""
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+
+    # Last name: delete ", undef_a"
+    let (code_actions, uri, positions) = get_undef_export_code_actions(
+            "export sin│, undef_a│")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+
+    # First name: delete "undef_a, "
+    let (code_actions, uri, positions) = get_undef_export_code_actions(
+            "export │undef_a, │sin")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+
+    # Middle name of `public`: delete "undef_a, "
+    let (code_actions, uri, positions) = get_undef_export_code_actions(
+            "public cos, │undef_a, │sin")
+        action = only(code_actions)
+        @test action.title == "Remove from public list"
+        edit = only(action.edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+
+    # `var"..."` names are deleted with their quotes
+    let (code_actions, uri, positions) = get_undef_export_code_actions(
+            "export │var\"undef a\", │sin")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+
+    # A name on its own line is deleted with the line, keeping the comments around it
+    let (code_actions, uri, positions) = get_undef_export_code_actions("""
+            export
+                # Trigonometric functions
+                sin,
+            │    undef_a,
+            │    # Exponential functions
+                exp
+            """)
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+    let (code_actions, uri, positions) = get_undef_export_code_actions(
+            "export\r\n    sin,\r\n│    undef_a,\r\n│    exp")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+
+    # A name that ends a line it does not start is deleted up to the next name
+    let (code_actions, uri, positions) = get_undef_export_code_actions(
+            "export │undef_a,\n    │sin")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+    let (code_actions, uri, positions) = get_undef_export_code_actions(
+            "export │undef_a,│\n    # Trigonometric functions\n    sin")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+
+    # Parentheses go with the name they are around
+    let (code_actions, uri, positions) = get_undef_export_code_actions(
+            "export │(⊗), │sin")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+
+    # No quick fix when it would delete a comment
+    for text in ("export sin, # Trigonometric functions\n    undef_a",
+                 "export\n    # Deprecated\n    undef_a")
+        diagnostic = only(get_lowering_diagnostics(text; code = JETLSCore.LOWERING_UNDEF_EXPORT_CODE))
+        @test diagnostic.data === nothing
+    end
+end
+
+function get_undef_import_code_actions(marked_text::AbstractString)
+    text, positions = JETLSCore.get_text_and_positions(marked_text)
+    uri = LOWERING_DIAGNOSTICS_URI
+    diagnostics = get_lowering_diagnostics(text; code = JETLSCore.LOWERING_UNDEF_IMPORT_CODE)
+    code_actions = Union{CodeAction,Command}[]
+    JETLSCore.delete_range_code_actions!(code_actions, uri, diagnostics)
+    return code_actions, uri, positions
+end
+
+@testset "undefined import code actions" begin
+    # Single name: delete entire statement
+    let (code_actions, uri, positions) = get_undef_import_code_actions(
+            "│using Base: undef_a\n│sin(1.0)")
+        action = only(code_actions)
+        @test action.title == "Remove undefined import"
+        @test action.isPreferred == false
+        edit = only(action.edit.changes[uri])
+        @test edit.newText == ""
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+
+    # Aliased name among others: delete the name with its alias and comma
+    let (code_actions, uri, positions) = get_undef_import_code_actions(
+            "using Base: sin, │undef_a as a, │cos")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+
+    # Paths without `:`
+    let (code_actions, uri, positions) = get_undef_import_code_actions(
+            "│import Base.undef_a as a\n│sin(1.0)")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+    let (code_actions, uri, positions) = get_undef_import_code_actions(
+            "import Base.sin│, Base.undef_a│")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+    let (code_actions, uri, positions) = get_undef_import_code_actions(
+            "import │Base.undef_a,\n       │Base.sin")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+    let (code_actions, uri, positions) = get_undef_import_code_actions(
+            "import Base:│undef_a,\n   │ ==")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+    let (code_actions, uri, positions) = get_undef_import_code_actions(
+            "import Base:│undef_a,│ ==")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+
+    # Parenthesized names and comments are kept
+    let (code_actions, uri, positions) = get_undef_import_code_actions(
+            "import Base: │undef_a, │(==)")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+    let (code_actions, uri, positions) = get_undef_import_code_actions(
+            "using Base: │undef_a, │# Trigonometric functions\n    sin")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+
+    # Parentheses go with the name they are around, but not those of `Base.:(undef_a)`
+    let (code_actions, uri, positions) = get_undef_import_code_actions(
+            "import Base: sin│, (undef_a)│")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+    let (code_actions, uri, positions) = get_undef_import_code_actions(
+            "import Base: (==)│, undef_a│")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+    let diagnostic = only(get_lowering_diagnostics("import Base.sin, Base.:(undef_a)";
+            code = JETLSCore.LOWERING_UNDEF_IMPORT_CODE))
+        @test diagnostic.data === nothing
+    end
 end
 
 function get_unreachable_code_actions(marked_text::AbstractString)

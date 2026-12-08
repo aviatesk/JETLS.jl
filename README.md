@@ -21,7 +21,10 @@ diagnostics, macro-aware go-to definition and such.
 > Stability and performance are limited. Expect bugs and rough edges.
 
 > [!warning]
-> JETLS supports Julia 1.12.2 through 1.14.
+> JETLS supports Julia 1.12.2 through 1.13.
+> Until Julia 1.14 is released, JETLS supports it on a best-effort basis, and
+> only its latest prerelease at the time of each JETLS release; earlier 1.14
+> prereleases are not supported.
 > It also runs on Julia 1.15 nightly builds, but may break at any time as
 > Julia changes. It does not support Julia 1.12.1 or earlier.
 

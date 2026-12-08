@@ -1044,14 +1044,18 @@ function analyze_parsed_if_exist(
         if isnothing(fi)
             return interp, JET.analyze_and_report_text!(interp, "", filename, args...; jetconfigs...)
         else
+            interp.analyzed_texts[uri] = fi
             syntax_node = JS.build_tree(JS.SyntaxNode, fi.parsed_stream; filename)
             return interp, JET.analyze_and_report_expr!(interp, syntax_node, filename, args...; jetconfigs...)
         end
     end
     fi = @something get_saved_file_info(server.state, uri) begin
         filepath = @something uri2filepath(uri) error(lazy"Unsupported URI: $uri")
-        return interp, JET.analyze_and_report_file!(interp, filepath, args...; jetconfigs...)
+        text = read(filepath, String)
+        interp.analyzed_texts[uri] = text
+        return interp, JET.analyze_and_report_text!(interp, text, filepath, args...; jetconfigs...)
     end
+    interp.analyzed_texts[uri] = fi
     filename = uri2filename(uri)
     return interp, JET.analyze_and_report_expr!(interp, fi.syntax_node, filename, args...; jetconfigs...)
 end
@@ -1076,6 +1080,13 @@ function intermediate_analysis_diagnostics(
     return uri2diagnostics
 end
 
+# The file info of the text of `uri` that the analysis read
+function analyzed_file_info!(texts::AbstractDict, state::ServerState, uri::URI)
+    text = get(texts, uri, nothing)
+    text isa String || return text
+    return texts[uri] = FileInfo(0, text, uri2filename(uri), state.encoding)
+end
+
 function new_analysis_result(
         interp::LSInterpreter, result::JET.JETToplevelResult; intermediate::Bool = false
     )
@@ -1094,11 +1105,15 @@ function new_analysis_result(
         uri2diagnostics = URI2Diagnostics(uri => Diagnostic[] for uri in keys(analyzed_file_infos))
         postprocessor = JET.PostProcessor(result.res.actual2virtual)
         toplevel_warning_reports_to_diagnostics!(uri2diagnostics, interp.warning_reports, interp.server, postprocessor)
+        file_info = let state = interp.server.state, infos = analyzed_file_infos, texts = interp.analyzed_texts
+            uri::URI -> haskey(infos, uri) ? analyzed_file_info!(texts, state, uri) : nothing
+        end
         jet_result_to_diagnostics!(uri2diagnostics, result, result_world, postprocessor;
             markdown_rendering = supports(interp.server, :textDocument, :diagnostic, :markupMessageSupport),
             displaysize = interp.server.state.cli_mode ? cli_message_displaysize() : nothing,
             ignore_toplevel_error_report = is_parse_error_recovery_report(
-                interp, result.res.toplevel_error_report))
+                interp, result.res.toplevel_error_report),
+            file_info)
         uri2diagnostics
     end
 
@@ -1206,6 +1221,11 @@ function cache_sig_analysis!(workitem::SigWorkItem, result::SigAnalysisResult)
     return nothing
 end
 
+# Since JuliaLang/julia#62359, inference keeps `result.ci` local when the global cache already
+# holds an equivalent `CodeInstance`, and only that published one gets `max_world = typemax(UInt)`.
+published_codeinst(result::CC.InferenceResult) =
+    @static hasfield(CC.InferenceResult, :replacement_ci) ? something(result.replacement_ci, result.ci) : result.ci
+
 struct MethodDefinitionInfo
     file::String
     mod::Module
@@ -1266,7 +1286,7 @@ function (job::ReviseSignatureAnalysisJob)(server::Server)
             reports = JET.get_reports(task_analyzer, result)
             # Cache the result if CodeInstance is available
             if isdefined(result, :ci)
-                cache_sig_analysis!(workitem, SigAnalysisResult(reports, result.ci))
+                cache_sig_analysis!(workitem, SigAnalysisResult(reports, published_codeinst(result)))
             else
                 @static JETLS_DEV_MODE && @warn "Missing CodeInstance for method analysis instance for" siginfo.sig
             end
@@ -1482,19 +1502,16 @@ function analyze_package_with_revise(
     end
 
     analyzed_file_infos = Dict{URI,JET.AnalyzedFileInfo}()
-    report_target_modules = Set{Module}()
     for (uri, filemod) in file_modules
         module_range_infos = revise_module_range_infos(server.state, uri, filemod, world)
         analyzed_file_infos[uri] = JET.AnalyzedFileInfo(module_range_infos)
-        for (_, mod) in module_range_infos
-            push!(report_target_modules, mod)
-        end
     end
 
     analyzer = let analyzer # avoid captured boxes
         reuse_native_inference =
             get_init_option(server.state.init_options, :reuse_native_inference)
-        analyzer = LSAnalyzer(request.entry; report_target_modules, reuse_native_inference)
+        analyzer = LSAnalyzer(request.entry;
+            report_target_modules = ModuleTree(pkgmod), reuse_native_inference)
         newstate = JET.AnalyzerState(JET.AnalyzerState(analyzer); world)
         JET.AbstractAnalyzer(analyzer, newstate)
     end

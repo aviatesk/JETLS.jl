@@ -11,7 +11,7 @@ HierarchicalTestSets = "de7161c7-0535-45f7-a846-78c8a451aff9"
 
 [sources.JETLSCore]
 subdir = "vendor/JETLSCore"
-rev = "ba947058f3c9801b809f1b96e6df10fa37f3c283"
+rev = "c41c33076a7fa1e01c3dd53727e84e940a2e9531"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.JETLS]

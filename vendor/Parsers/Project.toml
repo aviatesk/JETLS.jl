@@ -16,7 +16,7 @@ PrecompileTools = "32931bc0-5014-5544-84d5-53636ff9f6c5"
 
 [sources.PrecompileTools]
 subdir = "vendor/PrecompileTools"
-rev = "ba947058f3c9801b809f1b96e6df10fa37f3c283"
+rev = "c41c33076a7fa1e01c3dd53727e84e940a2e9531"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [targets]

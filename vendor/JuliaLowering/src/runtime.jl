@@ -60,8 +60,18 @@ end
         _interpolate_syntax, st, vals)::SyntaxTree
 end
 
+generated_assert_syntax(@nospecialize(x)) = x isa Syntax ? x :
+    throw(ErrorException("""expected `Syntax` from generated function defined with edition >1.14. Either change this generator to return `Syntax`, or ensure its definition uses an older edition."""))
+
 #--------------------------------------------------
 # Functions called by closure conversion
+
+# `Core` defines these since JuliaLang/julia#65273, and lowered code refers to them there.
+# For partial compatibility with older julia (JETLS), a package copy defines its own where
+# `Core` lacks them, and lowered code embeds these instead.
+const _Core_has_closure_helpers = isdefinedglobal(Core, :eval_closure_type)
+
+@static if !_Core_has_closure_helpers
 function eval_closure_type(mod::Module, closure_type_name::Symbol,
                            capt_sp, field_names, field_is_box,
                            field_is_nospec=nothing)
@@ -116,6 +126,7 @@ function _replace_captured_locals(@nospecialize(e), locals)
         e
     end
 end
+end # @static if !_Core_has_closure_helpers
 
 #--------------------------------------------------
 # Functions which create modules or mutate their bindings
@@ -267,15 +278,12 @@ end
 function _lower_generated_code(g::BaseSyntax.SyntaxGeneratedFunctionStub, source::Method,
                                sc::SyntaxContext, __module__::Module,
                                world::UInt, @nospecialize(ex0))
-    if ex0 isa Expr
-        ex0 = expr_to_est(ex0, LineNumberNode(Int(source.line), source.file))
-    end
-    # TODO: the above is possible with interpolated `return`, matching flisp,
-    # but we want to throw an error like below
+    # As with macros, a generator must return `Syntax` when >=JL_NEW_EDITION.
+    # This is usually caught earlier, but explicit `return` reaches this.
     if !(ex0 isa SyntaxTree)
-        ex0 isa Expr && throw(LoweringError(
-            ex0, "implicit expr->syntaxtree: may later be allowed, but is probably a mistake today"))
-        ex0 = expr_to_est(ex0, g.srcref, sc)
+        est = expr_to_est(ex0, LineNumberNode(Int(source.line), source.file))
+        is_flisp_compat(sc) || throw(LoweringError(est, """expected `Syntax` from generated function defined with edition >1.14. Either change this generator to return `Syntax`, or ensure its definition uses an older edition."""))
+        ex0 = est
     end
 
     @jl_assert base_layer(sc).mod == __module__ ex0

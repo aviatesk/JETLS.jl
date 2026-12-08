@@ -115,6 +115,26 @@ function make_signature_help_request(id::Int, uri::URI, pos::Position)
             position = pos))
 end
 
+@testset "global_to_cell_range" begin
+    cell1, cell2 = make_cell_uri("/notebook", 1), make_cell_uri("/notebook", 2)
+    concat = JETLSCore.concatenate_cells([
+        JETLSCore.NotebookCellInfo(cell1, NotebookCellKind.Code, 1, "x = 1"),
+        JETLSCore.NotebookCellInfo(cell2, NotebookCellKind.Code, 1, "y = 2")])
+    position(line, character) = Position(; line, character)
+    let (uri, range) = JETLSCore.global_to_cell_range(concat,
+            Range(; start = position(2, 4), var"end" = position(2, 5)))
+        @test uri == cell2
+        @test range == Range(; start = position(0, 4), var"end" = position(0, 5))
+    end
+    # a range spanning cells, e.g. one computed before the first cell was shortened, is
+    # clipped to the line of its start
+    let (uri, range) = JETLSCore.global_to_cell_range(concat,
+            Range(; start = position(0, 4), var"end" = position(2, 1)))
+        @test uri == cell1
+        @test range == Range(; start = position(0, 4), var"end" = position(0, Int(typemax(Int32))))
+    end
+end
+
 @testset "notebook end to end" begin
     mktempdir() do tempdir; Pkg.activate(tempdir) do
         notebook_uri = filepath2uri(normpath(tempdir, "test.ipynb"))

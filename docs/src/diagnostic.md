@@ -131,8 +131,10 @@ Test execution is separate and runs only when you trigger it. Configuration
 checks are separate as well and only concern the configuration file.
 
 Parsing and lowering (the live stages) report byte-precise source ranges, and
-configuration checks report at the keys they concern. Code loading, type
-inference, and test execution report at line granularity.
+configuration checks report at the keys they concern. Type inference reports
+byte-precise source ranges on Julia 1.14 and later, apart from most code within
+macro calls, and line granularity otherwise. Code loading and test execution
+report at line granularity.
 
 ###### [Parsing (`syntax/*`)](@id diagnostic/stage/syntax)
 
@@ -162,6 +164,8 @@ See [`lowering/*`](@ref diagnostic/reference/lowering) for the diagnostic codes.
 [^code_loading_dependency]:
     The [`lowering/macro-expansion-error`](@ref diagnostic/reference/lowering/macro-expansion-error),
     [`lowering/undef-global-var`](@ref diagnostic/reference/lowering/undef-global-var),
+    [`lowering/undef-export`](@ref diagnostic/reference/lowering/undef-export),
+    [`lowering/undef-import`](@ref diagnostic/reference/lowering/undef-import),
     [`lowering/deprecated-binding`](@ref diagnostic/reference/lowering/deprecated-binding), and
     [`lowering/deprecated-function`](@ref diagnostic/reference/lowering/deprecated-function)
     checks are reported only after a full analysis has established that context,
@@ -233,6 +237,8 @@ Here is a summary table of the diagnostics explained in this section:
 | [`lowering/macro-expansion-error`](@ref diagnostic/reference/lowering/macro-expansion-error)                   | `Error/Warning`       | `JETLS/live`  | Issues detected during macro expansion                 |
 | [`lowering/internal-error`](@ref diagnostic/reference/lowering/internal-error)                                 | `Information`         | `JETLS/live`  | Internal lowering errors, possibly from invalid code   |
 | [`lowering/undef-global-var`](@ref diagnostic/reference/lowering/undef-global-var)                             | `Warning`             | `JETLS/live`  | References to undefined global variables               |
+| [`lowering/undef-export`](@ref diagnostic/reference/lowering/undef-export)                                     | `Warning`             | `JETLS/live`  | Undefined names in `export` or `public` statements     |
+| [`lowering/undef-import`](@ref diagnostic/reference/lowering/undef-import)                                     | `Warning`             | `JETLS/live`  | Undefined names in `import` or `using` statements      |
 | [`lowering/undef-local-var`](@ref diagnostic/reference/lowering/undef-local-var)                               | `Warning/Information` | `JETLS/live`  | References to undefined local variables                |
 | [`lowering/ambiguous-soft-scope`](@ref diagnostic/reference/lowering/ambiguous-soft-scope)                     | `Warning`             | `JETLS/live`  | Assignment in soft scope shadows a global variable     |
 | [`lowering/deprecated-binding`](@ref diagnostic/reference/lowering/deprecated-binding)                         | `Information`         | `JETLS/live`  | Accesses to deprecated global bindings                 |
@@ -431,6 +437,112 @@ see [`inference/undef-global-var`](@ref diagnostic/reference/inference/undef-glo
 (source: `JETLS/save`), which is not reported for the variables that this
 diagnostic reports.
 
+#### [Undefined export (`lowering/undef-export`)](@id diagnostic/reference/lowering/undef-export)
+
+**Default severity**: `Warning`
+
+Names listed in `export` or `public` statements that the module does not
+define, which are often typos. Julia accepts such statements when it loads the
+module, but code using the module throws an `UndefVarError` when it accesses
+such a name.
+
+Example:
+
+```@diagnostics; codes = ["lowering/undef-export"]
+module UndefExport
+export greet, greeet
+public farewell, farwell
+
+greet() = "Hello"
+farewell() = "Goodbye"
+end
+```
+
+An `export` or `public` statement nested in another expression, such as a
+branch of `if` or `@static if`, is checked only when
+[full analysis](@ref analysis/full) has run it, i.e. only where the branch is
+taken:
+
+```julia
+module PlatformAPI
+export handle          # checked on every platform
+
+if Sys.iswindows()
+    export win_handle  # checked only on Windows
+end
+end
+```
+
+!!! tip "Code action available"
+    Use the "Remove from export list" or "Remove from public list" code action
+    to delete the name. If it's the only name in the statement, the entire
+    statement is removed.
+
+#### [Undefined import (`lowering/undef-import`)](@id diagnostic/reference/lowering/undef-import)
+
+**Default severity**: `Warning`
+
+Names that `import` or `using` statements import from a module that does not
+define them, which are often typos. Julia only warns when it runs such a
+statement, and code using the name throws an `UndefVarError`, which
+[`lowering/undef-global-var`](@ref diagnostic/reference/lowering/undef-global-var)
+reports at each use.
+
+Example:
+
+```@diagnostics; codes = ["lowering/undef-import", "lowering/undef-global-var"]
+module UndefImport
+using Base: sinn
+
+f(x) = sinn(x)
+end
+```
+
+A name that the module defines only after the statement runs is not reported,
+e.g. a function that a submodule imports from its parent module before the
+parent module defines it:
+
+> `defined-later.jl`
+```@diagnostics; workspace = "undef-import", file = "defined-later.jl", absent_codes = ["lowering/undef-import", "lowering/undef-global-var"]
+module Shapes
+module Render
+using ..Shapes: area
+describe(shape) = "area: $(area(shape))"
+end
+
+area(side) = side^2
+end
+
+println(Shapes.Render.describe(3))
+```
+
+Julia warns about it as well, but the code works, since the import refers to
+the binding `Shapes.area` itself, which is defined by the time `describe`
+calls it:
+
+> `julia defined-later.jl`
+```@diagnostics-run; workspace = "undef-import", file = "defined-later.jl"
+```
+
+An `import` or `using` statement nested in another expression, such as a
+branch of `if` or `@static if`, is checked only when
+[full analysis](@ref analysis/full) has run it, i.e. only where the branch is
+taken:
+
+```julia
+module Compat
+using Base: sin           # checked on every Julia version
+
+@static if VERSION ≥ v"1.14"
+    using Base: new_api   # checked only on Julia 1.14 and later
+end
+end
+```
+
+!!! tip "Code action available"
+    Use the "Remove undefined import" code action to delete the name. If it's
+    the only name in the statement, the entire statement is removed.
+
 #### [Undefined local variable (`lowering/undef-local-var`)](@id diagnostic/reference/lowering/undef-local-var)
 
 **Default severity**: `Warning` or `Information`
@@ -618,7 +730,7 @@ Running the example above as a file produces:
 **Default severity**: `Information`
 
 Reported when code accesses a global binding deprecated with
-`Base.@deprecate_binding` or `Base.deprecate`, either by name or as
+`@deprecate_binding` or `Base.deprecate`, either by name or as
 `Module.name`. The message includes the replacement suggested by
 `@deprecate_binding`.
 
@@ -636,7 +748,7 @@ struct Point2D
     y::Float64
 end
 
-Base.@deprecate_binding Point Point2D
+@deprecate_binding Point Point2D
 
 end
 ```
@@ -684,7 +796,7 @@ bindings.
 **Default severity**: `Information`
 
 Reported when code uses a function whose methods are all deprecated with
-`Base.@deprecate`, either by name or as `Module.name`. The message is the
+`@deprecate`, either by name or as `Module.name`. The message is the
 deprecation warning that Julia prints when the function is called, which
 includes the suggested replacement.
 
@@ -699,7 +811,7 @@ export euclidean
 
 euclidean(p, q) = sqrt(sum(abs2, p .- q))
 
-Base.@deprecate distance(p, q) euclidean(p, q)
+@deprecate distance(p, q) euclidean(p, q)
 
 end
 ```
@@ -1748,8 +1860,10 @@ include("generated.jl")
 
 ### [Inference diagnostic (`inference/*`)](@id diagnostic/reference/inference)
 
-Inference diagnostics come from JET.jl's type inference during full analysis,
-at line granularity (see [Type inference](@ref diagnostic/stage/inference)).
+Inference diagnostics come from JET.jl's type inference during full analysis.
+On Julia 1.14 and later, they cover the code they report, apart from most code
+within macro calls, and otherwise the whole line (see
+[Type inference](@ref diagnostic/stage/inference)).
 
 Each corresponds to a concrete Julia runtime error that JET detects statically,
 before the code runs:
@@ -1887,7 +2001,7 @@ signature instead of the argument types:
 ```@diagnostics; codes = ["inference/method-error"]
 double(x::Int) = 2x
 
-invoke_double(x::Int) = @invoke double(x::Integer)
+invoke_double(x::Int) = invoke(double, Tuple{Integer}, x)
 ```
 
 #### [Undefined keyword (`inference/undef-keyword`)](@id diagnostic/reference/inference/undef-keyword)
@@ -1946,13 +2060,9 @@ the method and raises a `TypeError` at runtime.
 Examples:
 
 ```@diagnostics; codes = ["inference/type-error/invoke"]
-invoke_sin(x::Float64) = invoke(sin, Float64, x)
-```
+invoke_sin1(x::Float64) = invoke(sin, Float64, x)
 
-```@diagnostics; codes = ["inference/type-error/invoke"]
-double(x::Int) = 2x
-
-invoke_double(x::Float64) = @invoke double(x::Int)
+invoke_sin2(x::Float64) = invoke(sin, Tuple{Int}, x)
 ```
 
 This is only reported when inference can prove that the call fails, e.g. not
@@ -2134,7 +2244,7 @@ Test sets that specify `failfast=false` and test sets of a custom type, e.g.
 
 **Default severity:** `Information`
 
-Calls to methods deprecated with `Base.@deprecate`. The message is the
+Calls to methods deprecated with `@deprecate`. The message is the
 deprecation warning that Julia prints when the method is called, which includes
 the suggested replacement. This covers functions with only some of their
 methods deprecated, since the inferred types of the arguments tell which
@@ -2164,7 +2274,7 @@ struct Circle <: Shape end
 struct Square <: Shape end
 area(::Circle) = 1.0
 area_of_square(::Square) = 1.0
-Base.@deprecate area(s::Square) area_of_square(s)
+@deprecate area(s::Square) area_of_square(s)
 
 total_area(s::Shape) = area(s)
 ```
