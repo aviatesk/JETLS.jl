@@ -165,6 +165,7 @@ See [`lowering/*`](@ref diagnostic/reference/lowering) for the diagnostic codes.
     The [`lowering/macro-expansion-error`](@ref diagnostic/reference/lowering/macro-expansion-error),
     [`lowering/undef-global-var`](@ref diagnostic/reference/lowering/undef-global-var),
     [`lowering/undef-export`](@ref diagnostic/reference/lowering/undef-export),
+    [`lowering/undef-import`](@ref diagnostic/reference/lowering/undef-import),
     [`lowering/deprecated-binding`](@ref diagnostic/reference/lowering/deprecated-binding), and
     [`lowering/deprecated-function`](@ref diagnostic/reference/lowering/deprecated-function)
     checks are reported only after a full analysis has established that context,
@@ -237,6 +238,7 @@ Here is a summary table of the diagnostics explained in this section:
 | [`lowering/internal-error`](@ref diagnostic/reference/lowering/internal-error)                                 | `Information`         | `JETLS/live`  | Internal lowering errors, possibly from invalid code   |
 | [`lowering/undef-global-var`](@ref diagnostic/reference/lowering/undef-global-var)                             | `Warning`             | `JETLS/live`  | References to undefined global variables               |
 | [`lowering/undef-export`](@ref diagnostic/reference/lowering/undef-export)                                     | `Warning`             | `JETLS/live`  | Undefined names in `export` or `public` statements     |
+| [`lowering/undef-import`](@ref diagnostic/reference/lowering/undef-import)                                     | `Warning`             | `JETLS/live`  | Undefined names in `import` or `using` statements      |
 | [`lowering/undef-local-var`](@ref diagnostic/reference/lowering/undef-local-var)                               | `Warning/Information` | `JETLS/live`  | References to undefined local variables                |
 | [`lowering/ambiguous-soft-scope`](@ref diagnostic/reference/lowering/ambiguous-soft-scope)                     | `Warning`             | `JETLS/live`  | Assignment in soft scope shadows a global variable     |
 | [`lowering/deprecated-binding`](@ref diagnostic/reference/lowering/deprecated-binding)                         | `Information`         | `JETLS/live`  | Accesses to deprecated global bindings                 |
@@ -475,6 +477,67 @@ end
     Use the "Remove from export list" or "Remove from public list" code action
     to delete the name. If it's the only name in the statement, the entire
     statement is removed.
+
+#### [Undefined import (`lowering/undef-import`)](@id diagnostic/reference/lowering/undef-import)
+
+**Default severity**: `Warning`
+
+Names that `import` or `using` statements import from a module that does not
+define them, which are often typos. Julia only warns when it runs such a
+statement, and code using the name throws an `UndefVarError`, which
+[`lowering/undef-global-var`](@ref diagnostic/reference/lowering/undef-global-var)
+reports at each use.
+
+Example:
+
+```@diagnostics; codes = ["lowering/undef-import", "lowering/undef-global-var"]
+module UndefImport
+using Base: sinn
+
+f(x) = sinn(x)
+end
+```
+
+A name that the module defines only after the statement runs is not reported,
+e.g. a function that a submodule imports from its parent module before the
+parent module defines it:
+
+> `defined-later.jl`
+```@diagnostics; workspace = "undef-import", file = "defined-later.jl", absent_codes = ["lowering/undef-import", "lowering/undef-global-var"]
+module Shapes
+module Render
+using ..Shapes: area
+describe(shape) = "area: $(area(shape))"
+end
+
+area(side) = side^2
+end
+```
+
+Julia warns about it as well, though:
+
+> `julia defined-later.jl`
+```@diagnostics-run; workspace = "undef-import", file = "defined-later.jl"
+```
+
+An `import` or `using` statement nested in another expression, such as a
+branch of `if` or `@static if`, is checked only when
+[full analysis](@ref analysis/full) has run it, i.e. only where the branch is
+taken:
+
+```julia
+module Compat
+using Base: sin           # checked on every Julia version
+
+@static if VERSION ≥ v"1.14"
+    using Base: new_api   # checked only on Julia 1.14 and later
+end
+end
+```
+
+!!! tip "Code action available"
+    Use the "Remove undefined import" code action to delete the name. If it's
+    the only name in the statement, the entire statement is removed.
 
 #### [Undefined local variable (`lowering/undef-local-var`)](@id diagnostic/reference/lowering/undef-local-var)
 

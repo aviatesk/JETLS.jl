@@ -68,6 +68,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   An `export` or `public` statement nested in another expression, such as a branch of `if` or `@static if`, is checked only when full analysis has run it, i.e. only where the branch is taken.
   The "Remove from export list" and "Remove from public list" quick fixes delete the reported name.
 
+- Added the [`lowering/undef-import`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/lowering/undef-import) diagnostic that reports names that `import` and `using` statements import from a module that does not define them, such as typos:
+  ```julia
+  module UndefImport
+  using Base: sinn # `Base.sinn` is imported but not defined (JETLS lowering/undef-import)
+
+  f(x) = sinn(x)   # `Base.sinn` is not defined (JETLS lowering/undef-global-var)
+  end
+  ```
+  An `import` or `using` statement nested in another expression, such as a branch of `if` or `@static if`, is checked only when full analysis has run it, i.e. only where the branch is taken.
+  The "Remove undefined import" quick fix deletes the reported name.
+
 ### Changed
 
 - `inference/*` diagnostics now highlight the code they report, such as the undefined name or the call without a matching method, instead of the whole line, on Julia 1.14 and later.

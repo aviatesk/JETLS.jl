@@ -412,6 +412,63 @@ end
     end
 end
 
+function get_undef_import_code_actions(marked_text::AbstractString)
+    text, positions = JETLSCore.get_text_and_positions(marked_text)
+    uri = LOWERING_DIAGNOSTICS_URI
+    diagnostics = get_lowering_diagnostics(text; code = JETLSCore.LOWERING_UNDEF_IMPORT_CODE)
+    code_actions = Union{CodeAction,Command}[]
+    JETLSCore.delete_range_code_actions!(code_actions, uri, diagnostics)
+    return code_actions, uri, positions
+end
+
+@testset "undefined import code actions" begin
+    # Single name: delete entire statement
+    let (code_actions, uri, positions) = get_undef_import_code_actions(
+            "│using Base: undef_a\n│sin(1.0)")
+        action = only(code_actions)
+        @test action.title == "Remove undefined import"
+        @test action.isPreferred == false
+        edit = only(action.edit.changes[uri])
+        @test edit.newText == ""
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+
+    # Aliased name among others: delete the name with its alias and comma
+    let (code_actions, uri, positions) = get_undef_import_code_actions(
+            "using Base: sin, │undef_a as a, │cos")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+
+    # Paths without `:`
+    let (code_actions, uri, positions) = get_undef_import_code_actions(
+            "│import Base.undef_a as a\n│sin(1.0)")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+    let (code_actions, uri, positions) = get_undef_import_code_actions(
+            "import Base.sin│, Base.undef_a│")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+
+    # Parenthesized names and comments are kept
+    let (code_actions, uri, positions) = get_undef_import_code_actions(
+            "import Base: │undef_a, │(==)")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+    let (code_actions, uri, positions) = get_undef_import_code_actions(
+            "using Base: │undef_a, │# Trigonometric functions\n    sin")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+    for text in ("import Base: sin, (undef_a)", "import Base.sin, Base.:(undef_a)")
+        diagnostic = only(get_lowering_diagnostics(text; code = JETLSCore.LOWERING_UNDEF_IMPORT_CODE))
+        @test diagnostic.data === nothing
+    end
+end
+
 function get_unreachable_code_actions(marked_text::AbstractString)
     text, positions = JETLSCore.get_text_and_positions(marked_text)
     uri = LOWERING_DIAGNOSTICS_URI
