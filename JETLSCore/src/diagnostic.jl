@@ -1397,7 +1397,11 @@ function collect_undef_global_candidates!(
         bmod = @something binfo.mod continue
         bn = binfo.name
         is_undefined_global(bmod, bn, world, analyzer) || continue
-        message = postprocessor("`$(bmod).$(bn)` is not defined")
+        # As in `inference/undef-global-var`, whose report on the same use is hidden when the
+        # messages match, an imported name is reported as the binding it is imported from,
+        # e.g. `Base.typo` after `using Base: typo`
+        owner = leaf_binding(convert(Core.Binding, GlobalRef(bmod, Symbol(bn))), world).first.globalref
+        message = postprocessor("`$(owner.mod).$(owner.name)` is not defined")
         for occ in sort!(collect(occurrences); by = o -> JS.first_byte(o.tree))
             occ.kind === :use || continue
             provs = BS.flattened_provenance(occ.tree)
@@ -1409,7 +1413,7 @@ function collect_undef_global_candidates!(
             key = LoweringDiagnosticKey(range, bk, bn)
             key in reported ? continue : push!(reported, key)
             push!(candidates, UndefGlobalCandidate(
-                LOWERING_UNDEF_GLOBAL_VAR_CODE, bmod, bn, range, message, nothing))
+                LOWERING_UNDEF_GLOBAL_VAR_CODE, bmod, bn, owner, range, message, nothing))
         end
     end
 end
@@ -1423,7 +1427,7 @@ function is_undefined_global(
     if !isnothing(analyzer)
         b = convert(Core.Binding, GlobalRef(bmod, Symbol(name)))
         # JET records the state of an imported global on the partition of its owner
-        bp = leaf_binding_partition(b, world)
+        bp = leaf_binding(b, world).second
         haskey(JET.AnalyzerState(analyzer).binding_states, bp) && return false
     end
     return true
@@ -1467,7 +1471,8 @@ function collect_undef_export_candidates!(
                 DeleteRangeData(kind === :export ? :undef_export : :undef_public, delete_range)
             push!(candidates, UndefGlobalCandidate(
                 LOWERING_UNDEF_EXPORT_CODE, context_module, name,
-                jsobj_to_range(name_st, fi), message, data))
+                GlobalRef(context_module, Symbol(name)), jsobj_to_range(name_st, fi), message,
+                data))
         end
         return traversal_no_recurse
     end
@@ -1521,13 +1526,13 @@ function name_byte_range(fi::FileInfo, name_st::SyntaxTree)
     return fb:lb
 end
 
-function leaf_binding_partition(b::Core.Binding, world::UInt)
+function leaf_binding(b::Core.Binding, world::UInt)
     partition = Base.lookup_binding_partition(world, b)
     @static if isdefinedglobal(CC, :LeafAccess)
-        return CC.walk_binding_partition(b, partition, world, #=write=#false).second.partition
+        leaf = CC.walk_binding_partition(b, partition, world, #=write=#false).second
+        return leaf.binding => leaf.partition
     else
-        _, (_, bp) = CC.walk_binding_partition(b, partition, world)
-        return bp
+        return CC.walk_binding_partition(b, partition, world).second
     end
 end
 
@@ -1558,11 +1563,13 @@ function emit_undef_global_diagnostics!(
         diagnostics::Vector{Diagnostic}, candidates::Vector{UndefGlobalCandidate},
         mod_def_used_names::Dict{Module,DefUsedNames},
     )
+    function is_defined(mod::Module, name::String)
+        def_used_names = get(mod_def_used_names, mod, nothing)
+        return def_used_names !== nothing && name in def_used_names.def
+    end
     for c in candidates
-        def_used_names = get(mod_def_used_names, c.bmod, nothing)
-        if def_used_names !== nothing && c.name in def_used_names.def
-            continue
-        end
+        is_defined(c.bmod, c.name) && continue
+        is_defined(c.owner.mod, String(c.owner.name)) && continue
         push!(diagnostics, Diagnostic(;
             range = c.range,
             severity = DiagnosticSeverity.Warning,
