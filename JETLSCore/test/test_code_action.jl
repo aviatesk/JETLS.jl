@@ -420,10 +420,16 @@ end
         @test edit.range == Range(; start=positions[1], var"end"=positions[2])
     end
 
-    # No quick fix when it would delete a comment or leave a parenthesis
+    # Parentheses go with the name they are around
+    let (code_actions, uri, positions) = get_undef_export_code_actions(
+            "export │(⊗), │sin")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+
+    # No quick fix when it would delete a comment
     for text in ("export sin, # Trigonometric functions\n    undef_a",
-                 "export\n    # Deprecated\n    undef_a",
-                 "export (⊗), sin")
+                 "export\n    # Deprecated\n    undef_a")
         diagnostic = only(get_lowering_diagnostics(text; code = JETLSCore.LOWERING_UNDEF_EXPORT_CODE))
         @test diagnostic.data === nothing
     end
@@ -495,8 +501,20 @@ end
         edit = only(only(code_actions).edit.changes[uri])
         @test edit.range == Range(; start=positions[1], var"end"=positions[2])
     end
-    for text in ("import Base: sin, (undef_a)", "import Base.sin, Base.:(undef_a)")
-        diagnostic = only(get_lowering_diagnostics(text; code = JETLSCore.LOWERING_UNDEF_IMPORT_CODE))
+
+    # Parentheses go with the name they are around, but not those of `Base.:(undef_a)`
+    let (code_actions, uri, positions) = get_undef_import_code_actions(
+            "import Base: sin│, (undef_a)│")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+    let (code_actions, uri, positions) = get_undef_import_code_actions(
+            "import Base: (==)│, undef_a│")
+        edit = only(only(code_actions).edit.changes[uri])
+        @test edit.range == Range(; start=positions[1], var"end"=positions[2])
+    end
+    let diagnostic = only(get_lowering_diagnostics("import Base.sin, Base.:(undef_a)";
+            code = JETLSCore.LOWERING_UNDEF_IMPORT_CODE))
         @test diagnostic.data === nothing
     end
 end
