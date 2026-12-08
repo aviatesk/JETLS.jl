@@ -1821,6 +1821,13 @@ module TestLoweringUndefGlobalBinding
 const myfunc = (x) -> x
 end
 
+# Julia warns about the undefined name when it runs the import
+redirect_stderr(devnull) do
+    @eval module TestLoweringUndefImportedGlobal
+    using Base: undef_imported
+    end
+end
+
 @testset HierarchicalTestSet "Undefined global binding report" begin
     @test isempty(get_lowering_diagnostics("let x = 42; println(sin(x)); end"; context_module=@__MODULE__))
     let diagnostics = get_lowering_diagnostics("""let x = 42
@@ -1851,6 +1858,14 @@ end
         @test diagnostic.range.start.character == 4
         @test diagnostic.range.var"end".line == 1
         @test diagnostic.range.var"end".character == 13
+    end
+
+    # An imported name is reported as the binding it is imported from
+    let diagnostics = get_lowering_diagnostics("f() = undef_imported";
+            context_module=TestLoweringUndefImportedGlobal)
+        diagnostic = only(diagnostics)
+        @test diagnostic.code == JETLSCore.LOWERING_UNDEF_GLOBAL_VAR_CODE
+        @test diagnostic.message == "`Base.undef_imported` is not defined"
     end
 
     @test isempty(get_lowering_diagnostics("""
@@ -1995,6 +2010,45 @@ end
                 diagnostic = only(undef_global_diags)
                 @test diagnostic.message == "`undefined_settings` is not defined"
                 @test diagnostic.range.start.line == 14
+            end
+        end
+    end
+
+    @testset "names defined later in the module they are imported from" begin
+        script = """
+        module ImportedGlobalScript
+        module Sub
+        end
+        using .Sub: later_func
+        use_later() = later_func()
+        end
+        """
+        withscript(script) do script_path
+            uri = filepath2uri(script_path)
+            withserver() do (; readmsg, server)
+                JETLSCore.cache_file_info!(server, uri, 1, script)
+                JETLSCore.cache_saved_file_info!(server.state, uri, script)
+                # Julia warns about the undefined name when full analysis runs the import
+                redirect_stderr(devnull) do
+                    JETLSCore.request_analysis!(server, uri, #=invalidate=#false; wait=true, notify_diagnostics=false)
+                end
+                undef_global_diagnostics() =
+                    filter(scan_live_diagnostics!(server, readmsg)[uri].diagnostics) do d
+                        d.code == JETLSCore.LOWERING_UNDEF_GLOBAL_VAR_CODE
+                    end
+                diagnostic = only(undef_global_diagnostics())
+                @test diagnostic.message == "`ImportedGlobalScript.Sub.later_func` is not defined"
+                @test diagnostic.range.start.line == 4
+
+                # Defining the name fixes the use without waiting for the next full analysis,
+                # whether it is defined in the module it is imported from
+                fixed = replace(script, "module Sub\n" => "module Sub\nlater_func() = nothing\n")
+                JETLSCore.cache_file_info!(server, uri, 2, fixed)
+                @test isempty(undef_global_diagnostics())
+                # or replaces the import
+                fixed = replace(script, "using .Sub: later_func" => "later_func() = nothing")
+                JETLSCore.cache_file_info!(server, uri, 3, fixed)
+                @test isempty(undef_global_diagnostics())
             end
         end
     end

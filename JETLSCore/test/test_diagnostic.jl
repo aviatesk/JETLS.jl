@@ -872,6 +872,31 @@ end
     end
 end
 
+@testset "`inference/undef-global-var` hidden for an imported name" begin
+    script_code = """
+    using Base: undefined_imported
+    imported() = undefined_imported
+    """
+    withscript(script_code) do script_path
+        uri = filepath2uri(script_path)
+        withserver() do (; server, writereadmsg, readmsg)
+            # Julia warns about the undefined name when full analysis runs the import
+            (; raw_res) = redirect_stderr(devnull) do
+                writereadmsg(make_DidOpenTextDocumentNotification(uri, script_code))
+            end
+            @test raw_res isa PublishDiagnosticsNotification
+            diagnostics = scan_live_diagnostics!(server, readmsg)[uri].diagnostics
+            diagnostic = only(filter(diagnostics) do d
+                d.code == JETLSCore.LOWERING_UNDEF_GLOBAL_VAR_CODE ||
+                d.code == JETLSCore.INFERENCE_UNDEF_GLOBAL_VAR_CODE
+            end)
+            @test diagnostic.code == JETLSCore.LOWERING_UNDEF_GLOBAL_VAR_CODE
+            @test diagnostic.message == "`Base.undefined_imported` is not defined"
+            @test diagnostic.range.start.line == 1
+        end
+    end
+end
+
 # aviatesk/JETLS.jl#1035
 @testset "module docstring interpolation" begin
     script_code = """

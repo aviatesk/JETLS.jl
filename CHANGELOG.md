@@ -73,6 +73,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `inference/*` diagnostics now highlight the code they report, such as the undefined name or the call without a matching method, instead of the whole line, on Julia 1.14 and later.
   Most code within macro calls is still highlighted line by line.
 
+- `lowering/undef-global-var` now reports a use of a name imported from a module that does not define it as the name of that module, e.g. `Base.sinn` after `using Base: sinn`, as `inference/undef-global-var` does.
+
 ### Fixed
 
 - Fixed false [`lowering/undef-local-var`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/lowering/undef-local-var) reports on local functions used in another local function defined before them, as in mutual recursion:
@@ -91,6 +93,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   A variable assigned only in a local function that is never called or passed on is now reported as "used before it is defined" where it is used outside the function.
   Anonymous functions are still checked where they are defined.
   (Closed https://github.com/aviatesk/JETLS.jl/issues/1017)
+
+- Fixed the uses of a name imported from a module that does not define it being reported by `inference/undef-global-var` as well as `lowering/undef-global-var`.
 
 ## 2026-12-03
 

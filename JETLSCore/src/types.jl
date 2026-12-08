@@ -1043,11 +1043,14 @@ end
 # Undef-global candidate emitted by the per-file phase (with fresh `ctx3`),
 # consumed by the cross-file phase (which only does a cheap def-name lookup).
 # Everything needed for the final `Diagnostic` is pre-computed so the cache
-# carries no reference to lowering contexts.
+# carries no reference to lowering contexts. The candidate is dropped when the
+# analysis unit defines `name` in `bmod`, or `owner`, the binding that
+# `bmod.name` is imported from.
 struct UndefGlobalCandidate
     code::String
     bmod::Module
     name::String
+    owner::GlobalRef
     range::Range
     message::String
     data::Union{Nothing,DeleteRangeData}
