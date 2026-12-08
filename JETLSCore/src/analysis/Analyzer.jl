@@ -1,6 +1,6 @@
 module Analyzer
 
-export LSAnalyzer
+export LSAnalyzer, ModuleTree
 export declared_argtypes, inference_error_report_related_frames,
     inference_error_report_severity, inference_error_report_stack,
     is_parametric_closure_type, reset_report_target_modules!
@@ -99,6 +99,26 @@ inference_error_report_severity(@nospecialize report::JET.InferenceErrorReport) 
     inference_error_report_severity_impl(report)::DiagnosticSeverity.Ty
 
 """
+    ModuleTree(root::Module)
+
+The modules nested in `root`, including `root` itself. As `report_target_modules`, it keeps
+the analysis cache across the addition and removal of submodules, which would change a
+`Set{Module}` of them.
+"""
+struct ModuleTree
+    root::Module
+end
+
+function Base.in(mod::Module, tree::ModuleTree)
+    while mod !== tree.root
+        parent = parentmodule(mod)
+        parent === mod && return false
+        mod = parent
+    end
+    return true
+end
+
+"""
     LSAnalyzer <: AbstractAnalyzer
 
 A code analyzer specially designed for the language server.
@@ -112,14 +132,16 @@ struct LSAnalyzer <: ToplevelAbstractAnalyzer
     method_table::CC.CachedMethodTable{CC.OverlayMethodTable}
 
     """
-        `LSAnalyzer.report_target_modules::::Union{Nothing,Set{Module}}`
+        `LSAnalyzer.report_target_modules::::Union{Nothing,Set{Module},ModuleTree}`
 
     Configures from which modules reports should be analyzed
     - `report_target_modules === nothing`: Do not filter by module (used by tests)
     - `report_target_modules::Set{Module}`: Only modules included in `report_target_modules`
       will be subject to report analysis
+    - `report_target_modules::ModuleTree`: Only modules nested in its root module will be
+      subject to report analysis
     """
-    report_target_modules::Union{Nothing,Set{Module}}
+    report_target_modules::Union{Nothing,Set{Module},ModuleTree}
 
     """
         `LSAnalyzer.reuse_native_inference::Bool`
@@ -133,14 +155,17 @@ struct LSAnalyzer <: ToplevelAbstractAnalyzer
     invariable_analysis_hash::UInt
 
     """
-        LSAnalyzer(state::AnalyzerState, analysis_token::AnalysisToken, report_target_modules::Set{Module})
+        LSAnalyzer(state::AnalyzerState, analysis_token::AnalysisToken,
+                   report_target_modules::Union{Nothing,Set{Module},ModuleTree},
+                   reuse_native_inference::Bool, invariable_analysis_hash::UInt)
 
     Internal constructor of `LSAnalyzer`.
     Used for both initial construction and creating a new [`LSAnalyzer`](@ref) from an existing one.
     """
     function LSAnalyzer(
             state::AnalyzerState, analysis_token::AnalysisToken,
-            report_target_modules::Union{Nothing,Set{Module}}, reuse_native_inference::Bool,
+            report_target_modules::Union{Nothing,Set{Module},ModuleTree},
+            reuse_native_inference::Bool,
             invariable_analysis_hash::UInt
         )
         method_table = CC.CachedMethodTable(CC.OverlayMethodTable(state.world, JET.JET_METHOD_TABLE))
@@ -152,6 +177,7 @@ end
 const incremental_initial_hash = rand(UInt)
 const global_mode_hash = rand(UInt)
 const lagacy_mode_hash = rand(UInt)
+const module_tree_hash = rand(UInt)
 
 """
     LSAnalyzer(entry::AnalysisEntry, state::AnalyzerState;
@@ -165,6 +191,7 @@ All new analysis entries should construct `LSAnalyzer` through this method.
 `report_target_modules` controls which modules are analyzed:
 - `missing`: Use the module list incrementally updated by [`reset_report_target_modules!`](@ref)
 - `nothing`: Do not filter by module (used by tests)
+- [`ModuleTree`](@ref): Use it as is (used by Revise-based package analysis)
 - Otherwise: Create `Set{Module}` from an iterator of modules (used by tests).
   Note that test code may also be updated by `reset_report_target_modules!`.
 """
@@ -184,6 +211,8 @@ function LSAnalyzer(
         report_target_modules_hash = lagacy_mode_hash
     elseif report_target_modules === nothing
         report_target_modules_hash = global_mode_hash
+    elseif report_target_modules isa ModuleTree
+        report_target_modules_hash = hash(report_target_modules.root, module_tree_hash)
     else
         report_target_modules = Set{Module}(report_target_modules)
         report_target_modules_hash = incremental_initial_hash
@@ -288,7 +317,7 @@ const LS_ANALYZER_CACHE_LOCK = Threads.SpinLock()
 
 function reset_report_target_modules!(analyzer::LSAnalyzer, analyzed_files::Dict{String,JET.AnalyzedFileInfo})
     report_target_modules = analyzer.report_target_modules
-    isnothing(report_target_modules) && return nothing
+    report_target_modules isa Set{Module} || return nothing
     empty!(report_target_modules)
     for (_, analyzed_file_info) in analyzed_files
         for module_range_info in analyzed_file_info.module_range_infos

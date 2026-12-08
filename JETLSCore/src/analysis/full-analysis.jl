@@ -1502,19 +1502,16 @@ function analyze_package_with_revise(
     end
 
     analyzed_file_infos = Dict{URI,JET.AnalyzedFileInfo}()
-    report_target_modules = Set{Module}()
     for (uri, filemod) in file_modules
         module_range_infos = revise_module_range_infos(server.state, uri, filemod, world)
         analyzed_file_infos[uri] = JET.AnalyzedFileInfo(module_range_infos)
-        for (_, mod) in module_range_infos
-            push!(report_target_modules, mod)
-        end
     end
 
     analyzer = let analyzer # avoid captured boxes
         reuse_native_inference =
             get_init_option(server.state.init_options, :reuse_native_inference)
-        analyzer = LSAnalyzer(request.entry; report_target_modules, reuse_native_inference)
+        analyzer = LSAnalyzer(request.entry;
+            report_target_modules = ModuleTree(pkgmod), reuse_native_inference)
         newstate = JET.AnalyzerState(JET.AnalyzerState(analyzer); world)
         JET.AbstractAnalyzer(analyzer, newstate)
     end

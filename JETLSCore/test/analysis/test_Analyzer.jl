@@ -2613,6 +2613,35 @@ end
     end
 end
 
+module ModuleTreeTarget
+module Nested
+nested_func() = undefvar
+end
+end
+
+@testset "`ModuleTree` report targets" begin
+    tree = ModuleTree(ModuleTreeTarget)
+    @test ModuleTreeTarget ∈ tree
+    @test ModuleTreeTarget.Nested ∈ tree
+    @test @__MODULE__() ∉ tree
+    @test Base ∉ tree
+
+    let result = analyze_call(ModuleTreeTarget.Nested.nested_func; report_target_modules=tree)
+        r = only(get_reports(result))
+        @test r isa UndefVarErrorReport && r.var == GlobalRef(ModuleTreeTarget.Nested, :undefvar)
+    end
+    let result = analyze_call(ModuleTreeTarget.Nested.nested_func;
+            report_target_modules=ModuleTree(ExternalModule))
+        @test isempty(get_reports(result))
+    end
+
+    let cache_owner = CC.cache_owner(LSAnalyzer(; report_target_modules=tree))
+        added = Core.eval(ModuleTreeTarget, :(module Added end))
+        @test added ∈ tree
+        @test CC.cache_owner(LSAnalyzer(; report_target_modules=tree)) === cache_owner
+    end
+end
+
 module NativeBoundaryModule
     # these error on the callee frame, and are surfaced at their in-scope call site
     typeassert_error(x::Int) = x::String
