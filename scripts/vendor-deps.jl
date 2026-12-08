@@ -121,6 +121,8 @@ function copy_package_source(mod::Module, pkg_name::AbstractString)
                 rm(filepath)
                 continue
             end
+            # `chmod` follows symlinks and would strip the search bit of linked directories
+            islink(filepath) && continue
             chmod(filepath, 0o644)
         end
     end
