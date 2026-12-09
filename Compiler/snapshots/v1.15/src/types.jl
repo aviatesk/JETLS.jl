@@ -79,7 +79,7 @@ If `v.typ === Bottom` it means that the variable is strictly undefined.
 If zero, then the value comes from an argument.
 If negative, this refers to a "virtual ϕ-block" preceding the given index,
 that would have been inserted as the value of this slot in a truly SSA-form IR.
-If a slot has the same `ssadef` at two different points of execution,
+If a slot has the same `ssadef` at two different program points,
 the slot contents are guaranteed to share identity (`x₀ === x₁`).
 """
 struct VarState
@@ -217,8 +217,8 @@ inference_proof(result::LocalInferenceResult) = result.proof
 A completed [`InferenceResult`](@ref) of a call whose accuracy was limited by the recursion
 heuristic, i.e. a tombstoned one, together with the `proof` of its dependencies. Its facts
 depend on the inference context of the call, so it is never cached. Instead, the calling
-frame keeps it while that frame is being inferred, and calls made in that context reuse it
-instead of inferring it again.
+frame keeps it while that frame is being inferred, and later calls made by that frame
+reuse it instead of inferring it again.
 """
 struct LimitedInferenceResult
     result::InferenceResult
@@ -556,7 +556,8 @@ end
 
 function NativeInterpreter(world::UInt = get_world_counter();
                            inf_params::InferenceParams = InferenceParams(),
-                           opt_params::OptimizationParams = OptimizationParams())
+                           opt_params::OptimizationParams = OptimizationParams(),
+                           codegen::IdDict{CodeInstance,CodeInfo} = IdDict{CodeInstance,CodeInfo}())
     curr_max_world = get_world_counter()
     # Sometimes the caller is lazy and passes typemax(UInt).
     # we cap it to the current world age for correctness
@@ -568,7 +569,6 @@ function NativeInterpreter(world::UInt = get_world_counter();
     @assert world <= curr_max_world
     method_table = CachedMethodTable(InternalMethodTable(world))
     inf_cache = InferenceCache() # Initially empty cache
-    codegen = IdDict{CodeInstance,CodeInfo}()
     return NativeInterpreter(world, method_table, inf_cache, codegen, inf_params, opt_params)
 end
 
