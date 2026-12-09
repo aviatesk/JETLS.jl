@@ -16,19 +16,29 @@ UUIDs = "cf7118a7-6976-5b1a-9a39-7adc72f591a4"
 Serialization = "9e88b42a-f829-5b0c-bbe9-9e923198166b"
 
 [sources.OrderedCollections]
-path = "../OrderedCollections"
+subdir = "vendor/OrderedCollections"
+rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
+url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.CodeTracking]
-path = "../CodeTracking"
+subdir = "vendor/CodeTracking"
+rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
+url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.JuliaInterpreter]
-path = "../JuliaInterpreter"
+subdir = "vendor/JuliaInterpreter"
+rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
+url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.LoweredCodeUtils]
-path = "../LoweredCodeUtils"
+subdir = "vendor/LoweredCodeUtils"
+rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
+url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.Preferences]
-path = "../Preferences"
+subdir = "vendor/Preferences"
+rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
+url = "https://github.com/aviatesk/JETLS.jl"
 
 [compat]
 OrderedCollections = "1, 2"
