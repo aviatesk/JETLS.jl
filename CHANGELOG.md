@@ -53,6 +53,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 >
 > Note: Path glob patterns use `/` as the separator on all platforms, including Windows; backslashes are not supported as separators.
 
+### Fixed
+
+- Fixed JETLS printing a warning and an error when it is loaded as a library from an environment that has TestRunner.jl only as an indirect dependency, e.g. to run `jetls check` through `JETLS.main` from a project of development tools.
+  Such an environment is now reported only when tests are run, with a message explaining that TestRunner.jl must be a direct dependency of its root project.
+
 ## 2026-12-08
 
 - Commit: [`7d45b17`](https://github.com/aviatesk/JETLS.jl/commit/7d45b17)

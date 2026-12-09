@@ -297,6 +297,8 @@ end
 # `julia -m TestRunner` resolves `TestRunner` by name like its Pkg app shim does, which
 # requires the root project of the environment JETLS is loaded from. It is captured at load
 # time since the server replaces `LOAD_PATH` afterwards (see `@with_cli_LOAD_PATH`).
+# A missing environment is reported only when tests are run (see `testrunner_launcher`),
+# since JETLS can also be loaded as a library without TestRunner, e.g. to run `jetls check`.
 const testrunner_load_path = Ref{Union{Nothing,String}}(nothing)
 push_init_hook!() do
     testrunner_load_path[] = try
@@ -311,10 +313,7 @@ end
 function find_testrunner_load_path()
     pkgid = Base.PkgId(TestRunner)
     (_, env) = @something (@lock Base.require_lock Base.locate_package_env(pkgid)) return nothing
-    return @something find_testrunner_load_path(env, pkgid) begin
-        @warn "TestRunner.jl is not a direct dependency of the root project of the environment JETLS is loaded from" env
-        nothing
-    end
+    return find_testrunner_load_path(env, pkgid)
 end
 
 function find_testrunner_load_path(env::String, pkgid::Base.PkgId)
@@ -340,7 +339,8 @@ end
 # by `jetls test --julia`, takes precedence over them.
 function testrunner_launcher(server::Server; julia_exe::Union{Nothing,String} = nothing)
     load_path = @something testrunner_load_path[] begin
-        return "Failed to locate the environment of TestRunner.jl bundled with JETLS."
+        return "Failed to locate the environment of TestRunner.jl bundled with JETLS. " *
+            "TestRunner.jl must be a direct dependency of the root project of the environment JETLS is loaded from."
     end
     env = get_config(server, :testrunner, :env)
     julia_cmd = if julia_exe !== nothing
