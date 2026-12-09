@@ -29,104 +29,64 @@ TOML = "1.0.3"
 BaseSyntax = "0.1"
 
 [sources.JuliaSyntax]
-subdir = "vendor/JuliaSyntax"
-rev = "9256157985884ac30cf7bd5230172467e13640ad"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../vendor/JuliaSyntax"
 
 [sources.Glob]
-subdir = "vendor/Glob"
-rev = "9256157985884ac30cf7bd5230172467e13640ad"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../vendor/Glob"
 
 [sources.TOMLSource]
-subdir = "vendor/TOMLSource"
-rev = "9256157985884ac30cf7bd5230172467e13640ad"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../vendor/TOMLSource"
 
 [sources.Compiler]
-subdir = "vendor/Compiler"
-rev = "9256157985884ac30cf7bd5230172467e13640ad"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../vendor/Compiler"
 
 [sources.OrderedCollections]
-subdir = "vendor/OrderedCollections"
-rev = "9256157985884ac30cf7bd5230172467e13640ad"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../vendor/OrderedCollections"
 
 [sources.JET]
-subdir = "vendor/JET"
-rev = "9256157985884ac30cf7bd5230172467e13640ad"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../vendor/JET"
 
 [sources.LSP]
-subdir = "vendor/LSP"
-rev = "9256157985884ac30cf7bd5230172467e13640ad"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../vendor/LSP"
 
 [sources.CodeTracking]
-subdir = "vendor/CodeTracking"
-rev = "9256157985884ac30cf7bd5230172467e13640ad"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../vendor/CodeTracking"
 
 [sources.MacroTools]
-subdir = "vendor/MacroTools"
-rev = "9256157985884ac30cf7bd5230172467e13640ad"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../vendor/MacroTools"
 
 [sources.LoweredCodeUtils]
-subdir = "vendor/LoweredCodeUtils"
-rev = "9256157985884ac30cf7bd5230172467e13640ad"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../vendor/LoweredCodeUtils"
 
 [sources.TestRunner]
-subdir = "vendor/TestRunner"
-rev = "9256157985884ac30cf7bd5230172467e13640ad"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../vendor/TestRunner"
 
 [sources.PrecompileTools]
-subdir = "vendor/PrecompileTools"
-rev = "9256157985884ac30cf7bd5230172467e13640ad"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../vendor/PrecompileTools"
 
 [sources.Preferences]
-subdir = "vendor/Preferences"
-rev = "9256157985884ac30cf7bd5230172467e13640ad"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../vendor/Preferences"
 
 [sources.JuliaInterpreter]
-subdir = "vendor/JuliaInterpreter"
-rev = "9256157985884ac30cf7bd5230172467e13640ad"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../vendor/JuliaInterpreter"
 
 [sources.StructTypes]
-subdir = "vendor/StructTypes"
-rev = "9256157985884ac30cf7bd5230172467e13640ad"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../vendor/StructTypes"
 
 [sources.JuliaLowering]
-subdir = "vendor/JuliaLowering"
-rev = "9256157985884ac30cf7bd5230172467e13640ad"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../vendor/JuliaLowering"
 
 [sources.Parsers]
-subdir = "vendor/Parsers"
-rev = "9256157985884ac30cf7bd5230172467e13640ad"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../vendor/Parsers"
 
 [sources.JSON3]
-subdir = "vendor/JSON3"
-rev = "9256157985884ac30cf7bd5230172467e13640ad"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../vendor/JSON3"
 
 [sources.Revise]
-subdir = "vendor/Revise"
-rev = "9256157985884ac30cf7bd5230172467e13640ad"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../vendor/Revise"
 
 [sources.BaseSyntax]
-subdir = "vendor/BaseSyntax"
-rev = "9256157985884ac30cf7bd5230172467e13640ad"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../vendor/BaseSyntax"
 
 [deps]
 REPL = "3fa0cd96-eef1-5676-8a61-b3b8758bbffb"

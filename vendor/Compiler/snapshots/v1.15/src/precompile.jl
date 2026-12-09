@@ -1,6 +1,6 @@
 # This file is a part of Julia. License is MIT: https://julialang.org/license
 
-compile_hint(@nospecialize(argt::Type)) = ccall(:jl_compile_hint, Int32, (Any,), argt) != 0
+compile_hint(@nospecialize(argt::Type)) = ccall(:jl_compile_hint, Int32, (Any,), hint_call_signature(argt)) != 0
 
 # Utility functions for type manipulation
 function count_union_components(t::Union)
@@ -263,7 +263,7 @@ function infer_all_method_defs!(all::Bool, allmeths, world::UInt, worklist)
             # Method has a single compilable specialization, e.g. its definition
             # signature is concrete. in this case we can just hint it.
             ccall(:jl_compile_method_sig, Cvoid, (Any, Any, Any, Csize_t),
-                  m, m.sig, Core.svec(), world)
+                  m, hint_call_signature(m.sig), Core.svec(), world)
         else
             # Try to create leaf signatures using union expansion from the signature declaration and compile those
             compile_all_union(m.sig)
@@ -280,7 +280,41 @@ function infer_all_method_defs!(all::Bool, allmeths, world::UInt, worklist)
     end
 end
 
+struct CCallableConflict <: Exception
+    msg::String
+end
+
+# Image generation runs while exiting, where an exception would be reported as a fatal
+# error with a backtrace of the compiler. Print the message and exit instead.
+function exit_on_ccallable_conflict(@nospecialize(exc))
+    isa(exc, CCallableConflict) || rethrow()
+    Core.println(Core.stderr, "ERROR: ", exc.msg)
+    invokelatest(invokelatest(getglobal, Base, :exit), 1)
+end
+
+# Add the C entry point requested for `method` with `@ccallable` to `worklist`, unless the
+# method has been deleted or replaced since. The output can only define each C symbol once,
+# so it is an error for two methods to request the same name.
+function enqueue_ccallable!(worklist, names::IdDict{Symbol,Method}, method::Method)
+    isdefined(method, :ccallable) || return
+    ccallable = method.ccallable
+    ccallable === nothing && return
+    ReinferUtils.method_is_latest_which(method) || return
+    ft = unwrap_unionall(ccallable[2]).parameters[1]::DataType
+    name = length(ccallable) > 2 ? Symbol(ccallable[3]::String) : ft.name.singletonname
+    prev = get(names, name, method)
+    if prev !== method
+        throw(CCallableConflict(string("@ccallable: the C symbol \"", name, "\" is defined by both `",
+            prev.module, ".", prev.name, "` at ", prev.file, ":", prev.line, " and `",
+            method.module, ".", method.name, "` at ", method.file, ":", method.line)))
+    end
+    names[name] = method
+    push!(worklist, ccallable)
+    return
+end
+
 function enqueue_specializations!(all::Bool, newmethods, worklist)
+    ccallable_names = IdDict{Symbol,Method}()
     for method in newmethods
         method = method::Method
 
@@ -310,9 +344,7 @@ function enqueue_specializations!(all::Bool, newmethods, worklist)
         end
 
         # Handle ccallable methods
-        if isdefined(method, :ccallable)
-            push!(worklist, method.ccallable)
-        end
+        enqueue_ccallable!(worklist, ccallable_names, method)
     end
 end
 
@@ -407,7 +439,11 @@ function collect_and_infer_code(worlds::Vector{UInt},
                 end
             end
         end
-        enqueue_specializations!(all, newmethods, specialization_worklist)
+        try
+            enqueue_specializations!(all, newmethods, specialization_worklist)
+        catch exc
+            exit_on_ccallable_conflict(exc)
+        end
 
         # Process the specialization worklist and prepare final tocompile worklist
         tocompile = []
@@ -425,6 +461,7 @@ function collect_and_infer_code(worlds::Vector{UInt},
     else # trimming mode
         # array of MethodInstances and ccallable aliases to include in the output
         tocompile = []
+        ccallable_names = IdDict{Symbol,Method}()
 
         # Process entrypoint method instances
         for mi in _entrypoint_mis
@@ -432,8 +469,10 @@ function collect_and_infer_code(worlds::Vector{UInt},
             push!(tocompile, mi)
 
             # Check if this method has a ccallable annotation
-            if isdefined(mi.def, :ccallable) && mi.def.ccallable !== nothing
-                push!(tocompile, mi.def.ccallable)
+            try
+                enqueue_ccallable!(tocompile, ccallable_names, mi.def::Method)
+            catch exc
+                exit_on_ccallable_conflict(exc)
             end
         end
 
