@@ -57,6 +57,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Fixed [`lowering/unused-argument`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/lowering/unused-argument) not recognizing keyword arguments without a default value, such as `x` in `f(; x) = 1`:
   "Prefix with '_'" was offered for them, which renames the keyword, and `dtype` in `f(; dtype::Type{T}) where {T} = T` was reported as unused.
+- Fixed `lowering/unused-local` not reporting unused local bindings declared with a type, such as `local x::Int = 1`.
+- Fixed quick fixes for `lowering/unused-local` and `lowering/unused-assignment` that broke code or changed its behavior:
+  "Delete assignment" now turns `local x = f()` into `f()`, not `local f()`, and `(; x, y) = row` gets "Delete binding", which turns it into `(; y) = row`, instead of "Prefix with '_'", which turned it into `(; _x, y) = row` and read `row._x`.
 
 ## 2026-12-09
 

@@ -250,6 +250,10 @@ function compute_binding_occurrences!(
             if nc ≥ 1 && may_record_occurrence!(occurrences, :decl, st[1], ctx3)
                 start_idx = 2 # skip recording use
             end
+        elseif k === :decl
+            if nc ≥ 1 && may_record_occurrence!(occurrences, :decl, st[1], ctx3)
+                start_idx = 2
+            end
         elseif k in (:method_defs, :constdecl)
             occurrence_kind = k === :method_defs ? :method_def : :def
             if nc ≥ 1 && may_record_occurrence!(occurrences, occurrence_kind, st[1], ctx3)
@@ -283,11 +287,12 @@ function compute_binding_occurrences!(
             if !isempty(newly_added)
                 if isnothing(skip_recording_uses)
                     compute_binding_occurrences!(occurrences, ctx3, st;
+                        include_global_bindings,
                         skip_recording_uses = SkipRecording(newly_added))
                 else
                     for br in newly_added; push!(skip_recording_uses, br); end
                     compute_binding_occurrences!(occurrences, ctx3, st;
-                        skip_recording_uses)
+                        include_global_bindings, skip_recording_uses)
                     for (b, _) in newly_added; delete!(skip_recording_uses, b); end
                 end
                 continue

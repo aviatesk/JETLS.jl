@@ -956,6 +956,51 @@ end
             @test binfo.kind === :global
             @test only(occs).kind === :decl
         end
+        let boccs = get_full_binding_occurrences("x::Int = 1")
+            i = @something findfirst(((b, _),) -> b.name == "x", collect(boccs))
+            binfo, occs = collect(boccs)[i]
+            @test binfo.kind === :global
+            @test count(o -> o.kind === :decl, occs) == 1
+            @test count(o -> o.kind === :def, occs) == 1
+            @test !any(o -> o.kind === :use, occs)
+        end
+        let boccs = get_full_binding_occurrences("function init(); global x = 1; end")
+            i = @something findfirst(((b, _),) -> b.name == "x", collect(boccs))
+            binfo, occs = collect(boccs)[i]
+            @test binfo.kind === :global
+            @test count(o -> o.kind === :decl, occs) == 1
+            @test count(o -> o.kind === :def, occs) == 1
+            @test !any(o -> o.kind === :use, occs)
+        end
+    end
+
+    @testset "typed local declaration" begin
+        only_locals(boccs) = filter(((b, _),) -> b.kind === :local, collect(boccs))
+        for text in ("function f(); local x::Int = 1; end",
+                     "function f(); x::Int = 1; end",
+                     "let; x::Int = 1; end")
+            binfo, occs = only(only_locals(get_full_binding_occurrences(text)))
+            @test binfo.name == "x"
+            @test any(o -> o.kind === :decl, occs)
+            @test count(o -> o.kind === :def, occs) == 1
+            @test !any(o -> o.kind === :use, occs)
+        end
+        let (binfo, occs) = only(only_locals(get_full_binding_occurrences(
+                "function f(); local x::Int; end")))
+            @test binfo.name == "x"
+            @test all(o -> o.kind === :decl, occs)
+        end
+        let (_, occs) = only(only_locals(get_full_binding_occurrences(
+                "function f(); x::Int = 1; return x; end")))
+            @test count(o -> o.kind === :use, occs) == 1
+        end
+        # The declared type is still read
+        let boccs = collect(get_full_binding_occurrences("function f(T); x::T = 1; end"))
+            i = @something findfirst(((b, _),) -> b.name == "T", boccs)
+            binfo, occs = boccs[i]
+            @test binfo.kind === :argument
+            @test count(o -> o.kind === :use, occs) == 1
+        end
     end
 
     @testset "inert occurrence policies" begin
