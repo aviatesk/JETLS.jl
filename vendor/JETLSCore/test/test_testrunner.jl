@@ -27,14 +27,6 @@ function server_with_testrunner_config(; kwargs...)
     return server
 end
 
-function env_with_deps(deps::Pair{String,Base.UUID}...)
-    dir = mktempdir()
-    write(joinpath(dir, "Manifest.toml"), "")
-    write(joinpath(dir, "Project.toml"),
-        "[deps]\n" * join("$name = \"$uuid\"\n" for (name, uuid) in deps))
-    return dir
-end
-
 function update_testsetinfo_result!(
         server::JETLSCore.Server, uri::URI, idx::Int, result::JETLSCore.TestsetResult
     )
@@ -276,25 +268,6 @@ mock_testrunner_cmd(json_file::String, script::String = "") =
     end
 end
 
-@testset "find_testrunner_load_path" begin
-    pkgid = Base.PkgId(JETLSCore.TestRunner)
-    root = dirname(dirname(@__DIR__))
-    @test JETLSCore.find_testrunner_load_path(root, pkgid) == root
-    # workspace members resolve to the root project through the shared manifest
-    @test JETLSCore.find_testrunner_load_path(@__DIR__, pkgid) == root
-
-    let dir = env_with_deps("TestRunner" => pkgid.uuid)
-        @test JETLSCore.find_testrunner_load_path(dir, pkgid) == dir
-    end
-    # `-m TestRunner` needs the root project to list `TestRunner` as a direct dependency
-    let dir = env_with_deps("JETLSCore" => Base.PkgId(JETLSCore).uuid)
-        @test JETLSCore.find_testrunner_load_path(dir, pkgid) === nothing
-    end
-    let dir = env_with_deps("TestRunner" => Base.UUID(0))
-        @test JETLSCore.find_testrunner_load_path(dir, pkgid) === nothing
-    end
-end
-
 @testset "testrunner_launcher" begin
     @test JETLSCore.testrunner_load_path[] isa String
 
@@ -343,21 +316,21 @@ end
         end
         # `julia_args` follows the options that JETLS sets, so that it can override them
         @test cmd.exec == ["julia", "--startup-file=no", "--color=no", "--project=/test", "--threads=2",
-            "-m", "TestRunner", "--verbose", "--json-file=/tmp/result.json", "--read-stdin",
-            "/test/runtests.jl", "foo", "--filter-lines=3"]
+            "-e", JETLSCore.testrunner_entry, "--", "--verbose", "--json-file=/tmp/result.json",
+            "--read-stdin", "/test/runtests.jl", "foo", "--filter-lines=3"]
         @test "JULIA_LOAD_PATH=/jetls" in cmd.env
         @test !any(startswith("JULIA_PROJECT="), cmd.env)
     end
     let cmd = JETLSCore.testrunner_testcase_cmd(launcher, "Untitled-1", 5, nothing, "/root",
             "/tmp/result.json")
         @test cmd.exec == ["julia", "--startup-file=no", "--color=no", "--threads=2",
-            "-m", "TestRunner", "--verbose", "--root-path=/root", "--json-file=/tmp/result.json",
-            "--read-stdin", "Untitled-1", "L5"]
+            "-e", JETLSCore.testrunner_entry, "--", "--verbose", "--root-path=/root",
+            "--json-file=/tmp/result.json", "--read-stdin", "Untitled-1", "L5"]
     end
     # `jetls test` leaves the colors to Julia, since its output is shown in a terminal
     let cmd = JETLSCore.testrunner_cmd(launcher, nothing, `/test/runtests.jl`)
         @test cmd.exec == ["julia", "--startup-file=no", "--threads=2",
-            "-m", "TestRunner", "/test/runtests.jl"]
+            "-e", JETLSCore.testrunner_entry, "--", "/test/runtests.jl"]
     end
 end
 

@@ -1,0 +1,42 @@
+version = "3.18.0"
+name = "Revise"
+uuid = "d54aa4ff-5f0d-5e64-8d83-7613e0a93f9b"
+
+[deps]
+REPL = "3fa0cd96-eef1-5676-8a61-b3b8758bbffb"
+OrderedCollections = "64c61135-0f01-5c34-beb9-07fc02084e85"
+CodeTracking = "29b28462-3302-58bb-873a-3f58224955cc"
+CRC32c = "8bf52ea8-c179-5cab-976a-9e18b702a9bc"
+LibGit2 = "76f85450-5226-5b5a-8eaa-529ad045b433"
+FileWatching = "7b1f6079-737a-58dc-b8bc-7a2ca5c1b5ee"
+LoweredCodeUtils = "01ede001-ea10-5720-9c31-2e53839707a9"
+Preferences = "cc588e5a-7be0-5224-8a6a-549b21958db9"
+JuliaInterpreter = "87c368a4-672f-5de1-91ff-3cc7fc652fab"
+UUIDs = "cf7118a7-6976-5b1a-9a39-7adc72f591a4"
+Serialization = "9e88b42a-f829-5b0c-bbe9-9e923198166b"
+
+[sources.OrderedCollections]
+path = "../OrderedCollections"
+
+[sources.CodeTracking]
+path = "../CodeTracking"
+
+[sources.JuliaInterpreter]
+path = "../JuliaInterpreter"
+
+[sources.LoweredCodeUtils]
+path = "../LoweredCodeUtils"
+
+[sources.Preferences]
+path = "../Preferences"
+
+[compat]
+OrderedCollections = "1, 2"
+julia = "1.10"
+CodeTracking = "3"
+JuliaInterpreter = "0.11, 0.12"
+LoweredCodeUtils = "3.7"
+Preferences = "1.5.0"
+
+[workspace]
+projects = ["docs", "test"]
