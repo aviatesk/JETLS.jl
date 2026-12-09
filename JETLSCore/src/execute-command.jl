@@ -1,6 +1,3 @@
-const EXECUTE_COMMAND_REGISTRATION_ID = "jetls-execute-command"
-const EXECUTE_COMMAND_REGISTRATION_METHOD = "workspace/executeCommand"
-
 const COMMAND_TESTRUNNER_RUN_TESTSET = "jetls.testrunner.run@testset"
 const COMMAND_TESTRUNNER_RUN_TESTCASE = "jetls.testrunner.run@test"
 const COMMAND_TESTRUNNER_CLEAR_RESULT = "jetls.testrunner.clearResult"
@@ -22,14 +19,6 @@ const SUPPORTED_COMMANDS = [
 function execute_command_options()
     return ExecuteCommandOptions(;
         commands = SUPPORTED_COMMANDS)
-end
-
-function execute_command_registration()
-    return Registration(;
-        id = EXECUTE_COMMAND_REGISTRATION_ID,
-        method = EXECUTE_COMMAND_REGISTRATION_METHOD,
-        registerOptions = ExecuteCommandRegistrationOptions(;
-            commands = SUPPORTED_COMMANDS))
 end
 
 function handle_ExecuteCommandRequest(server::Server, msg::ExecuteCommandRequest)

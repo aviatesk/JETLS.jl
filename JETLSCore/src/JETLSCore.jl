@@ -495,8 +495,6 @@ function handle_response_message(
         handle_analysis_progress_response(server, request_caller, cancel_flag)
     elseif request_caller isa ShowTextDocumentContentCaller
         handle_show_text_document_content_response(server, msg, request_caller)
-    elseif request_caller isa SetDocumentContentCaller
-        handle_apply_workspace_edit_response(server, msg, request_caller)
     elseif request_caller isa ApplyWorkspaceEditCaller
         handle_apply_workspace_edit_response(server, msg, request_caller)
     elseif request_caller isa DeprecatedConfigPromptCaller

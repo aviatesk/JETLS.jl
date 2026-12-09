@@ -194,7 +194,3 @@ function send_progress(server::Server, token::ProgressToken, value::WorkDoneProg
         enqueue_message!(server, HandledToken(token))
     end
 end
-
-function send_partial_result(server::Server, token::ProgressToken, value)
-    send(server, ProgressNotification(; params = ProgressParams(; token, value)))
-end

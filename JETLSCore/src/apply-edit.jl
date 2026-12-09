@@ -1,30 +1,8 @@
-struct SetDocumentContentCaller <: RequestCaller end
 struct ApplyWorkspaceEditCaller <: RequestCaller end
 struct DeleteFileCaller <: RequestCaller end
 
-function set_document_content(server::Server, uri::URI, content::String; context::Union{Nothing,String}=nothing)
-    edits = TextEdit[TextEdit(;
-        range = Range(;
-            start = Position(; line=0, character=0),
-            # Use a very large end position to ensure we replace all content
-            var"end" = Position(; line=typemax(Int32), character=0)),
-        newText = content)]
-    changes = Dict{URI,Vector{TextEdit}}(uri => edits)
-    edit = WorkspaceEdit(; changes)
-    id = unique_id("ApplyWorkspaceEditRequest")
-    addrequest!(server, id=>SetDocumentContentCaller())
-    label = "Set document content"
-    if context !== nothing
-        label *= "(for $context)"
-    end
-    return send(server, ApplyWorkspaceEditRequest(;
-        id,
-        params = ApplyWorkspaceEditParams(; label, edit)))
-end
-
 function handle_apply_workspace_edit_response(
-        server::Server, msg::Dict{Symbol,Any},
-        ::Union{SetDocumentContentCaller,ApplyWorkspaceEditCaller}
+        server::Server, msg::Dict{Symbol,Any}, ::ApplyWorkspaceEditCaller
     )
     if handle_response_error(server, msg, "apply workspace edit")
     elseif haskey(msg, :result)
