@@ -56,7 +56,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Fixed
 
 - Fixed JETLS printing a warning and an error when it is loaded as a library from an environment that has TestRunner.jl only as an indirect dependency, e.g. to run `jetls check` through `JETLS.main` from a project of development tools.
-  Such an environment is now reported only when tests are run, with a message explaining that TestRunner.jl must be a direct dependency of its root project.
+  The TestRunner integration and `jetls test` now also work when JETLS is loaded from such an environment.
 
 ## 2026-12-08
 

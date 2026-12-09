@@ -1,8 +1,5 @@
 module JETLS
 
-# `TestRunner` is a direct dependency of this package without being loaded by it, since
-# `JETLSCore` runs tests with `julia -m TestRunner` in the environment of this package.
-
 const JETLS_VERSION = let
     version_file = joinpath(dirname(@__DIR__), "JETLS_VERSION")
     include_dependency(version_file)

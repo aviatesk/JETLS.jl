@@ -294,11 +294,10 @@ function testrunner_root_path(state::ServerState, uri::URI)
     return isdefined(state, :root_path) ? state.root_path : nothing
 end
 
-# `julia -m TestRunner` resolves `TestRunner` by name like its Pkg app shim does, which
-# requires the root project of the environment JETLS is loaded from. It is captured at load
-# time since the server replaces `LOAD_PATH` afterwards (see `@with_cli_LOAD_PATH`).
-# A missing environment is reported only when tests are run (see `testrunner_launcher`),
-# since JETLS can also be loaded as a library without TestRunner, e.g. to run `jetls check`.
+# The environment that JETLS loaded TestRunner from, which becomes the `JULIA_LOAD_PATH` of
+# the test process so that it finds the same TestRunner (see `testrunner_entry`). It is
+# captured at load time since the server replaces `LOAD_PATH` afterwards (see
+# `@with_cli_LOAD_PATH`).
 const testrunner_load_path = Ref{Union{Nothing,String}}(nothing)
 push_init_hook!() do
     testrunner_load_path[] = try
@@ -313,18 +312,19 @@ end
 function find_testrunner_load_path()
     pkgid = Base.PkgId(TestRunner)
     (_, env) = @something (@lock Base.require_lock Base.locate_package_env(pkgid)) return nothing
-    return find_testrunner_load_path(env, pkgid)
+    return env
 end
 
-function find_testrunner_load_path(env::String, pkgid::Base.PkgId)
-    project_file = Base.env_project_file(env)
-    project_file isa String || return nothing
-    manifest_file = @something Base.project_file_manifest_path(project_file) return nothing
-    load_path = dirname(manifest_file)
-    root_project_file = Base.env_project_file(load_path)
-    root_project_file isa String || return nothing
-    Base.explicit_project_deps_get(root_project_file, pkgid.name) == pkgid.uuid || return nothing
-    return load_path
+# Runs the `@main` entry point of TestRunner as `julia -m TestRunner` does, but loads it by
+# its `PkgId` rather than by name, so that it doesn't need to be a direct dependency of the
+# root project in `JULIA_LOAD_PATH`, e.g. when JETLS is loaded as a dependency of another
+# project. `main` is imported into `Main` for Julia to call it instead of being called here,
+# since TestRunner sets up `LOAD_PATH` for the tests only when it runs as the entry point
+# (see `Base.should_use_main_entrypoint`). The module is bound to a name that the tests, run
+# in `Main`, won't clash with.
+const testrunner_entry = let uuid = Base.PkgId(TestRunner).uuid
+    "const var\"#TestRunner#\" = Base.require(Base.PkgId(Base.UUID(\"$uuid\"), \"TestRunner\")); " *
+    "import .var\"#TestRunner#\": main"
 end
 
 struct TestRunnerLauncher
@@ -339,8 +339,7 @@ end
 # by `jetls test --julia`, takes precedence over them.
 function testrunner_launcher(server::Server; julia_exe::Union{Nothing,String} = nothing)
     load_path = @something testrunner_load_path[] begin
-        return "Failed to locate the environment of TestRunner.jl bundled with JETLS. " *
-            "TestRunner.jl must be a direct dependency of the root project of the environment JETLS is loaded from."
+        return "Failed to locate the environment of TestRunner.jl bundled with JETLS."
     end
     env = get_config(server, :testrunner, :env)
     julia_cmd = if julia_exe !== nothing
@@ -377,7 +376,7 @@ function testrunner_cmd(launcher::TestRunnerLauncher, test_env_path::Union{Nothi
     color_args = nocolor ? `--color=no` : ``
     project_args = isnothing(test_env_path) ? `` : `--project=$test_env_path`
     julia_args = `--startup-file=no $color_args $project_args $(launcher.julia_args)`
-    cmd = `$(launcher.julia) $julia_args -m TestRunner $args`
+    cmd = `$(launcher.julia) $julia_args -e $testrunner_entry -- $args`
     return addenv(cmd, launcher.env...)
 end
 
