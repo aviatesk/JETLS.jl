@@ -52,10 +52,10 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>
  2 files changed, 31 insertions(+), 1 deletion(-)
 
 diff --git a/Compiler/src/tfuncs.jl b/Compiler/src/tfuncs.jl
-index c2f36f4d4d6691747d2e694fd3da6b4fd7f7554b..db9c8f5b0fac4b48339a24ff4ee7a30e507ccd0b 100644
+index 37d67602381726aea3961aec858c46c82ce64948..32ba0b2bcbb33c0faa4b9f83c433c63b8dd35979 100644
 --- a/Compiler/src/tfuncs.jl
 +++ b/Compiler/src/tfuncs.jl
-@@ -3753,7 +3753,19 @@ function return_type_tfunc(interp::AbstractInterpreter, argtypes::Vector{Any}, s
+@@ -3752,7 +3752,19 @@ function return_type_tfunc(interp::AbstractInterpreter, argtypes::Vector{Any}, s
              return CallMeta(Const(typeof(rt.val)), Union{}, RT_CALL_EFFECTS, info)
          end
          rt = widenconst(rt)
@@ -77,10 +77,10 @@ index c2f36f4d4d6691747d2e694fd3da6b4fd7f7554b..db9c8f5b0fac4b48339a24ff4ee7a30e
              return CallMeta(Const(rt), Union{}, RT_CALL_EFFECTS, info)
          elseif isa(sv, InferenceState) && !isempty(sv.pclimitations)
 diff --git a/Compiler/test/inference.jl b/Compiler/test/inference.jl
-index 55ce79f0a07af8fbdb719aa227a673cd114e0a4c..ce0768e5d57b45d7ba24affe06c05bc1a9042752 100644
+index bf29f0cebcc98014eead4c19aeddec024e3ce6b8..ce31cf7483f680542b67242b7783c59737a6ca63 100644
 --- a/Compiler/test/inference.jl
 +++ b/Compiler/test/inference.jl
-@@ -8730,6 +8730,24 @@ end == Type
+@@ -8964,6 +8964,24 @@ end == Type
  
  @test Compiler._return_type(Compiler.NativeInterpreter(), Tuple{typeof(Core.current_scope)}) === Any
  

@@ -30,57 +30,57 @@ BaseSyntax = "0.1"
 
 [sources.JuliaSyntax]
 subdir = "vendor/JuliaSyntax"
-rev = "c41c33076a7fa1e01c3dd53727e84e940a2e9531"
+rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.Glob]
 subdir = "vendor/Glob"
-rev = "c41c33076a7fa1e01c3dd53727e84e940a2e9531"
+rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.TOMLSource]
 subdir = "vendor/TOMLSource"
-rev = "c41c33076a7fa1e01c3dd53727e84e940a2e9531"
+rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.Compiler]
 subdir = "vendor/Compiler"
-rev = "c41c33076a7fa1e01c3dd53727e84e940a2e9531"
+rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.JET]
 subdir = "vendor/JET"
-rev = "c41c33076a7fa1e01c3dd53727e84e940a2e9531"
+rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.LSP]
 subdir = "vendor/LSP"
-rev = "c41c33076a7fa1e01c3dd53727e84e940a2e9531"
+rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.TestRunner]
 subdir = "vendor/TestRunner"
-rev = "c41c33076a7fa1e01c3dd53727e84e940a2e9531"
+rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.Preferences]
 subdir = "vendor/Preferences"
-rev = "c41c33076a7fa1e01c3dd53727e84e940a2e9531"
+rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.PrecompileTools]
 subdir = "vendor/PrecompileTools"
-rev = "c41c33076a7fa1e01c3dd53727e84e940a2e9531"
+rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.JuliaLowering]
 subdir = "vendor/JuliaLowering"
-rev = "c41c33076a7fa1e01c3dd53727e84e940a2e9531"
+rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.BaseSyntax]
 subdir = "vendor/BaseSyntax"
-rev = "c41c33076a7fa1e01c3dd53727e84e940a2e9531"
+rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [deps]

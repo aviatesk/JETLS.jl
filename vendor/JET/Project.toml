@@ -1,4 +1,4 @@
-version = "0.13.6"
+version = "0.13.7"
 name = "JET"
 authors = ["Shuhei Kadowaki <aviatesk@gmail.com>"]
 uuid = "d18a8d2a-b6cf-5b35-ae77-db04d04d451d"
@@ -15,45 +15,51 @@ Preferences = "cc588e5a-7be0-5224-8a6a-549b21958db9"
 Libdl = "8f399da3-3557-5675-b5ff-fb832c97cbdb"
 JuliaInterpreter = "87c368a4-672f-5de1-91ff-3cc7fc652fab"
 InteractiveUtils = "b77e0a4c-d291-57a0-90e8-8db25a27a240"
+Revise = "d54aa4ff-5f0d-5e64-8d83-7613e0a93f9b"
 
 [sources.Compiler]
 subdir = "vendor/Compiler"
-rev = "c41c33076a7fa1e01c3dd53727e84e940a2e9531"
+rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.Preferences]
 subdir = "vendor/Preferences"
-rev = "c41c33076a7fa1e01c3dd53727e84e940a2e9531"
+rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.CodeTracking]
 subdir = "vendor/CodeTracking"
-rev = "c41c33076a7fa1e01c3dd53727e84e940a2e9531"
+rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.JuliaInterpreter]
 subdir = "vendor/JuliaInterpreter"
-rev = "c41c33076a7fa1e01c3dd53727e84e940a2e9531"
+rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.JuliaSyntax]
 subdir = "vendor/JuliaSyntax"
-rev = "c41c33076a7fa1e01c3dd53727e84e940a2e9531"
+rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.MacroTools]
 subdir = "vendor/MacroTools"
-rev = "c41c33076a7fa1e01c3dd53727e84e940a2e9531"
+rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.LoweredCodeUtils]
 subdir = "vendor/LoweredCodeUtils"
-rev = "c41c33076a7fa1e01c3dd53727e84e940a2e9531"
+rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
+url = "https://github.com/aviatesk/JETLS.jl"
+
+[sources.Revise]
+subdir = "vendor/Revise"
+rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.PrecompileTools]
 subdir = "vendor/PrecompileTools"
-rev = "c41c33076a7fa1e01c3dd53727e84e940a2e9531"
+rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [compat]
@@ -69,6 +75,7 @@ Libdl = "1.11.0"
 JuliaInterpreter = "0.12.4"
 InteractiveUtils = "1.10"
 julia = "1.12"
+Revise = "3.17.2"
 
 [workspace]
 projects = ["benchmark", "docs", "test"]

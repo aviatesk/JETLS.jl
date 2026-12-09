@@ -1472,7 +1472,11 @@ function transparent_getproperty_slot_id!(
         seen_slots::BitSet, @nospecialize(x), sv::CC.InferenceState, pc::Int
     )
     while true
-        slot = CC.ssa_def_slot(x, sv)
+        slot = @static if hasmethod(CC.ssa_def_slot, Tuple{Any, Union{Vector{CC.VarState}, Nothing}, CC.InferenceState})
+            CC.ssa_def_slot(x, #=vtypes=#nothing, sv)
+        else
+            CC.ssa_def_slot(x, sv)
+        end
         slot isa SlotNumber || return nothing
         slot.id ≤ 3 && return slot.id
         slot.id ∈ seen_slots && return nothing

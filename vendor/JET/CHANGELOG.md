@@ -6,7 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 <!-- links start -->
-[Unreleased]: https://github.com/aviatesk/JET.jl/compare/v0.13.6...HEAD
+[Unreleased]: https://github.com/aviatesk/JET.jl/compare/v0.13.7...HEAD
+[0.13.7]: https://github.com/aviatesk/JET.jl/compare/v0.13.6...v0.13.7
 [0.13.6]: https://github.com/aviatesk/JET.jl/compare/v0.13.5...v0.13.6
 [0.13.5]: https://github.com/aviatesk/JET.jl/compare/v0.13.4...v0.13.5
 [0.13.4]: https://github.com/aviatesk/JET.jl/compare/v0.13.3...v0.13.4
@@ -71,6 +72,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.7]
+
 ### Changed
 
 - `VirtualFrame.span` is now `nothing` for code located at a call to a macro
@@ -78,6 +81,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the first line of `@sync for x in xs ... end`, whose span covered the whole
   call. Reports print only the line for such code, as for code within other
   macro calls.
+
+### Fixed
+
+- Fixed JET crashing with a segmentation fault, or reporting a spurious
+  `ReadOnlyMemoryError`, when the generator of a `@generated` function throws
+  only on some of its runs (aviatesk/JET.jl#927).
 
 ## [0.13.6]
 

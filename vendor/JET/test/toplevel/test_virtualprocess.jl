@@ -2075,6 +2075,22 @@ end
             @test all(sf -> sf.file === Symbol(filename), er.st)
         end
 
+        # the location of a call in the interpreter can be attributed to Base code inlined
+        # into it, which must not count as user code
+        let StackFrame = Base.StackTraces.StackFrame
+            jifile = Symbol(joinpath(dirname(pathof(JET.JuliaInterpreter)), "builtins.jl"))
+            basefile = Symbol("essentials.jl")
+            user = StackFrame(:foo, Symbol("/tmp/user.jl"), 1, nothing, false, false, 0)
+            user_inlined = StackFrame(:getindex, basefile, 1107, nothing, false, true, 0)
+            base_inlined = StackFrame(:checkbounds, basefile, 387, nothing, false, true, 0)
+            ji_inlined = StackFrame(:getargs, jifile, 7, nothing, false, true, 0)
+            ji = StackFrame(:maybe_evaluate_builtin, jifile, 41, nothing, false, false, 0)
+            @test isempty(JET.native_user_frames([base_inlined, ji_inlined, ji, user]))
+            @test isempty(JET.native_user_frames([base_inlined, ji, user]))
+            @test JET.native_user_frames([user_inlined, user, base_inlined, ji]) == [user_inlined, user]
+            @test isempty(JET.native_user_frames([user]))
+        end
+
         @testset "captured exception stack lifecycle" begin
             mktemp() do filename, io
                 res = report_text("""
@@ -5030,17 +5046,15 @@ end
 end
 
 using Pkg
-function test_package_file(test_func::Function, module_ex::Expr;
-                           base_setup=function ()
-                               Pkg.develop(; path=normpath(FIXTURES_DIR, "PkgAnalysisDep"), io=devnull)
-                               Pkg.precompile(; io=devnull)
-                           end,
-                           additional_setup=()->nothing,
-                           additional_sources::Vector{Pair{String,String}}=
-                               Pair{String,String}[],
-                           ignore_missing_comparison::Bool=true,
-                           ignore_throws::Bool=true,
-                           jetconfigs...)
+function test_report_package(test_func, module_ex;
+                             base_setup=function ()
+                                Pkg.develop(; path=normpath(FIXTURES_DIR, "PkgAnalysisDep"), io=devnull)
+                                Pkg.precompile(; io=devnull)
+                             end,
+                             additional_setup=()->nothing,
+                             additional_sources::Vector{Pair{String,String}}=
+                                Pair{String,String}[],
+                             jetconfigs...)
     Meta.isexpr(module_ex, :module) || throw(ArgumentError("Expected :module expression"))
     nameidx = findfirst(arg -> arg isa Symbol, module_ex.args)::Int
     pkgname = String(module_ex.args[nameidx]::Symbol)
@@ -5062,12 +5076,12 @@ function test_package_file(test_func::Function, module_ex::Expr;
             for (file, source) in additional_sources
                 write(normpath(pkgpath, "src", file), source)
             end
+            Pkg.precompile(; io=devnull)
+
             pkgid = Base.identify_package(pkgname)::Base.PkgId
-            interp = JETConcreteInterpreter(JETAnalyzer(;
-                ignore_missing_comparison, ignore_throws, jetconfigs...))
-            res = JET.analyze_and_report_file!(interp, pkgfile, pkgid;
-                analyze_from_definitions=true, concretization_patterns=[:(x_)],
-                toplevel_logger=nothing, jetconfigs...)
+            pkgmod = Base.require(pkgid)
+
+            res = report_package(pkgmod; toplevel_logger=nothing, jetconfigs...)
 
             @eval @testset $pkgname $test_func($res)
 
@@ -5079,14 +5093,14 @@ function test_package_file(test_func::Function, module_ex::Expr;
 end
 
 @testset "package dependency" begin
-    test_package_file(:(module UsingCore
+    test_report_package(:(module UsingCore
             using Core: Box
             makebox() = Core.Box()
         end)) do res
         @test isnothing(res.res.toplevel_error_report)
         @test isempty(res.res.inference_error_reports)
     end
-    test_package_file(:(module ImportBase
+    test_report_package(:(module ImportBase
             import Base: show
             struct XXX end
             show(io::IO, ::XXX) = xxx
@@ -5096,7 +5110,7 @@ end
         @test isa(r, UndefVarErrorReport) && r.var.name === :xxx
     end
 
-    test_package_file(:(module UsingSimple
+    test_report_package(:(module UsingSimple
             using PkgAnalysisDep
             callfunc1() = func1()
             callfunc3() = func3()
@@ -5105,21 +5119,21 @@ end
         r = only(res.res.inference_error_reports)
         @test isa(r, UndefVarErrorReport) && r.var.name === :func3
     end
-    test_package_file(:(module UsingSpecific
+    test_report_package(:(module UsingSpecific
             using PkgAnalysisDep: func1
             callfunc1() = func1()
         end)) do res
         @test isnothing(res.res.toplevel_error_report)
         @test isempty(res.res.inference_error_reports)
     end
-    test_package_file(:(module UsingAlias
+    test_report_package(:(module UsingAlias
             using PkgAnalysisDep: func1 as func
             callfunc1() = func()
         end)) do res
         @test isnothing(res.res.toplevel_error_report)
         @test isempty(res.res.inference_error_reports)
     end
-    test_package_file(:(module UsingInner
+    test_report_package(:(module UsingInner
             using PkgAnalysisDep.Inner
             callfunc1() = func1()
             callfunc3() = func3()
@@ -5128,7 +5142,7 @@ end
         r = only(res.res.inference_error_reports)
         @test isa(r, UndefVarErrorReport) && r.var.name === :func1
     end
-    test_package_file(:(module UsingBlock
+    test_report_package(:(module UsingBlock
             begin
                 using PkgAnalysisDep
                 callfunc1() = func1()
@@ -5139,7 +5153,7 @@ end
         r = only(res.res.inference_error_reports)
         @test isa(r, UndefVarErrorReport) && r.var.name === :func3
     end
-    test_package_file(:(module UsingBlock
+    test_report_package(:(module UsingBlock
             global truecond::Bool = true
             if truecond
                 using PkgAnalysisDep
@@ -5152,42 +5166,42 @@ end
         @test isa(r, UndefVarErrorReport) && r.var.name === :func3
     end
 
-    test_package_file(:(module ImportSimple
+    test_report_package(:(module ImportSimple
             import PkgAnalysisDep
             callfunc1() = PkgAnalysisDep.func1()
         end)) do res
         @test isnothing(res.res.toplevel_error_report)
         @test isempty(res.res.inference_error_reports)
     end
-    test_package_file(:(module ImportAlias
+    test_report_package(:(module ImportAlias
             import PkgAnalysisDep as PAD
             callfunc1() = PAD.func1()
         end)) do res
         @test isnothing(res.res.toplevel_error_report)
         @test isempty(res.res.inference_error_reports)
     end
-    test_package_file(:(module ImportInnerAlias
+    test_report_package(:(module ImportInnerAlias
             import PkgAnalysisDep.Inner as PADI
             callfunc3() = PADI.func3()
         end)) do res
         @test isnothing(res.res.toplevel_error_report)
         @test isempty(res.res.inference_error_reports)
     end
-    test_package_file(:(module ImportSpecific
+    test_report_package(:(module ImportSpecific
             import PkgAnalysisDep: func1
             callfunc1() = func1()
         end)) do res
         @test isnothing(res.res.toplevel_error_report)
         @test isempty(res.res.inference_error_reports)
     end
-    test_package_file(:(module ImportAlias
+    test_report_package(:(module ImportAlias
             import PkgAnalysisDep: func1 as func
             callfunc1() = func()
         end)) do res
         @test isnothing(res.res.toplevel_error_report)
         @test isempty(res.res.inference_error_reports)
     end
-    test_package_file(:(module ImportInner
+    test_report_package(:(module ImportInner
             import PkgAnalysisDep.Inner
             callfunc1() = Inner.func1()
             callfunc3() = Inner.func3()
@@ -5196,7 +5210,7 @@ end
         r = only(res.res.inference_error_reports)
         @test isa(r, UndefVarErrorReport) && r.var.name === :func1
     end
-    test_package_file(:(module ImportBlock
+    test_report_package(:(module ImportBlock
             begin
                 import PkgAnalysisDep
                 callfunc1() = PkgAnalysisDep.func1()
@@ -5205,7 +5219,7 @@ end
         @test isnothing(res.res.toplevel_error_report)
         @test isempty(res.res.inference_error_reports)
     end
-    test_package_file(:(module ImportBlock
+    test_report_package(:(module ImportBlock
             global truecond::Bool = true
             if truecond
                 import PkgAnalysisDep
@@ -5216,7 +5230,7 @@ end
         @test isempty(res.res.inference_error_reports)
     end
 
-    test_package_file(:(module RelativeDependency
+    test_report_package(:(module RelativeDependency
             import PkgAnalysisDep
             using .PkgAnalysisDep: func2
             callfunc1() = func1()
@@ -5226,7 +5240,7 @@ end
         r = only(res.res.inference_error_reports)
         @test isa(r, UndefVarErrorReport) && r.var.name === :func1
     end
-    test_package_file(:(module RelativeInner
+    test_report_package(:(module RelativeInner
             module Inner
             struct XXX end
             export XXX
@@ -5239,7 +5253,7 @@ end
         @test isa(r, UndefVarErrorReport) && r.var.name === :xxx
     end
 
-    test_package_file(:(module MultiModuleInclude
+    test_report_package(:(module MultiModuleInclude
             module A
             include("shared.jl")
             end
@@ -5254,21 +5268,22 @@ end
         @test count(r -> is_global_undef_var(r, :shared_missing), reports) == 2
     end
 
-    test_package_file(:(module BadRelativeInner
-            module Inner end
-            using Inner # should be `using .Inner`
-        end)) do res
-        r = res.res.toplevel_error_report
-        @test isa(r, DependencyError) && r.pkg == "BadRelativeInner" && r.dep == "Inner"
-    end
-    test_package_file(:(module UninstalledDependency
-            using UninstalledDep
-        end)) do res
-        r = res.res.toplevel_error_report
-        @test isa(r, DependencyError) && r.pkg == "UninstalledDependency" && r.dep == "UninstalledDep"
-    end
+    # `report_package` cannot analyze unloadable packages since v0.11
+    # test_report_package(:(module BadRelativeInner
+    #         module Inner end
+    #         using Inner # should be `using .Inner`
+    #     end)) do res
+    #     r = res.res.toplevel_error_report
+    #     @test isa(r, DependencyError) && r.pkg == "BadRelativeInner" && r.dep == "Inner"
+    # end
+    # test_report_package(:(module UninstalledDependency
+    #         using UninstalledDep
+    #     end)) do res
+    #     r = res.res.toplevel_error_report
+    #     @test isa(r, DependencyError) && r.pkg == "UninstalledDependency" && r.dep == "UninstalledDep"
+    # end
 
-    test_package_file(:(module LoadPreferences
+    test_report_package(:(module LoadPreferences
             using Preferences
 
             @load_preference("LoadRootConfig", false)
@@ -5287,7 +5302,7 @@ end
         @test isempty(res.res.inference_error_reports)
     end
 
-    test_package_file(:(module SelfImport1
+    test_report_package(:(module SelfImport1
             function overload end
             module SubModule
             using SelfImport1
@@ -5300,7 +5315,7 @@ end
         @test isempty(res.res.inference_error_reports)
     end
 
-    test_package_file(:(module SelfImport2
+    test_report_package(:(module SelfImport2
             function overload end
             module SubModule
             using SelfImport2
@@ -5318,7 +5333,7 @@ end
         @test isempty(res.res.inference_error_reports)
     end
 
-    test_package_file(:(module SelfImport5
+    test_report_package(:(module SelfImport5
             function overload end
             module SubModule
             module SubSubModule
@@ -5339,8 +5354,8 @@ end
         @test isempty(res.res.inference_error_reports)
     end
 
-    # Suppress noisy `missing` comparisons when analyzing from broad signatures.
-    test_package_file(:(module Issue542_1
+    # ignore_missing_comparison should be turned on by default for `report_package`
+    test_report_package(:(module Issue542_1
             struct Issue542Typ end
             isa542(x) = x == Issue542Typ() ? true : false
         end);
@@ -5348,7 +5363,7 @@ end
         @test isnothing(res.res.toplevel_error_report)
         @test isempty(res.res.inference_error_reports)
     end
-    test_package_file(:(module Issue542_2
+    test_report_package(:(module Issue542_2
             struct Issue542Typ end
             isa542(x) = x == Issue542Typ() ? true : false
         end);
@@ -5359,7 +5374,7 @@ end
     end
 
     # special cases for `reduce_empty` and `mapreduce_empty`
-    test_package_file(:(module ReduceEmpty
+    test_report_package(:(module ReduceEmpty
             reducer(a::Vector{String}) = maximum(length, a)
         end);
         base_setup=Returns(nothing)) do res
@@ -5367,35 +5382,35 @@ end
         @test isempty(res.res.inference_error_reports)
     end
 
-    test_package_file(:(module Issue554_1
+    test_report_package(:(module Issue554_1
             using PkgAnalysisDep: Inner.func3
             callfunc3() = func3()
         end)) do res
         @test isnothing(res.res.toplevel_error_report)
         @test isempty(res.res.inference_error_reports)
     end
-    test_package_file(:(module Issue554_2
+    test_report_package(:(module Issue554_2
             using PkgAnalysisDep: Inner.func3 as func
             callfunc() = func()
         end)) do res
         @test isnothing(res.res.toplevel_error_report)
         @test isempty(res.res.inference_error_reports)
     end
-    test_package_file(:(module Issue554_3
+    test_report_package(:(module Issue554_3
             import PkgAnalysisDep: Inner.func3
             callfunc3() = func3()
         end)) do res
         @test isnothing(res.res.toplevel_error_report)
         @test isempty(res.res.inference_error_reports)
     end
-    test_package_file(:(module Issue554_4
+    test_report_package(:(module Issue554_4
             import PkgAnalysisDep: Inner.func3 as func
             callfunc() = func()
         end)) do res
         @test isnothing(res.res.toplevel_error_report)
         @test isempty(res.res.inference_error_reports)
     end
-    test_package_file(:(module Issue554
+    test_report_package(:(module Issue554
             using LinearAlgebra: BLAS.BlasFloat
             issue554(x::BlasFloat) = x
         end);
@@ -5407,7 +5422,7 @@ end
     end
 
     # aviatesk/JET.jl#619: allow relative module that is overly deep in a package loading
-    test_package_file(:(module Issue619
+    test_report_package(:(module Issue619
             module Inner
             abstract type AbstractType619 end
             end # module Inner
@@ -5434,8 +5449,7 @@ end
 end
 
 # aviatesk/JET.jl#597: don't try to concrete-interpret `:jl_extern_c`
-@testset "repeated @ccallable analysis" begin
-    old = Pkg.project().path
+let old = Pkg.project().path
     try
         Pkg.activate(; temp=true, io=devnull)
         Pkg.develop(; path=normpath(FIXTURES_DIR, "JET597"), io=devnull)
@@ -5443,16 +5457,11 @@ end
 
         using JET597
 
-        filename = pathof(JET597)::String
-        pkgid = Base.PkgId(JET597)
-        for _ in 1:2
-            interp = JETConcreteInterpreter(JETAnalyzer(;
-                ignore_missing_comparison=true, ignore_throws=true))
-            res = JET.analyze_and_report_file!(interp, filename, pkgid;
-                analyze_from_definitions=true, concretization_patterns=[:(x_)],
-                toplevel_logger=nothing)
-            @test isnothing(res.res.toplevel_error_report)
-        end
+        res = report_package(JET597; toplevel_logger=nothing)
+        @test isnothing(res.res.toplevel_error_report)
+
+        res = report_package(JET597; toplevel_logger=nothing)
+        @test isnothing(res.res.toplevel_error_report)
     finally
         Pkg.activate(old; io=devnull)
     end

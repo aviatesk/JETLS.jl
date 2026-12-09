@@ -31,8 +31,6 @@ The `JETLS` package at the repository root is the entry point of the `jetls`
 app. It handles `--version`, `schema`, and the help messages by itself and
 loads [`JETLSCore`](./JETLSCore/), which implements the language server, only
 for the other commands, so that these stay fast.
-The root package also depends on `TestRunner` without loading it, since
-`JETLSCore` runs `julia -m TestRunner` in the environment of the root package.
 Preferences such as `JETLS_DEV_MODE` belong to `JETLSCore`.
 
 ## `[sources]` dependencies
