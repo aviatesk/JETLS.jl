@@ -1105,6 +1105,8 @@ end
     - "Delete assignment" to remove only the left-hand side (keeping the
       right-hand side expression)
     - "Delete statement" to remove the entire assignment statement
+    - "Delete binding" to remove a field of `(; x, y) = row` or a binding of
+      `let`, which are deleted instead of being prefixed with `_`
 
 #### [Unused assignment (`lowering/unused-assignment`)](@id diagnostic/reference/lowering/unused-assignment)
 
@@ -1164,6 +1166,7 @@ end
     - "Delete assignment" to remove only the left-hand side (keeping the
       right-hand side expression)
     - "Delete statement" to remove the entire assignment statement
+    - "Delete binding" to remove a field of `(; x, y) = row`
 
 !!! note "Closure-captured variables"
     Variables captured by closures are excluded from this analysis to

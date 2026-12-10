@@ -133,6 +133,23 @@ end
             "Local binding `str` is not read; consider `return str` to return it explicitly"
         @test diagnostic.severity == DiagnosticSeverity.Information
     end
+    # `return x` returns a part of the destructured value rather than the value itself
+    let diagnostics = get_lowering_diagnostics("""
+        function foo(row)
+            (; x) = row
+        end
+        """)
+        @test length(diagnostics) == 1
+        @test only(diagnostics).message == "Unused local binding `x`"
+    end
+    let diagnostics = get_lowering_diagnostics("""
+        function foo(t)
+            x, y = t
+        end
+        """)
+        @test length(diagnostics) == 2
+        @test all(diagnostic -> startswith(diagnostic.message, "Unused local binding"), diagnostics)
+    end
 
     let diagnostics = get_lowering_diagnostics("""
         function foo(x; y=nothing)
@@ -176,6 +193,85 @@ end
         @test diagnostic.message == "Unused local binding `i`"
         @test diagnostic.range.start.line == 1
         @test diagnostic.range.var"end".line == 1
+    end
+
+    @testset "typed local" begin
+        for text in ("""
+                function f(io)
+                    local │x│::UInt8 = read(io, UInt8)
+                    return nothing
+                end
+                """, """
+                function f(n)
+                    │x│::Int = n
+                    return nothing
+                end
+                """, """
+                function f(n)
+                    local │x│::Int
+                    x = n
+                    return nothing
+                end
+                """, """
+                function f()
+                    local │x│::Int
+                    return nothing
+                end
+                """, """
+                let
+                    │x│::Int = 1
+                    nothing
+                end
+                """)
+            clean_text, positions = JETLSCore.get_text_and_positions(text)
+            diagnostics = get_lowering_diagnostics(clean_text;
+                code = JETLSCore.LOWERING_UNUSED_LOCAL_CODE)
+            @test length(diagnostics) == 1
+            diagnostic = only(diagnostics)
+            @test diagnostic.message == "Unused local binding `x`"
+            @test diagnostic.range.start == positions[1]
+            @test diagnostic.range.var"end" == positions[2]
+        end
+
+        for text in ("""
+                function f(io)
+                    local x::UInt8 = read(io, UInt8)
+                    return x
+                end
+                """, """
+                function f(n)
+                    x::Int = n
+                    return x
+                end
+                """, """
+                function f(n)
+                    local x::Int
+                    x = n
+                    return x
+                end
+                """, """
+                function f(n)
+                    x::Int = n
+                    return () -> x
+                end
+                """)
+            @test isempty(get_lowering_diagnostics(text;
+                code = JETLSCore.LOWERING_UNUSED_LOCAL_CODE))
+        end
+
+        # `return x` would return `n` converted to `Float64`, not the value of the
+        # assignment
+        let diagnostic = only(get_lowering_diagnostics("""
+                function f(n)
+                    x::Float64 = n
+                end
+                """; code = JETLSCore.LOWERING_UNUSED_LOCAL_CODE))
+            @test diagnostic.message == "Unused local binding `x`"
+            data = diagnostic.data
+            @test data isa JETLSCore.UnusedVariableData
+            @test data.is_typed
+            @test data.return_insert_position === nothing
+        end
     end
 
     @testset "Arguments that are only used within argument list" begin
@@ -3124,6 +3220,23 @@ end
                 "Value assigned to `str` is returned implicitly; consider `return str` to return the binding explicitly"
             @test diagnostic.severity == DiagnosticSeverity.Information
             @test diagnostic.range.start.line == 6
+        end
+    end
+
+    @testset "tail assignment to typed local" begin
+        # `return x` would return `2n` converted to `Float64`
+        let diagnostics = get_lowering_diagnostics("""
+            function f(n)
+                x::Float64 = n
+                println(x)
+                x = 2n
+            end
+            """; code=JETLSCore.LOWERING_UNUSED_ASSIGNMENT_CODE)
+            @test length(diagnostics) == 1
+            diagnostic = only(diagnostics)
+            @test diagnostic.message == "Value assigned to `x` is never used"
+            @test diagnostic.range.start.line == 3
+            @test diagnostic.data.return_insert_position === nothing
         end
     end
 

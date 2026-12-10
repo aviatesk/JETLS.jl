@@ -1099,9 +1099,36 @@ function is_tail_branch_child(parent::SyntaxTree, child::SyntaxTree)
 end
 
 function assignment_expression_for_prov(st0::SyntaxTree, prov::SyntaxTree)
-    assignments = byte_ancestors(is_assignment_expression, st0, JS.byte_range(prov))
-    isempty(assignments) && return nothing
-    return first(assignments)
+    ancestors = byte_ancestors(st0, JS.byte_range(prov))
+    i = @something findfirst(is_assignment_expression, ancestors) return nothing
+    assignment = ancestors[i]
+    # e.g. `local x` in `f() = begin local x; ... end`
+    JS.numchildren(assignment) ≥ 1 && JS.byte_range(prov) ⊆ JS.byte_range(assignment[1]) ||
+        return nothing
+    # e.g. `a` in `f((a, b)) = b`
+    is_short_form_method_definition(assignment) && return nothing
+    is_iteration_spec(ancestors, i) && return nothing
+    return assignment
+end
+
+# Whether `assignment` is `f(x) = ...`, possibly with `::T` or `where T` after `f(x)`
+function is_short_form_method_definition(assignment::SyntaxTree)
+    JS.head(assignment) === :(=) || return false
+    sig = assignment[1]
+    while JS.head(sig) in (:where, :(::)) && JS.numchildren(sig) ≥ 1
+        sig = sig[1]
+    end
+    return JS.head(sig) === :call
+end
+
+# Whether `ancestors[i]` is `x in xs` of `for x in xs`, `for x in xs, y in ys` or a generator
+function is_iteration_spec(ancestors::SyntaxList, i::Int)
+    i < length(ancestors) || return false
+    parent = ancestors[i+1]
+    JS.head(parent) in (:for, :generator, :filter) && return true
+    JS.head(parent) === :block && i+1 < length(ancestors) || return false
+    grandparent = ancestors[i+2]
+    return JS.head(grandparent) === :for && same_syntax_range(grandparent[1], parent)
 end
 
 function is_struct_type_parameter_declaration(st0::SyntaxTree, prov::SyntaxTree)
@@ -1150,6 +1177,8 @@ function tail_returned_assignment_kind(
             return :tail
         elseif pk === :block
             is_last_child(parent, child) || return :none
+        elseif pk === :local
+            JS.numchildren(parent) == 1 || return :none
         elseif pk === :function
             is_last_child(parent, child) || return :none
             return simple ? :simple : :tail
@@ -1177,11 +1206,24 @@ function unused_assignment_message(bn::String, tail_kind::Symbol)
     return "Value assigned to `$bn` is never used"
 end
 
+# `return bn` returns the value converted to the declared type of `bn`, or a part of the
+# destructured value, rather than the value of the tail assignment
+function explicit_return_kind(
+        assignment::Union{Nothing,SyntaxTree}, tail_kind::Symbol, is_typed::Bool
+    )
+    is_typed && return :none
+    if assignment !== nothing && JS.numchildren(assignment) ≥ 1 &&
+            JS.head(assignment[1]) === :tuple
+        return :none
+    end
+    return tail_kind
+end
+
 function return_insert_data(
-        assignment::SyntaxTree, fi::FileInfo, bn::String, tail_kind::Symbol
+        statement::SyntaxTree, fi::FileInfo, bn::String, tail_kind::Symbol
     )
     tail_kind === :simple || return nothing, nothing
-    range = jsobj_to_range(assignment, fi)
+    range = jsobj_to_range(statement, fi)
     indent = get_line_indent(fi, range.start.line)
     return range.var"end", "\n$(indent)return $bn"
 end
@@ -1319,10 +1361,14 @@ function analyze_unused_bindings!(
         else
             assignment = assignment_expression_for_prov(st0, prov)
             tail_kind = tail_returned_assignment_kind(st0, assignment)
-            message = unused_local_binding_message(bn, tail_kind)
+            is_typed = binfo.type !== nothing
+            message = unused_local_binding_message(
+                bn, explicit_return_kind(assignment, tail_kind, is_typed))
             code = LOWERING_UNUSED_LOCAL_CODE
-            data = assignment === nothing ? nothing :
-                compute_unused_variable_data(assignment, fi, bn, tail_kind)
+            rename_ranges, renamable = unused_binding_rename_ranges(st0, occurrences, fi, range)
+            data = compute_unused_variable_data(st0, prov, assignment, fi, bn, tail_kind;
+                is_typed, is_only_write = length(rename_ranges) == 1,
+                rename_ranges = renamable ? rename_ranges : Range[])
         end
         push!(diagnostics, Diagnostic(;
             range,
@@ -1366,17 +1412,19 @@ function analyze_unused_assignments!(
             key = LoweringDiagnosticKey(range, binfo.kind, bn)
             key in reported ? continue : push!(reported, key)
             tail_kind = tail_returned_assignment_kind(st0, assignment)
+            is_typed = binfo.type !== nothing
             push!(diagnostics, Diagnostic(;
                 range,
                 severity = DiagnosticSeverity.Information,
-                message = unused_assignment_message(bn, tail_kind),
+                message = unused_assignment_message(
+                    bn, explicit_return_kind(assignment, tail_kind, is_typed)),
                 source = DIAGNOSTIC_SOURCE_LIVE,
                 code = LOWERING_UNUSED_ASSIGNMENT_CODE,
                 codeDescription = diagnostic_code_description(
                     LOWERING_UNUSED_ASSIGNMENT_CODE),
                 tags = DiagnosticTag.Ty[DiagnosticTag.Unnecessary],
-                data = assignment === nothing ? nothing :
-                    compute_unused_variable_data(assignment, fi, bn, tail_kind)))
+                data = compute_unused_variable_data(
+                    st0, prov, assignment, fi, bn, tail_kind; is_typed)))
         end
     end
 end
@@ -2210,42 +2258,242 @@ function analyze_undefined_local_bindings!(
     end
 end
 
+# - `is_only_write`: whether `assignment` is the only write to `bn`; otherwise deleting
+#   `bn::T = v` or `local bn = v` deletes the declaration that the other writes rely on
+# - `rename_ranges`: the ranges where renaming `bn` renames all of its writes; none for a
+#   binding that is deleted rather than renamed (see `binding_list_deletion`)
 function compute_unused_variable_data(
-        assignment::SyntaxTree, fi::FileInfo, bn::String, tail_kind::Symbol
+        st0::SyntaxTree, prov::SyntaxTree, assignment::Union{Nothing,SyntaxTree},
+        fi::FileInfo, bn::String, tail_kind::Symbol;
+        is_typed::Bool = false, is_only_write::Bool = false,
+        rename_ranges::Union{Nothing,Vector{Range}} = nothing
     )
-    JS.numchildren(assignment) ≥ 2 || return nothing
+    kind, binding_delete_range = binding_list_deletion(st0, prov, assignment, fi, is_only_write)
+    if kind === :property || kind === :let
+        return UnusedVariableData(
+            kind === :property, nothing, nothing, nothing, nothing, Range[], is_typed,
+            binding_delete_range)
+    elseif kind === :statement
+        rename_ranges = Range[]
+    end
+    if assignment === nothing || JS.numchildren(assignment) < 2
+        rename_ranges === nothing && return nothing
+        return UnusedVariableData(
+            false, nothing, nothing, nothing, nothing, rename_ranges, is_typed, nothing)
+    end
 
     lhs = assignment[1]
 
     # Check for destructuring patterns (tuple unpacking)
-    is_tuple = JS.head(lhs) === :tuple
-    if is_tuple
-        return UnusedVariableData(true, nothing, nothing, nothing, nothing)
+    if JS.head(lhs) === :tuple && kind !== :statement
+        return UnusedVariableData(
+            true, nothing, nothing, nothing, nothing, rename_ranges, is_typed, nothing)
     end
 
+    statement = assignment_statement(st0, assignment)
+    can_delete = is_only_write || (JS.head(lhs) !== :(::) && statement === assignment)
+    # Deleting the statement would change the implicit return value, or leave the expression
+    # using its value broken, e.g. `y = ` of `y = x = v`
+    assignment_range = can_delete && tail_kind !== :simple && is_block_statement(st0, statement) ?
+        jsobj_to_range(statement, fi) : nothing
     # lhs_eq_range: from LHS start to actual RHS start in source (exclusive).
     # We scan forward from after the LHS to find the `=` sign and any
     # following whitespace.  This is needed because some nodes (e.g. character
     # literals) have a byte range that excludes delimiters, so
     # `first_byte(rhs)` may point past the opening delimiter.
-    assignment_range = jsobj_to_range(assignment, fi)
-    lhs_eq_range = if JS.head(assignment) === :(=)
-        lhs_start = offset_to_xy(fi, JS.first_byte(lhs))
+    lhs_eq_range = nothing
+    if can_delete && JS.head(assignment) === :(=)
         textbuf = fi.parsed_stream.textbuf
-        eq_byte = @something findnext(==(UInt8('=')), textbuf, JS.last_byte(lhs) + 1) return nothing
-        rhs_byte = eq_byte + 1
-        while rhs_byte ≤ length(textbuf) && textbuf[rhs_byte] in (UInt8(' '), UInt8('\t'))
-            rhs_byte += 1
+        eq_byte = findnext(==(UInt8('=')), textbuf, JS.last_byte(lhs) + 1)
+        if eq_byte !== nothing
+            rhs_byte = eq_byte + 1
+            while rhs_byte ≤ length(textbuf) && textbuf[rhs_byte] in (UInt8(' '), UInt8('\t'))
+                rhs_byte += 1
+            end
+            lhs_start = offset_to_xy(fi,
+                JS.first_byte(statement === assignment ? lhs : statement))
+            lhs_eq_range = Range(; start=lhs_start, var"end"=offset_to_xy(fi, rhs_byte))
         end
-        rhs_start = offset_to_xy(fi, rhs_byte)
-        Range(; start=lhs_start, var"end"=rhs_start)
-    else
-        nothing
     end
     return_insert_position, return_insert_text = return_insert_data(
-        assignment, fi, bn, tail_kind)
+        statement, fi, bn, explicit_return_kind(assignment, tail_kind, is_typed))
     return UnusedVariableData(
-        false, assignment_range, lhs_eq_range, return_insert_position, return_insert_text)
+        false, assignment_range, lhs_eq_range, return_insert_position, return_insert_text,
+        rename_ranges, is_typed, nothing)
+end
+
+# A field of `(; x, y)` names the property it reads, and a binding of `let` exists only for
+# its block, so an unused one is deleted rather than renamed. Returns `:property` or `:let`
+# for such a binding along with the range that deletes it, if any, or `:statement` for the
+# only field of `(; x) = v`, which is deleted along with the assignment. It is deleted only
+# if `is_only_write`: the other writes may rely on it to declare the binding, e.g. for
+# `let x = 1` and `for (; x, y) in rows`, or to assign it outside of a nested scope, e.g. for
+# `(; x, y) = row` followed by `x` assigned in `try`.
+function binding_list_deletion(
+        st0::SyntaxTree, prov::SyntaxTree, assignment::Union{Nothing,SyntaxTree},
+        fi::FileInfo, is_only_write::Bool
+    )
+    ancestors = byte_ancestors(st0, JS.byte_range(prov))
+    n = length(ancestors)
+    i = declaration_index(ancestors)
+    is_property = is_property_field(ancestors, i)
+    if is_property
+        fields = ancestors[i+1]
+        if JS.numchildren(fields) ≥ 2
+            is_only_write || return :property, nothing
+            return :property, binding_list_item_delete_range(fi, fields, ancestors[i])
+        end
+        i += 2
+    end
+    j = i
+    if j < n && JS.head(ancestors[j+1]) === :(=) &&
+            same_syntax_range(ancestors[j+1][1], ancestors[j])
+        j += 1
+    end
+    if j < n && is_let_bindings(ancestors, j)
+        is_only_write || return :let, nothing
+        return :let, binding_list_item_delete_range(fi, ancestors[j+1], ancestors[j])
+    elseif j+1 < n && JS.head(ancestors[j+1]) === :block && is_let_bindings(ancestors, j+1)
+        is_only_write || return :let, nothing
+        return :let, binding_list_item_delete_range(fi, ancestors[j+1], ancestors[j])
+    end
+    is_property || return :none, nothing
+    if is_only_write && assignment !== nothing &&
+            JS.numchildren(assignment) ≥ 1 && same_syntax_range(assignment[1], ancestors[i])
+        return :statement, nothing
+    end
+    return :property, nothing
+end
+
+# The index in `ancestors`, the ancestors of a binding `x`, of `x::T` that declares it, or of
+# `x` itself
+function declaration_index(ancestors::SyntaxList)
+    if length(ancestors) ≥ 2 && JS.head(ancestors[2]) === :(::) &&
+            same_syntax_range(ancestors[2][1], ancestors[1])
+        return 2
+    end
+    return 1
+end
+
+# Whether `ancestors[i]` is `x` or `x::T` in `(; x, y)` that destructures properties
+is_property_field(ancestors::SyntaxList, i::Int) =
+    i+2 ≤ length(ancestors) && JS.head(ancestors[i+1]) === :parameters &&
+    is_property_destructuring(ancestors, i+2)
+
+# Whether `ancestors[i]` is `(; x, y)` that destructures properties, rather than the keyword
+# arguments of `(; x, y) -> ...` or `function (; x, y) ... end`
+function is_property_destructuring(ancestors::SyntaxList, i::Int)
+    tuple = ancestors[i]
+    JS.head(tuple) === :tuple && JS.numchildren(tuple) == 1 &&
+        JS.head(tuple[1]) === :parameters || return false
+    while i < length(ancestors) && JS.head(ancestors[i+1]) in (:(::), :where) &&
+            same_syntax_range(ancestors[i+1][1], ancestors[i])
+        i += 1
+    end
+    i < length(ancestors) || return true
+    parent = ancestors[i+1]
+    return !(JS.head(parent) in (:->, :function) && same_syntax_range(parent[1], ancestors[i]))
+end
+
+# Whether `ancestors[i]` is the bindings of `let`, i.e. the block listing them, or the only
+# binding of `let x = v`, which is not listed in a block
+is_let_bindings(ancestors::SyntaxList, i::Int) =
+    i < length(ancestors) && JS.head(ancestors[i+1]) === :let &&
+    same_syntax_range(ancestors[i+1][1], ancestors[i])
+
+# The range that deletes `item` from the comma-separated items of `list`, i.e. the fields
+# of `(; x, y)` or the bindings of `let`, along with the comma that separates it from the
+# next item, or from the previous one for the last item, or `nothing` when the deletion
+# would delete a comment. `list` is `let` itself for its only binding.
+function binding_list_item_delete_range(fi::FileInfo, list::SyntaxTree, item::SyntaxTree)
+    buf = fi.parsed_stream.textbuf
+    isblank(b::UInt8) = b == UInt8(' ') || b == UInt8('\t')
+    iswhitespace(b::UInt8) = isblank(b) || b == UInt8('\n') || b == UInt8('\r')
+    # The node of an item may start with the whitespace before it, e.g. ` y = 2` in
+    # `let x = 1, y = 2`
+    function item_bytes(st::SyntaxTree)
+        JS.head(st) === :identifier && return name_byte_range(fi, st)
+        fb = JS.first_byte(st)
+        while fb < JS.last_byte(st) && iswhitespace(buf[fb]); fb += 1; end
+        return fb:JS.last_byte(st)
+    end
+    if JS.head(list) === :let
+        n, k = 1, 1
+        items = UnitRange{Int}[item_bytes(item)]
+    else
+        n = JS.numchildren(list)
+        k = @something findfirst(m::Int -> same_syntax_range(list[m], item), 1:n) return nothing
+        items = UnitRange{Int}[item_bytes(list[m]) for m = 1:n]
+    end
+    buf[first(items[k])] == UInt8('#') && return nothing
+    if n == 1
+        first_byte, last_byte = first(items[k]), last(items[k])
+        while first_byte > 1 && isblank(buf[first_byte-1]); first_byte -= 1; end
+        first_byte > 3 && view(buf, first_byte-3:first_byte-1) == b"let" || return nothing
+    else
+        if k < n
+            # e.g. deleting `x` from `let x = 1, # comment` followed by `y = 2` on the next
+            # line would leave `y = 2` in the body
+            buf[first(items[k+1])] == UInt8('#') && return nothing
+            separator = last(items[k])+1:first(items[k+1])-1
+            first_byte, last_byte = first(items[k]), first(items[k+1]) - 1
+        else
+            separator = last(items[k-1])+1:first(items[k])-1
+            first_byte, last_byte = last(items[k-1]) + 1, last(items[k])
+        end
+        separator_bytes = view(buf, separator)
+        count(==(UInt8(',')), separator_bytes) == 1 || return nothing
+        all(b::UInt8 -> b == UInt8(',') || iswhitespace(b), separator_bytes) || return nothing
+    end
+    return Range(;
+        start = offset_to_xy(fi, first_byte),
+        var"end" = offset_to_xy(fi, last_byte + 1))
+end
+
+# `local x = v` declares `x` along with the assignment, so deleting the assignment deletes
+# the declaration as well, unless it declares other bindings
+function assignment_statement(st0::SyntaxTree, assignment::SyntaxTree)
+    ancestors = byte_ancestors(st0, JS.byte_range(assignment))
+    for i = 1:length(ancestors)-1
+        same_syntax_range(ancestors[i], assignment) || continue
+        parent = ancestors[i+1]
+        if JS.head(parent) === :local && JS.numchildren(parent) == 1
+            return parent
+        end
+        break
+    end
+    return assignment
+end
+
+function is_block_statement(st0::SyntaxTree, statement::SyntaxTree)
+    ancestors = byte_ancestors(st0, JS.byte_range(statement))
+    for i = 1:length(ancestors)-1
+        same_syntax_range(ancestors[i], statement) || continue
+        return JS.head(ancestors[i+1]) in (:block, :toplevel)
+    end
+    return false
+end
+
+# Every occurrence of an unused binding writes it, and renaming the binding at some of them
+# would leave the others writing another binding. Returns the ranges of the occurrences
+# along with whether renaming the others than `range` is valid: renaming a field of
+# `(; x, y)` changes the property it reads.
+function unused_binding_rename_ranges(
+        st0::SyntaxTree, occurrences::Set{BindingOccurrence}, fi::FileInfo, range::Range
+    )
+    ranges = Range[range]
+    renamable = true
+    for occurrence in occurrences
+        provs = BS.flattened_provenance(occurrence.tree)
+        is_from_user_ast(provs) || continue
+        prov = last(provs)
+        occurrence_range = jsobj_to_range(prov, fi)
+        occurrence_range in ranges && continue
+        push!(ranges, occurrence_range)
+        ancestors = byte_ancestors(st0, JS.byte_range(prov))
+        renamable &= !is_property_field(ancestors, declaration_index(ancestors))
+    end
+    return sort!(ranges; by = r::Range -> r.start), renamable
 end
 
 function analyze_captured_boxes!(

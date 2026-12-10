@@ -170,10 +170,8 @@ function unused_variable_code_actions!(
     for diagnostic in diagnostics
         code = diagnostic.code
         if code == LOWERING_UNUSED_ARGUMENT_CODE || code == LOWERING_UNUSED_LOCAL_CODE
-            has_return_insert = false
             if code == LOWERING_UNUSED_LOCAL_CODE
-                has_return_insert = add_explicit_return_unused_var_code_action!(
-                    code_actions, uri, diagnostic)
+                add_explicit_return_unused_var_code_action!(code_actions, uri, diagnostic)
             end
             is_kwarg = let data = diagnostic.data
                 data isa UnusedArgumentData && data.is_kwarg
@@ -183,14 +181,11 @@ function unused_variable_code_actions!(
                     allow_unused_underscore)
             end
             if code == LOWERING_UNUSED_LOCAL_CODE
-                add_delete_unused_var_code_action!(code_actions, uri, diagnostic;
-                    allow_delete_statement = !has_return_insert)
+                add_delete_unused_var_code_action!(code_actions, uri, diagnostic)
             end
         elseif code == LOWERING_UNUSED_ASSIGNMENT_CODE
-            has_return_insert = add_explicit_return_unused_var_code_action!(
-                code_actions, uri, diagnostic)
-            add_delete_unused_var_code_action!(code_actions, uri, diagnostic;
-                allow_delete_statement = !has_return_insert)
+            add_explicit_return_unused_var_code_action!(code_actions, uri, diagnostic)
+            add_delete_unused_var_code_action!(code_actions, uri, diagnostic)
         end
     end
     return code_actions
@@ -258,21 +253,26 @@ function add_rename_unused_var_code_action!(
         code_actions::Vector{Union{CodeAction,Command}}, uri::URI, diagnostic::Diagnostic;
         allow_unused_underscore::Bool = true
     )
-    range = diagnostic.range
+    data = diagnostic.data
+    ranges = Range[diagnostic.range]
+    if data isa UnusedVariableData
+        # `_::T = v` doesn't convert `v` to `T`, and `local _::T` is a syntax error before
+        # Julia v1.14
+        !allow_unused_underscore && data.is_typed && return nothing
+        ranges = @something data.rename_ranges ranges
+        isempty(ranges) && return nothing
+    end
     if allow_unused_underscore
-        insert_pos = Position(; line=range.start.line, character=range.start.character)
-        edit = WorkspaceEdit(;
-            changes = Dict{URI,Vector{TextEdit}}(
-                uri => TextEdit[TextEdit(;
-                    range = Range(; start=insert_pos, var"end"=insert_pos),
-                    newText = "_")]))
+        edits = TextEdit[TextEdit(;
+                range = Range(; start=range.start, var"end"=range.start),
+                newText = "_")
+            for range in ranges]
         title = "Prefix with '_' to indicate intentionally unused"
     else
-        edit = WorkspaceEdit(;
-            changes = Dict{URI,Vector{TextEdit}}(
-                uri => TextEdit[TextEdit(; range, newText = "_")]))
+        edits = TextEdit[TextEdit(; range, newText = "_") for range in ranges]
         title = "Replace with '_' to indicate intentionally unused"
     end
+    edit = WorkspaceEdit(; changes = Dict{URI,Vector{TextEdit}}(uri => edits))
     push!(code_actions, CodeAction(;
         title,
         kind = CodeActionKind.QuickFix,
@@ -304,11 +304,22 @@ function add_explicit_return_unused_var_code_action!(
 end
 
 function add_delete_unused_var_code_action!(
-        code_actions::Vector{Union{CodeAction,Command}}, uri::URI, diagnostic::Diagnostic;
-        allow_delete_statement::Bool = true
+        code_actions::Vector{Union{CodeAction,Command}}, uri::URI, diagnostic::Diagnostic
     )
     data = diagnostic.data
-    if data isa UnusedVariableData && !data.is_tuple_unpacking
+    data isa UnusedVariableData || return nothing
+    if data.binding_delete_range !== nothing
+        push!(code_actions, CodeAction(;
+            title = "Delete binding",
+            kind = CodeActionKind.QuickFix,
+            diagnostics = Diagnostic[diagnostic],
+            edit = WorkspaceEdit(;
+                changes = Dict{URI,Vector{TextEdit}}(
+                    uri => TextEdit[TextEdit(;
+                        range = data.binding_delete_range,
+                        newText = "")]))))
+    end
+    if !data.is_tuple_unpacking
         if data.lhs_eq_range !== nothing
             push!(code_actions, CodeAction(;
                 title = "Delete assignment",
@@ -320,7 +331,7 @@ function add_delete_unused_var_code_action!(
                             range = data.lhs_eq_range,
                             newText = "")]))))
         end
-        if data.assignment_range !== nothing && allow_delete_statement
+        if data.assignment_range !== nothing
             push!(code_actions, CodeAction(;
                 title = "Delete statement",
                 kind = CodeActionKind.QuickFix,

@@ -22,6 +22,14 @@ function get_unused_var_code_actions(marked_text::AbstractString; kwargs...)
     return code_actions, uri, positions
 end
 
+function apply_code_action(text::String, action::CodeAction, uri::URI)
+    for edit in sort(action.edit.changes[uri]; by = edit -> edit.range.start, rev = true)
+        text = JETLSCore.apply_text_change(
+            text, edit.range, edit.newText, LSP.PositionEncodingKind.UTF16)
+    end
+    return text
+end
+
 @testset "unused variable code actions" begin
     # Unused positional argument: rename action
     let (code_actions, uri, _) = get_unused_var_code_actions("""
@@ -203,6 +211,592 @@ end
             contains(action.title, "Prefix") || contains(action.title, "Replace")
         end
         @test isempty(rename_actions)
+    end
+end
+
+@testset "typed local code actions" begin
+    titles(code_actions) = [action.title for action in code_actions]
+    prefix_title = "Prefix with '_' to indicate intentionally unused"
+
+    # The deletions remove the `local` declaration and the type annotation as well
+    let text = """
+            function f(io)
+                local tag::UInt8 = read(io, UInt8)
+                return nothing
+            end
+            """
+        (code_actions, uri, _) = get_unused_var_code_actions(text)
+        @test titles(code_actions) == [prefix_title, "Delete assignment", "Delete statement"]
+        @test apply_code_action(text, code_actions[1], uri) == """
+            function f(io)
+                local _tag::UInt8 = read(io, UInt8)
+                return nothing
+            end
+            """
+        @test apply_code_action(text, code_actions[2], uri) == """
+            function f(io)
+                read(io, UInt8)
+                return nothing
+            end
+            """
+        @test apply_code_action(text, code_actions[3], uri) ==
+            "function f(io)\n    \n    return nothing\nend\n"
+    end
+
+    # The rename covers every write to the binding, so `x = n` still converts `n` to `Int`
+    let text = """
+            function f(n)
+                local x::Int
+                x = n
+                return nothing
+            end
+            """
+        (code_actions, uri, _) = get_unused_var_code_actions(text)
+        @test titles(code_actions) == [prefix_title]
+        @test apply_code_action(text, only(code_actions), uri) == """
+            function f(n)
+                local _x::Int
+                _x = n
+                return nothing
+            end
+            """
+        # `_ = n` would not convert `n` to `Int`
+        (code_actions, _, _) = get_unused_var_code_actions(text; allow_unused_underscore=false)
+        @test isempty(code_actions)
+    end
+    let text = """
+            function f()
+                x = 0
+                for i in 1:3
+                    local x::Int
+                    x = i
+                end
+                return x
+            end
+            """
+        (code_actions, uri, _) = get_unused_var_code_actions(text)
+        @test apply_code_action(text, only(code_actions), uri) == """
+            function f()
+                x = 0
+                for i in 1:3
+                    local _x::Int
+                    _x = i
+                end
+                return x
+            end
+            """
+    end
+
+    # `local x::Int` is not assigned by the method definition that encloses it
+    let text = """
+            f(n) = begin
+                local x::Int
+                x = n
+                n + 1
+            end
+            """
+        (code_actions, _, _) = get_unused_var_code_actions(text)
+        @test titles(code_actions) == [prefix_title]
+    end
+
+    # `i::Int in xs` is not an assignment statement
+    let text = """
+            function f(xs)
+                total = 0
+                for i::Int in xs
+                    total += 1
+                end
+                return total
+            end
+            """
+        (code_actions, uri, _) = get_unused_var_code_actions(text)
+        @test titles(code_actions) == [prefix_title]
+        @test contains(apply_code_action(text, only(code_actions), uri), "for _i::Int in xs")
+    end
+    let text = """
+            function f(xs, ys)
+                total = 0
+                for i::Int in xs, j in ys
+                    total += j
+                end
+                return total
+            end
+            """
+        (code_actions, uri, _) = get_unused_var_code_actions(text)
+        @test titles(code_actions) == [prefix_title]
+        @test contains(apply_code_action(text, only(code_actions), uri),
+            "for _i::Int in xs, j in ys")
+    end
+
+    # Deleting `x::Int = 0` would leave `x = n` without the type declaration
+    let text = """
+            function f(n)
+                x::Int = 0
+                x = n
+                return nothing
+            end
+            """
+        (code_actions, uri, _) = get_unused_var_code_actions(text)
+        @test titles(code_actions) == [prefix_title]
+        @test apply_code_action(text, only(code_actions), uri) == """
+            function f(n)
+                _x::Int = 0
+                _x = n
+                return nothing
+            end
+            """
+    end
+
+    # `return x` would return `n` converted to `Float64`, whereas the assignment returns `n`
+    for text in ("""
+            function f(n)
+                x::Float64 = n
+            end
+            """, """
+            function f(n)
+                local x::Float64 = n
+            end
+            """)
+        (code_actions, uri, _) = get_unused_var_code_actions(text)
+        @test titles(code_actions) == [prefix_title, "Delete assignment"]
+        @test apply_code_action(text, code_actions[2], uri) == """
+            function f(n)
+                n
+            end
+            """
+    end
+
+    let text = """
+            function f(n)
+                local x = n
+            end
+            """
+        (code_actions, uri, _) = get_unused_var_code_actions(text)
+        @test titles(code_actions) == ["Insert explicit return", prefix_title, "Delete assignment"]
+        @test apply_code_action(text, code_actions[1], uri) == """
+            function f(n)
+                local x = n
+                return x
+            end
+            """
+    end
+
+    # Deleting `local x = i` would make `x = 2i` assign to the outer `x`
+    let (code_actions, _, _) = get_unused_var_code_actions("""
+            function f(xs)
+                x = 0
+                for i in xs
+                    local x = i
+                    x = 2i
+                end
+                return x
+            end
+            """)
+        @test titles(code_actions) == [prefix_title]
+    end
+
+    # Unused assignments to typed locals
+    let (code_actions, _, _) = get_unused_var_code_actions("""
+            function f()
+                x::Float64 = rand()
+                x = 2
+                return x
+            end
+            """)
+        @test isempty(code_actions)
+    end
+    let text = """
+            function f(n)
+                x::Float64 = n
+                println(x)
+                x = 2n
+            end
+            """
+        (code_actions, uri, _) = get_unused_var_code_actions(text)
+        @test titles(code_actions) == ["Delete assignment"]
+        @test apply_code_action(text, only(code_actions), uri) == """
+            function f(n)
+                x::Float64 = n
+                println(x)
+                2n
+            end
+            """
+    end
+end
+
+@testset "unused binding code actions in expressions" begin
+    titles(code_actions) = [action.title for action in code_actions]
+    prefix_title = "Prefix with '_' to indicate intentionally unused"
+
+    # "Delete statement" would leave `y = `
+    let text = """
+            function f()
+                y = x = 0
+                return y
+            end
+            """
+        (code_actions, uri, _) = get_unused_var_code_actions(text)
+        @test titles(code_actions) == [prefix_title, "Delete assignment"]
+        @test apply_code_action(text, code_actions[2], uri) == """
+            function f()
+                y = 0
+                return y
+            end
+            """
+    end
+    let (code_actions, _, _) = get_unused_var_code_actions("""
+            function f()
+                return x = g()
+            end
+            """)
+        @test titles(code_actions) == [prefix_title, "Delete assignment"]
+    end
+    # The method definition is not an assignment to `a`
+    let (code_actions, _, _) = get_unused_var_code_actions("""
+            f((a, b)) = b
+            """)
+        @test titles(code_actions) == [prefix_title]
+    end
+    let (code_actions, _, _) = get_unused_var_code_actions("""
+            function g(ts)
+                inner((a, b)) = b
+                return map(inner, ts)
+            end
+            """)
+        @test titles(code_actions) == [prefix_title]
+    end
+end
+
+# A field of `(; x, y)` names the property it reads, and a binding of `let` exists only for
+# its block, so these are deleted rather than renamed
+@testset "let binding and property destructuring code actions" begin
+    titles(code_actions) = [action.title for action in code_actions]
+    function delete_binding(text::String)
+        for allow_unused_underscore in (true, false)
+            (code_actions, _, _) = get_unused_var_code_actions(text; allow_unused_underscore)
+            titles(code_actions) == ["Delete binding"] || return nothing
+        end
+        (code_actions, uri, _) = get_unused_var_code_actions(text)
+        # The deletion drops the evaluation of the initializer, e.g. `read(io, UInt8)`
+        something(only(code_actions).isPreferred, false) && return nothing
+        return apply_code_action(text, only(code_actions), uri)
+    end
+
+    @test delete_binding("""
+        function f()
+            let x = 42
+                nothing
+            end
+        end
+        """) == "function f()\n    let\n        nothing\n    end\nend\n"
+    @test delete_binding("""
+        function f()
+            let x::Int = 42
+                nothing
+            end
+        end
+        """) == "function f()\n    let\n        nothing\n    end\nend\n"
+    @test delete_binding("""
+        function f()
+            let x
+                nothing
+            end
+        end
+        """) == "function f()\n    let\n        nothing\n    end\nend\n"
+    @test delete_binding("""
+        function f()
+            let x = 1; nothing; end
+        end
+        """) == "function f()\n    let; nothing; end\nend\n"
+    let expected = """
+            function f()
+                let y = 1
+                    y
+                end
+            end
+            """
+        @test delete_binding("""
+            function f()
+                let x = 42, y = 1
+                    y
+                end
+            end
+            """) == expected
+        @test delete_binding("""
+            function f()
+                let y = 1, x = 42
+                    y
+                end
+            end
+            """) == expected
+        @test delete_binding("""
+            function f()
+                let x = 42,
+                    y = 1
+                    y
+                end
+            end
+            """) == expected
+        @test delete_binding("""
+            function f()
+                let y = 1,
+                    x = 42
+                    y
+                end
+            end
+            """) == expected
+    end
+    @test delete_binding("""
+        function f(row)
+            let (; x, y) = row
+                y
+            end
+        end
+        """) == """
+        function f(row)
+            let (; y) = row
+                y
+            end
+        end
+        """
+    @test delete_binding("""
+        function f(row)
+            let (; x) = row
+                nothing
+            end
+        end
+        """) == "function f(row)\n    let\n        nothing\n    end\nend\n"
+
+    # Deleting the binding of `let` would make `x = n` assign to `x` outside of `let`
+    let (code_actions, _, _) = get_unused_var_code_actions("""
+            function f(n)
+                let x = 1
+                    x = n
+                end
+                return nothing
+            end
+            """)
+        @test isempty(code_actions)
+    end
+    let (code_actions, _, _) = get_unused_var_code_actions("""
+            function f(n)
+                let x = 0
+                    x = n
+                    x
+                end
+            end
+            """)
+        @test isempty(code_actions)
+    end
+    # Deleting `x` would delete the comment
+    let (code_actions, _, _) = get_unused_var_code_actions("""
+            function f()
+                let x = 1 #= c =#, y = 2
+                    y
+                end
+            end
+            """)
+        @test isempty(code_actions)
+    end
+    # Deleting `x` would leave `y = 2` in the body
+    let (code_actions, _, _) = get_unused_var_code_actions("""
+            function f()
+                let x = 1, # c
+                    y = 2
+                    y
+                end
+            end
+            """)
+        @test isempty(code_actions)
+    end
+    # Positional destructuring is renamed as before
+    let (code_actions, _, _) = get_unused_var_code_actions("""
+            function f(t)
+                let (a, b) = t
+                    b
+                end
+            end
+            """)
+        @test titles(code_actions) == ["Prefix with '_' to indicate intentionally unused"]
+    end
+
+    let expected = """
+            function f(row)
+                (; y) = row
+                return y
+            end
+            """
+        @test delete_binding("""
+            function f(row)
+                (; x, y) = row
+                return y
+            end
+            """) == expected
+        @test delete_binding("""
+            function f(row)
+                (; y, x) = row
+                return y
+            end
+            """) == expected
+    end
+    # Deleting the field `x` would make `x` assigned only in `try` and `catch`, which are
+    # scopes of their own
+    let (code_actions, _, _) = get_unused_var_code_actions("""
+            function f(row)
+                (; x, y) = row
+                try
+                    x = parse(Int, y)
+                catch
+                    x = 0
+                end
+                return x
+            end
+            """)
+        @test isempty(code_actions)
+    end
+    @test delete_binding("""
+        function f(t)
+            (a, (; x, y)) = t
+            return a, y
+        end
+        """) == """
+        function f(t)
+            (a, (; y)) = t
+            return a, y
+        end
+        """
+    @test delete_binding("""
+        function f(rows)
+            for (; x, y) in rows
+                println(y)
+            end
+        end
+        """) == """
+        function f(rows)
+            for (; y) in rows
+                println(y)
+            end
+        end
+        """
+    @test delete_binding("""
+        function f((; x, y))
+            return y
+        end
+        """) == """
+        function f((; y))
+            return y
+        end
+        """
+    @test delete_binding("""
+        function f(xs)
+            map(xs) do (; x, y)
+                y
+            end
+        end
+        """) == """
+        function f(xs)
+            map(xs) do (; y)
+                y
+            end
+        end
+        """
+
+    # Deleting the field `x` would make `x = y` assign to `x` outside of the loop
+    let (code_actions, _, _) = get_unused_var_code_actions("""
+            function f(rows)
+                x = 0
+                for (; x, y) in rows
+                    x = y
+                end
+                return x
+            end
+            """)
+        @test isempty(code_actions)
+    end
+    let (code_actions, _, _) = get_unused_var_code_actions("""
+            function f(rows)
+                x = 0
+                inner((; x, y)) = (x = y)
+                foreach(inner, rows)
+                return x
+            end
+            """)
+        @test isempty(code_actions)
+    end
+    # Renaming `x` would rename the field as well
+    let (code_actions, _, _) = get_unused_var_code_actions("""
+            function f(row)
+                local x
+                (; x, y) = row
+                return y
+            end
+            """)
+        @test isempty(code_actions)
+    end
+
+    # The only field of `(; x) = row` is deleted along with the assignment
+    let text = """
+            function f(row)
+                (; x) = row
+                return nothing
+            end
+            """
+        (code_actions, uri, _) = get_unused_var_code_actions(text)
+        @test titles(code_actions) == ["Delete assignment", "Delete statement"]
+        @test apply_code_action(text, code_actions[1], uri) == """
+            function f(row)
+                row
+                return nothing
+            end
+            """
+        @test apply_code_action(text, code_actions[2], uri) ==
+            "function f(row)\n    \n    return nothing\nend\n"
+    end
+    let text = """
+            function f(row)
+                saved = (; x) = row
+                return saved
+            end
+            """
+        (code_actions, uri, _) = get_unused_var_code_actions(text)
+        @test titles(code_actions) == ["Delete assignment"]
+        @test apply_code_action(text, only(code_actions), uri) == """
+            function f(row)
+                saved = row
+                return saved
+            end
+            """
+    end
+    # `return x` would return `row.x` rather than `row`
+    let text = """
+            function f(row)
+                (; x) = row
+            end
+            """
+        (code_actions, uri, _) = get_unused_var_code_actions(text)
+        @test titles(code_actions) == ["Delete assignment"]
+        @test apply_code_action(text, only(code_actions), uri) == """
+            function f(row)
+                row
+            end
+            """
+    end
+    # The only field of `for (; x) in rows` or of an argument can't be deleted
+    let (code_actions, _, _) = get_unused_var_code_actions("""
+            function f(rows)
+                for (; x) in rows
+                    println(1)
+                end
+            end
+            """)
+        @test isempty(code_actions)
+    end
+    let (code_actions, _, _) = get_unused_var_code_actions("""
+            function f((; x))
+                return 1
+            end
+            """)
+        @test isempty(code_actions)
     end
 end
 
@@ -801,14 +1395,6 @@ function get_orphaned_docstring_code_actions(text::AbstractString)
     code_actions = Union{CodeAction,Command}[]
     JETLSCore.orphaned_docstring_code_actions!(code_actions, uri, diagnostics)
     return code_actions, uri
-end
-
-function apply_code_action(text::String, action::CodeAction, uri::URI)
-    for edit in sort(action.edit.changes[uri]; by = edit -> edit.range.start, rev = true)
-        text = JETLSCore.apply_text_change(
-            text, edit.range, edit.newText, LSP.PositionEncodingKind.UTF16)
-    end
-    return text
 end
 
 @testset "orphaned docstring code actions" begin
