@@ -124,11 +124,16 @@ end
             ("f(; Base.@nospecialize(x), y) = y", "x"),
             ("f(; var\"end\"::Int, y) = y", "end"),
             ("f(; g = (; x, y) -> y) = g(; x = 1, y = 2)", "x"),
+            ("(x; y) -> x", "y"),
+            ("(x; y=1) -> x", "y"),
         )
         diagnostic = only(get_lowering_diagnostics(text))
         @test diagnostic.message == "Unused argument `$name`"
         @test diagnostic.data isa UnusedArgumentData && diagnostic.data.is_kwarg
         @test isempty(first(get_unused_var_code_actions(text)))
+    end
+    let (code_actions, _, _) = get_unused_var_code_actions("(x; y) -> y")
+        @test only(code_actions).title == "Prefix with '_' to indicate intentionally unused"
     end
 
     # Unused keyword splat: renaming it is fine
