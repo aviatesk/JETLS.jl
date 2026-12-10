@@ -1037,6 +1037,17 @@ function compute_kwarg_type_annotation_names(st0::SyntaxTree)
             end
             continue
         end
+        # `(x; y) -> x` has `block(x, y)` instead of `tuple(x, parameters(y))`
+        if k === :(->) && JS.numchildren(node) >= 2 && JS.head(node[1]) === :block
+            sig = node[1]
+            for i = 1:JS.numchildren(sig)
+                push!(stack, (sig[i], i > 1))
+            end
+            for i = 2:JS.numchildren(node)
+                push!(stack, (node[i], false))
+            end
+            continue
+        end
         next_in_parameters = k === :parameters
         for i = JS.numchildren(node):-1:1
             push!(stack, (node[i], next_in_parameters))
