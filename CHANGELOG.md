@@ -53,6 +53,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 >
 > Note: Path glob patterns use `/` as the separator on all platforms, including Windows; backslashes are not supported as separators.
 
+### Fixed
+
+- Fixed [`lowering/unused-argument`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/lowering/unused-argument) not recognizing keyword arguments without a default value, such as `x` in `f(; x) = 1`:
+  "Prefix with '_'" was offered for them, which renames the keyword, and `dtype` in `f(; dtype::Type{T}) where {T} = T` was reported as unused.
+
 ## 2026-12-09
 
 - Commit: [`1be817a`](https://github.com/aviatesk/JETLS.jl/commit/1be817a)
