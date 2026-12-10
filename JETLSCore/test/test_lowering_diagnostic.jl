@@ -593,7 +593,7 @@ end
         let diagnostics = get_lowering_diagnostics("""
             struct A{T}
                 x::T
-                A(x::T; override::Union{Nothing,T}) where T = new{T}(x)
+                A(x::T; override::Bool) where T = new{T}(x)
             end
             """)
             @test length(diagnostics) == 1
@@ -618,6 +618,12 @@ end
         # keyword arg constraining a used static parameter should not be reported
         let diagnostics = get_lowering_diagnostics("""
             f(; dtype::Type{T}=Float32) where {T} = T
+            """)
+            @test isempty(diagnostics)
+        end
+        # also without a default value
+        let diagnostics = get_lowering_diagnostics("""
+            f(; dtype::Type{T}) where {T} = T
             """)
             @test isempty(diagnostics)
         end

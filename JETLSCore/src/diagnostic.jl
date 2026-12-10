@@ -992,11 +992,15 @@ function provenances_to_related_information!(
     return relatedInformation
 end
 
-# Compute a mapping from source locations to the set of identifier names found in keyword
-# argument type annotations.
+# Compute the source locations of keyword arguments (`x`, `x::T`, `x=v` and `x::T=v` in
+# `f(; ...)`), and a mapping from those locations to the set of identifier names found in
+# their type annotations.
 # `:kw` nodes are produced by JuliaSyntax for both true keyword arguments
 # (`f(; y=1)`) and positional arguments with default values (`f(y=1)`); only the former
 # sit under a `:parameters` node, so we track that during the walk.
+# `:parameters` also holds the keyword arguments of calls and the fields of property
+# destructuring (`(; x, y) = row`); these declare no arguments, so their locations are
+# never looked up.
 # An explicit stack is used (instead of recursion) so we don't risk overflowing
 # the C stack on pathologically deep user input.
 function compute_kwarg_type_annotation_names(st0::SyntaxTree)
@@ -1006,14 +1010,30 @@ function compute_kwarg_type_annotation_names(st0::SyntaxTree)
     while !isempty(stack)
         (node, in_parameters) = pop!(stack)
         k = JS.head(node)
-        if k === :kw && in_parameters
-            JS.numchildren(node) >= 1 || continue
-            child = node[1]
-            push!(locations, JS.source_location(child))
-            if JS.head(child) === :(::) && JS.numchildren(child) >= 2
+        if in_parameters && is_nospecialize_or_specialize_macrocall0(node) &&
+                JS.numchildren(node) == 2
+            push!(stack, (node[2], true))
+            continue
+        end
+        # `@nospecialize(x=v)` has `=` instead of `:kw`
+        if in_parameters && k in (:kw, :(=), :(::), :identifier)
+            if k === :kw || k === :(=)
+                JS.numchildren(node) >= 1 || continue
+                kwarg = node[1]
+                for i = JS.numchildren(node):-1:2
+                    push!(stack, (node[i], false))
+                end
+            else
+                kwarg = node
+            end
+            # The `::` node of `var"x"::T` starts before the identifier
+            name = JS.head(kwarg) === :(::) && JS.numchildren(kwarg) >= 2 ? kwarg[1] : kwarg
+            location = JS.source_location(name)
+            push!(locations, location)
+            if JS.head(kwarg) === :(::) && JS.numchildren(kwarg) >= 2
                 names = Set{String}()
-                collect_identifier_names!(names, child[2])
-                isempty(names) || (type_names[JS.source_location(child)] = names)
+                collect_identifier_names!(names, kwarg[2])
+                isempty(names) || (type_names[location] = names)
             end
             continue
         end

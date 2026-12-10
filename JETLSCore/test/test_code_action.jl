@@ -114,6 +114,31 @@ end
         """)
         @test isempty(code_actions)
     end
+    for (text, name) in (
+            ("f(; x, y) = y", "x"),
+            ("f(; x::Int, y) = y", "x"),
+            ("(; x, y) -> y", "x"),
+            ("function (; x, y)\n    y\nend", "x"),
+            ("f(; @nospecialize(x), y) = y", "x"),
+            ("f(; @nospecialize(x=1), y) = y", "x"),
+            ("f(; Base.@nospecialize(x), y) = y", "x"),
+            ("f(; var\"end\"::Int, y) = y", "end"),
+            ("f(; g = (; x, y) -> y) = g(; x = 1, y = 2)", "x"),
+        )
+        diagnostic = only(get_lowering_diagnostics(text))
+        @test diagnostic.message == "Unused argument `$name`"
+        @test diagnostic.data isa UnusedArgumentData && diagnostic.data.is_kwarg
+        @test isempty(first(get_unused_var_code_actions(text)))
+    end
+
+    # Unused keyword splat: renaming it is fine
+    let (code_actions, uri, _) = get_unused_var_code_actions("f(; kws...) = 1")
+        action = only(code_actions)
+        @test action.title == "Prefix with '_' to indicate intentionally unused"
+        edit = only(action.edit.changes[uri])
+        @test edit.newText == "_"
+        @test edit.range.start == Position(; line=0, character=4)
+    end
 
     # Unused positional argument with a default value: rename action should appear
     let (code_actions, uri, _) = get_unused_var_code_actions("""
