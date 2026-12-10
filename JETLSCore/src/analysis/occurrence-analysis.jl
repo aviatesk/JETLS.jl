@@ -45,13 +45,6 @@ information:
 # Returns
 `binding_occurrences` is a dictionary mapping each non-internal local/argument binding to
 a set of `BindingOccurrence` objects that record where and how the binding appears.
-
-!!! note "Comparison with `select_target_binding_definitions`"
-    While [`select_target_binding_definitions`](@ref) traces definitions from a specific use
-    point (cursor position), `compute_binding_occurrences` is a more general routine that
-    analyzes all bindings in the entire syntax tree. Use this function when you need
-    comprehensive information about binding declarations and uses, such as for unused
-    variable diagnostics or comprehensive binding analysis.
 """
 function compute_binding_occurrences(
         ctx3::JL.VariableAnalysisContext, st3::SyntaxTree, st0::SyntaxTree, world::UInt;

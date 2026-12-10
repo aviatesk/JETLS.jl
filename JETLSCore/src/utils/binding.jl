@@ -1087,30 +1087,6 @@ function select_import_using_binding(
     return nothing
 end
 
-"""
-    select_target_binding_definitions(
-            st0_top::SyntaxTree, offset::Int, context_module::Module, world::UInt
-        ) -> nothing or (binding::SyntaxTree, definitions::SyntaxList)
-
-Find the binding at the cursor position and return all of its definition sites.
-
-Returns `nothing` if lowering fails, no binding is found at the cursor, or the binding
-has no definitions. Otherwise returns a tuple of `(binding, definitions)` where:
-- `binding` is the `SyntaxTree` node representing the binding at the cursor
-- `definitions` is a `SyntaxList` containing all definition sites for that binding
-"""
-function select_target_binding_definitions(
-        st0_top::SyntaxTree, offset::Int, context_module::Module, world::UInt;
-        soft_scope::Bool = false, skip_global::Bool = false
-    )
-    (; ctx3, st3, binding) = @something select_target_binding(
-        st0_top, offset, context_module, world; soft_scope) return nothing
-    binfo = JL.get_binding(ctx3, binding)
-    skip_global && binfo.kind === :global && return nothing
-    definitions = @somereal lookup_binding_definitions(st3, binfo) return nothing
-    return binding, definitions
-end
-
 is_same_binding(x::SyntaxTree, id::Int) = JS.head(x) === :bindingid && id == JL.syntax_id(x)
 
 is_local_binding(binfo::JL.BindingInfo) =

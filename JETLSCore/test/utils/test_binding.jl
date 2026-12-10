@@ -400,12 +400,18 @@ function with_target_binding_definitions(f, text::AbstractString; kwargs...)
     cnt = 0
     for (i, pos) in enumerate(positions)
         offset = JETLSCore.xy_to_offset(clean_code, pos, @__FILE__)
-        cnt += f(i, JETLSCore.select_target_binding_definitions(st0_top, offset, lowering_module, Base.get_world_counter()))
+        res = JETLSCore.select_target_binding(st0_top, offset, lowering_module, Base.get_world_counter())
+        if res !== nothing
+            (; ctx3, st3, binding) = res
+            defs = JETLSCore.lookup_binding_definitions(st3, JL.get_binding(ctx3, binding))
+            res = isempty(defs) ? nothing : (binding, defs)
+        end
+        cnt += f(i, res)
     end
     return cnt
 end
 
-@testset "`select_target_binding_definitions" begin
+@testset "`lookup_binding_definitions`" begin
     @test with_target_binding_definitions("""
         function mapfunc(xs)
             Any[Core.Const(x│)
