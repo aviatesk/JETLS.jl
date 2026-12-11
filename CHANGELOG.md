@@ -53,6 +53,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 >
 > Note: Path glob patterns use `/` as the separator on all platforms, including Windows; backslashes are not supported as separators.
 
+### Added
+
+- Added the [`lowering/unused-global`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/lowering/unused-global) diagnostic, which reports the global bindings that a package defines but never uses, such as functions, types, constants, macros, and global variables.
+  It is reported for the source files of a package, and the names listed in `export` and `public` statements count as used.
+  Usages outside the source files of the package, e.g. in its tests, are not detected yet; see the documentation for the limitations.
+
 ### Fixed
 
 - Fixed [`lowering/unused-argument`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/lowering/unused-argument) not recognizing keyword arguments without a default value, such as `x` in `f(; x) = 1`:

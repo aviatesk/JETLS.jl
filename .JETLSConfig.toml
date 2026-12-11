@@ -45,6 +45,31 @@ match_type = "regex"
 severity = "off"
 path = "JETLSCore/src/app/cli-serve.jl"
 
+# JETLSCore's own `@show` prints to `stderr`, for debugging the language server.
+[[diagnostic.patterns]]
+pattern = "Unused global binding `@show`"
+match_by = "message"
+match_type = "literal"
+severity = "off"
+path = "JETLSCore/src/utils/general.jl"
+
+# Full analysis in the precompile workload refers to `JETLSCore.__demo__` by its path
+# from within `__demo__`.
+[[diagnostic.patterns]]
+pattern = "Unused global binding `JETLSCore`"
+match_by = "message"
+match_type = "literal"
+severity = "off"
+path = "JETLSCore/src/precompile.jl"
+
+# `LSP` keeps the base types of the specification, including those it does not use.
+[[diagnostic.patterns]]
+pattern = "Unused global binding `(boolean|integer|uinteger|decimal|LSPArray)`"
+match_by = "message"
+match_type = "regex"
+severity = "off"
+path = "LSP/src/base-protocol.jl"
+
 # Markdown elements hold content of any kind, e.g. strings, elements, and interpolated
 # values, in `Vector{Any}` or untyped fields, `MD.meta` holds metadata of any kind, and
 # `Config` holds parser functions. `MarkdownSource` maps the elements and their content
@@ -76,6 +101,15 @@ match_by = "code"
 match_type = "literal"
 severity = "hint"
 path = "TOMLSource/src/**/*.jl"
+
+# `test/test_upstream.jl` runs the TOML standard library on top of the fork, and the
+# standard library calls `reinit!`.
+[[diagnostic.patterns]]
+pattern = "Unused global binding `reinit!`"
+match_by = "message"
+match_type = "literal"
+severity = "off"
+path = "TOMLSource/src/parser.jl"
 
 # Fixture files that TestRunner's tests run with `runtest`. They intentionally contain
 # failing tests, exceptions, and syntax errors, so silence their diagnostics, except for

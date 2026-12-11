@@ -250,6 +250,7 @@ Here is a summary table of the diagnostics explained in this section:
 | [`lowering/unused-local`](@ref diagnostic/reference/lowering/unused-local)                                     | `Information`         | `JETLS/live`  | Local variables that are never used                    |
 | [`lowering/unused-assignment`](@ref diagnostic/reference/lowering/unused-assignment)                           | `Information`         | `JETLS/live`  | Assignments whose values are never read                |
 | [`lowering/unused-import`](@ref diagnostic/reference/lowering/unused-import)                                   | `Information`         | `JETLS/live`  | Imported names that are never used                     |
+| [`lowering/unused-global`](@ref diagnostic/reference/lowering/unused-global)                                   | `Information`         | `JETLS/live`  | Global bindings of a package that are never used       |
 | [`lowering/unreachable-code`](@ref diagnostic/reference/lowering/unreachable-code)                             | `Information`         | `JETLS/live`  | Code after a block terminator that is never reached    |
 | [`lowering/inactive-code`](@ref diagnostic/reference/lowering/inactive-code)                                   | `Hint`                | `JETLS/live`  | Code excluded by `@static` in the current environment  |
 | [`lowering/unsorted-import-names`](@ref diagnostic/reference/lowering/unsorted-import-names)                   | `Hint`                | `JETLS/live`  | Import/export names not sorted alphabetically          |
@@ -1243,6 +1244,72 @@ module.
     end
     @gencall sin(42)  # `sin` is used here
     ```
+
+#### [Unused global binding (`lowering/unused-global`)](@id diagnostic/reference/lowering/unused-global)
+
+**Default severity**: `Information`
+
+Reported when a package defines a global binding, such as a function, a type, a
+constant, a macro, or a global variable, that is never used within the package.
+Every definition of the binding is marked with the `Unnecessary`
+tag.[^unnecessary_tag]
+
+Example (`src/Geometry2D.jl`):
+
+```@diagnostics-setup; workspace = "unused-global", file = "Project.toml"
+name = "Geometry2D"
+uuid = "3b8f2c1e-6d4a-4f7b-9e2c-5a1d8b3f7c60"
+```
+
+```@diagnostics; workspace = "unused-global", file = "src/Geometry2D.jl", codes = ["lowering/unused-global"]
+module Geometry2D
+
+export Point, norm2
+
+struct Point
+    x::Float64
+    y::Float64
+end
+
+norm2(p::Point) = sq(p.x) + sq(p.y)
+sq(x) = x * x
+
+old_norm2(p::Point) = p.x * p.x + p.y * p.y
+
+const ORIGIN = Point(0.0, 0.0)
+
+end # module Geometry2D
+```
+
+This diagnostic scans all the source files of the package to detect usages, so
+a binding is only reported when no file of the package uses it. The names
+listed in `export` and `public` statements count as used, since they make up
+the interface of the package, and so do the names that become public when the
+package is loaded, e.g. with `@eval export $name`. The following definitions
+are not reported either:
+
+- Methods of the functions that the package does not own, such as
+  `show(io::IO, p::Point)` after `import Base: show`, and `Base.show(io::IO, p::Point)`
+- `__init__`, which Julia calls when it loads the module, and `main` defined
+  with `@main`
+- Definitions in quoted code, which may never be evaluated
+
+This diagnostic is reported only for the [source files of a package](@ref analysis/full/files/package-source),
+once full analysis has loaded all of them, since usages in the files that the
+package does not include are not visible.
+
+!!! warning "Limitations"
+    - Usages outside the source files of the package, e.g. in its tests, its
+      package extensions, or other packages, are not detected. Mark the
+      bindings that are meant to be accessed from there as `public`, or turn
+      off the diagnostic for them with [`diagnostic.patterns`](@ref config/diagnostic/patterns).
+    - Names that the code builds at runtime are not detected as usages, e.g.
+      `getfield(@__MODULE__, Symbol("handle_", kind))`. A quoted name such as
+      `:name` in `getfield(@__MODULE__, :name)` counts as a usage of any
+      binding of that name.
+    - A binding used in its own definition, e.g. a recursive function that
+      nothing else calls, is not reported. Neither is a binding used only by
+      unused bindings, until they are removed.
 
 #### [Unused label (`lowering/unused-label`)](@id diagnostic/reference/lowering/unused-label)
 

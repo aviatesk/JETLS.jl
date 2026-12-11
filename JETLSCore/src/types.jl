@@ -646,6 +646,7 @@ const LOWERING_UNCONSTRAINED_STATIC_PARAMETER_CODE = "lowering/unconstrained-sta
 const LOWERING_CAPTURED_BOXED_VARIABLE_CODE = "lowering/captured-boxed-variable"
 const LOWERING_UNSORTED_IMPORT_NAMES_CODE = "lowering/unsorted-import-names"
 const LOWERING_UNUSED_IMPORT_CODE = "lowering/unused-import"
+const LOWERING_UNUSED_GLOBAL_CODE = "lowering/unused-global"
 const LOWERING_UNUSED_LABEL_CODE = "lowering/unused-label"
 const LOWERING_UNREACHABLE_CODE = "lowering/unreachable-code"
 const LOWERING_INACTIVE_CODE = "lowering/inactive-code"
@@ -695,6 +696,7 @@ const ALL_DIAGNOSTIC_CODES = Set{String}(String[
     LOWERING_CAPTURED_BOXED_VARIABLE_CODE,
     LOWERING_UNSORTED_IMPORT_NAMES_CODE,
     LOWERING_UNUSED_IMPORT_CODE,
+    LOWERING_UNUSED_GLOBAL_CODE,
     LOWERING_UNUSED_LABEL_CODE,
     LOWERING_UNREACHABLE_CODE,
     LOWERING_INACTIVE_CODE,
@@ -1025,7 +1027,11 @@ struct DefUsedNames
     def::Set{String}
     used::Set{String}
     method_def::Set{String}
-    DefUsedNames() = new(Set{String}(), Set{String}(), Set{String}())
+    imported::Set{String}
+    # the identifiers in the statements whose occurrences could not be computed
+    unresolved::Set{String}
+    DefUsedNames() =
+        new(Set{String}(), Set{String}(), Set{String}(), Set{String}(), Set{String}())
 end
 struct ImportInfo
     uri::URI
@@ -1048,9 +1054,15 @@ struct UndefGlobalCandidate
     message::String
     data::Union{Nothing,DeleteRangeData}
 end
+struct UnusedGlobalCandidate
+    mod::Module
+    name::String
+    range::Range
+end
 struct PerFileDiagnosticsResult
     diagnostics::Vector{Diagnostic}
     undef_global_candidates::Vector{UndefGlobalCandidate}
+    unused_global_candidates::Vector{UnusedGlobalCandidate}
     def_used_names::Dict{Module,DefUsedNames}
     explicit_imports::Dict{Module,Dict{String,Vector{ImportInfo}}}
 end
