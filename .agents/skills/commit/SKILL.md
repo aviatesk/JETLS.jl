@@ -50,13 +50,16 @@ Ensure the maximum line length never exceeds 72 characters.
 Never rely on Git or an editor to wrap the message automatically.
 
 Before every commit, write the complete message to a uniquely named temporary
-file with explicit line breaks, then commit with
-`GIT_EDITOR=true git -c core.hooksPath=.githooks commit -F <message-file>`.
+file with explicit line breaks, check it with
+`.githooks/commit-msg <message-file>`, and once the check passes, commit with
+`GIT_EDITOR=true git commit -F <message-file>`.
 Do not use repeated `git commit -m` arguments for a multi-paragraph message.
 
-The command-local `core.hooksPath` setting automatically runs the tracked
-`commit-msg` hook and rejects lines longer than 72 characters.
-Never use `--no-verify` to bypass it.
+The tracked `commit-msg` hook rejects lines longer than 72 characters.
+Run it directly rather than through `git -c core.hooksPath=.githooks`, which
+agent sandboxes may refuse.
+Rewrite the message until the check passes; never commit a message it rejects.
+Never use `--no-verify` to skip the hook where Git runs it.
 
 ## GitHub references
 
