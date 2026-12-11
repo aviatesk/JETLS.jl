@@ -31,12 +31,12 @@ separate parts of the source; `content_map` and `source_span` map it back.
 
 `src/Markdown` is a fork of the parser of Julia's `Markdown` standard library,
 `stdlib/Markdown/src` without `Markdown.jl` and the renderers, so documents
-parse exactly as `Markdown.parse` parses docstrings and Documenter pages. It
-defines its own element types, e.g. `MarkdownSource.Markdown.Link`, which are
-distinct from those of the standard library. Besides dropping the renderers,
-the fork only adds calls to the hooks in `src/sourcemap.jl`: the parser reads
-nested content from new streams, and the hooks record where each stream comes
-from in the source.
+parse exactly as with the upstream `Markdown.parse`, which parses docstrings and
+Documenter pages. It defines its own element types, e.g.
+`MarkdownSource.Markdown.Link`, which are distinct from those of the standard
+library. Local changes drop the renderers and record source locations: the
+parser reads nested content from new streams, and the hooks in
+`src/sourcemap.jl` record where each stream comes from in the source.
 
 `upstream.toml` records the upstream commit the fork is based on.
 `update-upstream.jl` fetches the upstream Markdown standard library, its

@@ -1,5 +1,5 @@
 repository = "https://github.com/JuliaLang/julia.git"
-commit = "d7feb44de11e1b7f6f76f92d08457ae93bdf07bf"
+commit = "3b39da13ee5a7e13f6a253640da9ea7117ffee61"
 paths = [
     "stdlib/Markdown/docs",
     "stdlib/Markdown/src",
