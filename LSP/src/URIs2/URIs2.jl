@@ -183,11 +183,6 @@ end
     end
 end
 
-@inline function is_ipliteral(_s::AbstractString)
-    # TODO Implement this
-    return false
-end
-
 function encode_host(io::IO, s::AbstractString)
     if is_ipv4address(s) # || is_ipliteral(s)
         print(io, s)
