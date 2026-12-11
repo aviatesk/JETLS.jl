@@ -12,7 +12,12 @@ const B = Base
 end
 
 module stdlib_macro_module
-using InteractiveUtils: @code_typed
+using InteractiveUtils: @code_typed, @infer_return_type
+using JETLSCore: Profile
+end
+
+module notebook_module
+score = 0
 end
 
 module user_macro_module
@@ -363,8 +368,8 @@ end
                 ("@atomiconce x.f = y", String[]),
                 ("@atomic x.f += @custom y", ["y"]),
                 ("@custom @atomic x.f += y", ["@atomic x.f += y"]),
-                ("@time x = f(y)", String[]),
-                ("@time @custom x", ["x"]),
+                ("@views x = f(y)", String[]),
+                ("@views @custom x", ["x"]),
                 ("Threads.@threads for i in xs; f(i); end", String[]),
                 ("@m(x; k=y) do z; @custom z; end", ["; k=y", "x", " do z; @custom z; end"]),
                 ("`echo \$(@custom x) \$y`", ["x"]))
@@ -374,10 +379,19 @@ end
             @test isempty(relaxed_ranges)
             @test [text[r] for r in approximate_ranges] == expected
         end
-        let text = "@code_typed f(@custom x)"
+        for (text, expected) in (
+                ("Profile.@profile f(@custom x)", ["x"]),
+                # Not `Profile.@profile`, though in the same package
+                ("Profile.Allocs.@profile f(@custom x)", ["f(@custom x)"]),
+                ("@code_typed f(::Int)", ["f(::Int)"]))
             (; approximate_ranges) = JETLSCore.jl_lower_macro_removed_for_scope_resolution(
                 stdlib_macro_module, Base.get_world_counter(), jlparse(text; rule=:statement))
-            @test [text[r] for r in approximate_ranges] == ["x"]
+            @test [text[r] for r in approximate_ranges] == expected
+        end
+        let text = "@infer_return_type world=w f(::Int)"
+            (; relaxed_ranges) = JETLSCore.jl_lower_macro_removed_for_scope_resolution(
+                stdlib_macro_module, Base.get_world_counter(), jlparse(text; rule=:statement))
+            @test [text[r] for r in relaxed_ranges] == ["::Int"]
         end
         let text = "@match x begin Some(a) => a; _ => 0 end"
             (; relaxed_ranges, approximate_ranges) =
@@ -401,6 +415,24 @@ end
                     JS.byte_range(binding), approximate_ranges) === expected
                 return true
             end == 2
+        end
+    end
+
+    # A top-level loop in a notebook assigns to an existing global, unlike the expansions of
+    # the loop macros
+    @testset "loop macros keep the hard scope of their expansions" begin
+        for (code, kind) in (
+                ("for i in 1:2; │score│ = i; end", :global),
+                ("Threads.@threads for i in 1:2; │score│ = i; end", :local),
+                ("Threads.@threads :static for i in 1:2; │score│ = i; end", :local),
+                ("@simd for i in 1:2; │score│ = i; end", :local),
+                ("@sync Threads.@threads for i in 1:2; │score│ = i; end", :local))
+            clean_code, positions = JETLSCore.get_text_and_positions(code)
+            offset = JETLSCore.xy_to_offset(clean_code, first(positions), @__FILE__)
+            (; ctx3, binding) = JETLSCore.select_target_binding(
+                jlparse(clean_code), offset, notebook_module, Base.get_world_counter();
+                soft_scope = true)
+            @test JL.get_binding(ctx3, binding).kind === kind
         end
     end
 
