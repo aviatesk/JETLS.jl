@@ -863,8 +863,7 @@ Example:
 ```@diagnostics; codes = ["lowering/captured-boxed-variable"]
 function captured_variable()
     x = 1
-    f = () ->
-        println(x)
+    f = () -> println(x)
     x = 2  # `x` is reassigned after capture
     return f
 end
@@ -875,10 +874,8 @@ captured by closures and where else it is assigned:
 ```@diagnostics; codes = ["lowering/captured-boxed-variable"]
 function multi_capture()
     x = 1
-    f = () ->
-        println(x)
-    g = () ->
-        println(x + 1)
+    f = () -> println(x)
+    g = () -> println(x + 1)
     x = 2
     return f, g
 end
