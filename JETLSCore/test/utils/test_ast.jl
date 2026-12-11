@@ -531,23 +531,34 @@ end
             "B.Experimental.@opaque x -> x",
             "T.@test true")
         st0 = jlparse(code; rule=:statement)
-        transformed = JETLSCore.remove_macrocalls(new_style_macro_context, world, st0)
+        removed_macro_ranges = UnitRange{Int}[]
+        transformed = JETLSCore.remove_macrocalls(
+            new_style_macro_context, world, st0; removed_macro_ranges)
         @test JS.head(transformed) === :macrocall
+        @test isempty(removed_macro_ranges)
     end
 
-    let st0 = jlparse("@inline x"; rule=:statement)
-        transformed = JETLSCore.remove_macrocalls(same_named_macro_context, world, st0)
+    let code = "@inline x"
+        st0 = jlparse(code; rule=:statement)
+        removed_macro_ranges = UnitRange{Int}[]
+        transformed = JETLSCore.remove_macrocalls(
+            same_named_macro_context, world, st0; removed_macro_ranges)
         @test JS.head(transformed) === :block
+        @test [code[r] for r in removed_macro_ranges] == ["x"]
     end
 
-    let st0 = jlparse("""
+    let code = """
             ThreadsAlias.@spawn begin
                 B.@static if true
-                    x
+                    @custom x
                 end
             end
-            """; rule=:statement)
-        transformed = JETLSCore.remove_macrocalls(new_style_macro_context, world, st0; strip_static=true)
+            """
+        st0 = jlparse(code; rule=:statement)
+        removed_macro_ranges = UnitRange{Int}[]
+        transformed = JETLSCore.remove_macrocalls(
+            new_style_macro_context, world, st0; strip_static=true, removed_macro_ranges)
+        @test [code[r] for r in removed_macro_ranges] == ["x"]
         macrocalls = String[]
         JETLSCore.traverse(transformed) do node
             JS.head(node) === :macrocall || return nothing
@@ -560,14 +571,21 @@ end
     for (context_module, expected_macrocalls) in (
             (nested_same_named_macro_context, String[]),
             (nested_new_style_macro_context, ["@inline"]))
-        st0 = jlparse("""
+        code = """
             begin
                 module Inner
                     @inline f() = 1
                 end
             end
-            """; rule=:statement)
-        transformed = JETLSCore.remove_macrocalls(context_module, world, st0)
+            """
+        st0 = jlparse(code; rule=:statement)
+        removed_macro_ranges = UnitRange{Int}[]
+        transformed = JETLSCore.remove_macrocalls(context_module, world, st0; removed_macro_ranges)
+        if isempty(expected_macrocalls)
+            @test [code[r] for r in removed_macro_ranges] == [" f() = 1"]
+        else
+            @test isempty(removed_macro_ranges)
+        end
         macrocalls = String[]
         JETLSCore.traverse(transformed) do node
             JS.head(node) === :macrocall || return nothing

@@ -463,10 +463,13 @@ function get_binding_occurrences!(
         cache_result = BindingOccurrencesResult()
         result = compute_full_binding_occurrences(state, uri, fi, st0; lookup_func)
         if result !== nothing
-            for (binfo, occurrences) in result
+            (; binding_occurrences, approximate_ranges) = result
+            for (binfo, occurrences) in binding_occurrences
                 cached_set = get!(Set{CachedBindingOccurrence}, cache_result, BindingInfoKey(binfo))
                 for occurrence in occurrences
-                    push!(cached_set, CachedBindingOccurrence(occurrence))
+                    approximate = within_approximate_ranges(
+                        JS.byte_range(occurrence.tree), approximate_ranges)
+                    push!(cached_set, CachedBindingOccurrence(occurrence, approximate))
                 end
             end
         end
@@ -496,21 +499,19 @@ function compute_full_binding_occurrences(
         # by `collect_import_export_occurrences!` below (lowering doesn't surface them).
         # A statement that is *only* such a declaration has no other code, so skip lowering it.
         binding_occurrences = Dict{JL.BindingInfo,Set{BindingOccurrence}}()
+        approximate_ranges = UnitRange{Int}[]
     else
-        # Remove macros to preserve precise source locations. `strip_static=true` keeps
-        # every `@static` branch as a plain conditional, so identifiers used in the
-        # condition and in branches not taken on this platform are still collected —
-        # scope-aware, since each branch is resolved within its enclosing scope.
+        # Remove macros to preserve precise source locations.
         # TODO: This won't be necessary once JuliaLowering can preserve precise
         # source locations for old macro-expanded code.
-        st0′ = remove_macrocalls(context_module, world, st0; strip_static=true)
         res = try
-            jl_lower_for_scope_resolution(context_module, world, st0′; soft_scope)
+            jl_lower_macro_removed_for_scope_resolution(
+                context_module, world, st0; soft_scope)
         catch err
             is_user_lowering_error(err) || report_lowering_bug(err)
             return nothing
         end
-        (; ctx3, st3) = res
+        (; ctx3, st3, approximate_ranges) = res
         generated_resolutions = collect_generated_inert_resolutions(
             ctx3, st3, res.st0, world)
         occs = compute_binding_occurrences(ctx3, st3, res.st0, world;
@@ -525,7 +526,7 @@ function compute_full_binding_occurrences(
         binding_occurrences = occs
     end
     collect_import_export_occurrences!(binding_occurrences, st0, context_module)
-    return binding_occurrences
+    return (; binding_occurrences, approximate_ranges)
 end
 
 function collect_struct_inner_constructor_occurrences!(

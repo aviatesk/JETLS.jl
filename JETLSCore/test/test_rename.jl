@@ -1044,6 +1044,309 @@ end
     end
 end
 
+function change_annotation_server(;
+        document_changes::Bool = true, change_annotations::Bool = true
+    )
+    server = JETLSCore.Server()
+    server.state.init_params = InitializeParams(;
+        processId = getpid(), rootUri = nothing,
+        capabilities = ClientCapabilities(;
+            workspace = WorkspaceClientCapabilities(;
+                workspaceEdit = WorkspaceEditClientCapabilities(;
+                    documentChanges = document_changes,
+                    changeAnnotationSupport = change_annotations ?
+                        ChangeAnnotationsSupportOptions() : nothing))))
+    return server
+end
+
+annotated_lines(edits) =
+    sort!([edit.range.start.line for edit in edits if edit isa AnnotatedTextEdit])
+
+@testset "rename change annotations" begin
+    @testset "local targets" begin
+        for code in ("""
+                function f(│a│, x)
+                    @match x begin
+                        (│a│, _) => │a│
+                    end
+                    return │a│
+                end
+                """, """
+                function f(│a│, x)
+                    @match x begin
+                        Some(│a│) => │a│
+                        _ => 0
+                    end
+                    return │a│
+                end
+                """, """
+                function f(│a│, x)
+                    @match x begin
+                        Some(│a│) => │a│
+                    end
+                    return │a│
+                end
+                """)
+            let server = change_annotation_server()
+                (; positions, rename_binding) = local_rename_testcase(server, code, 8, @__MODULE__)
+                ranges = [Range(; start=positions[i], var"end"=positions[i+1]) for i in 1:2:8]
+                for (i, pos) in enumerate(positions)
+                    (; result, error) = rename_binding(pos, "b")
+                    @test result isa WorkspaceEdit && isnothing(error)
+                    edits = only(result.documentChanges).edits
+                    @test length(edits) == 4
+                    @test Set(edit.range for edit in edits) == Set(ranges)
+                    @test all(edit -> edit.newText == "b", edits)
+                    expected = i in 3:6 ? ranges : ranges[2:3]
+                    @test Set(edit.range for edit in edits if edit isa AnnotatedTextEdit) == Set(expected)
+                    annotation_id = JETLSCore.RENAME_IN_MACRO_ARGUMENTS_ANNOTATION_ID
+                    @test all(edit -> !(edit isa AnnotatedTextEdit) ||
+                        edit.annotationId == annotation_id, edits)
+                    @test result.changeAnnotations[annotation_id].needsConfirmation === true
+                end
+            end
+            for server in (JETLSCore.Server(),
+                    change_annotation_server(; change_annotations=false),
+                    change_annotation_server(; document_changes=false))
+                (; positions, rename_binding) = local_rename_testcase(server, code, 8, @__MODULE__)
+                for pos in positions[[1, 3]]
+                    (; result, error) = rename_binding(pos, "b")
+                    @test result isa WorkspaceEdit && isnothing(error)
+                    edits = isnothing(result.documentChanges) ?
+                        only(result.changes).second : only(result.documentChanges).edits
+                    @test length(edits) == 4
+                    @test all(edit -> edit isa TextEdit && edit.newText == "b", edits)
+                    @test isnothing(result.changeAnnotations)
+                end
+            end
+        end
+    end
+
+    @testset "global targets" begin
+        for pattern in ("(│a│, _)", "Some(│a│)")
+            code = """
+                │a│ = 1
+                function f(x)
+                    @match x begin
+                        $pattern => │a│
+                    end
+                    return │a│
+                end
+                """
+            let server = change_annotation_server()
+                (; positions, rename_binding) = global_rename_testcase(
+                    server, code, 8, @__MODULE__; register_file=true)
+                ranges = [Range(; start=positions[i], var"end"=positions[i+1]) for i in 1:2:8]
+                for (i, pos) in enumerate(positions)
+                    (; result, error) = rename_binding(pos, "b")
+                    @test result isa WorkspaceEdit && isnothing(error)
+                    edits = only(result.documentChanges).edits
+                    @test length(edits) == 4
+                    @test Set(edit.range for edit in edits) == Set(ranges)
+                    @test all(edit -> edit.newText == "b", edits)
+                    expected = i in 3:6 ? ranges : ranges[2:3]
+                    @test Set(edit.range for edit in edits if edit isa AnnotatedTextEdit) == Set(expected)
+                    annotation_id = JETLSCore.RENAME_IN_MACRO_ARGUMENTS_ANNOTATION_ID
+                    @test all(edit -> !(edit isa AnnotatedTextEdit) ||
+                        edit.annotationId == annotation_id, edits)
+                    @test result.changeAnnotations[annotation_id].needsConfirmation === true
+                end
+            end
+            for server in (JETLSCore.Server(),
+                    change_annotation_server(; change_annotations=false),
+                    change_annotation_server(; document_changes=false))
+                (; positions, rename_binding) = global_rename_testcase(
+                    server, code, 8, @__MODULE__; register_file=true)
+                for pos in positions[[1, 3]]
+                    (; result, error) = rename_binding(pos, "b")
+                    @test result isa WorkspaceEdit && isnothing(error)
+                    edits = isnothing(result.documentChanges) ?
+                        only(result.changes).second : only(result.documentChanges).edits
+                    @test length(edits) == 4
+                    @test all(edit -> edit isa TextEdit && edit.newText == "b", edits)
+                    @test isnothing(result.changeAnnotations)
+                end
+            end
+        end
+    end
+
+    @testset "generated argument targets" begin
+        let server = change_annotation_server(), code = """
+            @generated function f(│x│)
+                return :(@custom │x│)
+            end
+            """
+            (; positions, rename_binding) = local_rename_testcase(server, code, 4, @__MODULE__)
+            ranges = [Range(; start=positions[i], var"end"=positions[i+1]) for i in 1:2:4]
+            for (i, pos) in enumerate(positions)
+                (; result, error) = rename_binding(pos, "y")
+                @test result isa WorkspaceEdit && isnothing(error)
+                edits = only(result.documentChanges).edits
+                @test length(edits) == 2
+                @test Set(edit.range for edit in edits) == Set(ranges)
+                @test all(edit -> edit.newText == "y", edits)
+                expected = i in 3:4 ? ranges : ranges[2:2]
+                @test Set(edit.range for edit in edits if edit isa AnnotatedTextEdit) == Set(expected)
+                annotation_id = JETLSCore.RENAME_IN_MACRO_ARGUMENTS_ANNOTATION_ID
+                @test all(edit -> !(edit isa AnnotatedTextEdit) ||
+                    edit.annotationId == annotation_id, edits)
+                @test result.changeAnnotations[annotation_id].needsConfirmation === true
+            end
+        end
+    end
+
+    @testset "inner constructor targets" begin
+        let server = change_annotation_server(), code = """
+            struct │Foo│
+                @custom │Foo│() = new()
+            end
+            │Foo│()
+            """
+            (; positions, rename_binding) = global_rename_testcase(
+                server, code, 6, @__MODULE__; register_file=true)
+            ranges = [Range(; start=positions[i], var"end"=positions[i+1]) for i in 1:2:6]
+            for (i, pos) in enumerate(positions)
+                (; result, error) = rename_binding(pos, "Bar")
+                @test result isa WorkspaceEdit && isnothing(error)
+                edits = only(result.documentChanges).edits
+                @test length(edits) == 3
+                @test Set(edit.range for edit in edits) == Set(ranges)
+                @test all(edit -> edit.newText == "Bar", edits)
+                expected = i in 3:4 ? ranges : ranges[2:2]
+                @test Set(edit.range for edit in edits if edit isa AnnotatedTextEdit) == Set(expected)
+                annotation_id = JETLSCore.RENAME_IN_MACRO_ARGUMENTS_ANNOTATION_ID
+                @test all(edit -> !(edit isa AnnotatedTextEdit) ||
+                    edit.annotationId == annotation_id, edits)
+                @test result.changeAnnotations[annotation_id].needsConfirmation === true
+            end
+        end
+    end
+
+    @testset "global edits across files" begin
+        server = change_annotation_server()
+        context_module = @__MODULE__
+        fi, positions, furi = rename_testcase("""
+            @match x begin
+                Some(│a) => a
+            end
+            """, 1; server, context_module)
+        other_fi, _, other_uri = rename_testcase("a = 1\nf() = a\n", 0; server, context_module)
+        selected = JETLSCore.select_target_binding(JETLSCore.build_syntax_tree(fi),
+            JETLSCore.xy_to_offset(fi, only(positions)), context_module, Base.get_world_counter())
+        @test selected !== nothing
+        (; ctx3, binding, approximate_ranges) = selected
+        @test JETLSCore.within_approximate_ranges(JS.byte_range(binding), approximate_ranges)
+        binfo = JL.get_binding(ctx3, binding)
+        for target_is_approximate in (false, true)
+            changes = TextDocumentEdit[]
+            approximate_edits = Set{Tuple{URI,TextEdit}}()
+            @test JETLSCore.collect_global_rename_edits!(
+                changes, approximate_edits, server, Set([furi, other_uri]), binfo, "b",
+                JETLSCore.DUMMY_CANCEL_FLAG, nothing; target_is_approximate)
+            @test Set(change.textDocument.uri for change in changes) == Set([furi, other_uri])
+            for change in changes
+                @test length(change.edits) == 2
+                @test all(edit -> edit.newText == "b", change.edits)
+                if target_is_approximate || change.textDocument.uri == furi
+                    @test all(edit -> edit isa AnnotatedTextEdit, change.edits)
+                else
+                    @test all(edit -> edit isa TextEdit, change.edits)
+                end
+            end
+            @test length(approximate_edits) == (target_is_approximate ? 4 : 2)
+            JETLSCore.check_syntax_tree0(fi)
+            JETLSCore.check_syntax_tree0(other_fi)
+        end
+    end
+
+    @testset "no approximate occurrences" begin
+        for prefix in ("", "@inline ")
+            let server = change_annotation_server(), code = "$(prefix)f(│a│) = │a│\n"
+                (; positions, rename_binding) = local_rename_testcase(server, code, 4, @__MODULE__)
+                for pos in positions
+                    (; result, error) = rename_binding(pos, "b")
+                    @test result isa WorkspaceEdit && isnothing(error)
+                    edits = only(result.documentChanges).edits
+                    @test length(edits) == 2
+                    @test all(edit -> edit isa TextEdit && edit.newText == "b", edits)
+                    @test isnothing(result.changeAnnotations)
+                end
+            end
+            let server = change_annotation_server(), code = "$(prefix)│f│(x) = x\ng() = │f│(1)\n"
+                (; positions, rename_binding) = global_rename_testcase(
+                    server, code, 4, @__MODULE__; register_file=true)
+                for pos in positions
+                    (; result, error) = rename_binding(pos, "h")
+                    @test result isa WorkspaceEdit && isnothing(error)
+                    edits = only(result.documentChanges).edits
+                    @test length(edits) == 2
+                    @test all(edit -> edit isa TextEdit && edit.newText == "h", edits)
+                    @test isnothing(result.changeAnnotations)
+                end
+            end
+        end
+        # The arguments of the `@atomic` macros are ordinary code
+        let server = change_annotation_server(), code = """
+            function f(│a│, x)
+                @atomic x.count += │a│
+            end
+            """
+            (; positions, rename_binding) = local_rename_testcase(server, code, 4, @__MODULE__)
+            for pos in positions
+                (; result, error) = rename_binding(pos, "b")
+                @test result isa WorkspaceEdit && isnothing(error)
+                edits = only(result.documentChanges).edits
+                @test length(edits) == 2
+                @test all(edit -> edit isa TextEdit && edit.newText == "b", edits)
+                @test isnothing(result.changeAnnotations)
+            end
+        end
+        let server = change_annotation_server(), code = """
+            │counter│ = Ref(0)
+            f(x) = @atomicreplace │counter│.x x => 1
+            """
+            (; positions, rename_binding) = global_rename_testcase(
+                server, code, 4, @__MODULE__; register_file=true)
+            for pos in positions
+                (; result, error) = rename_binding(pos, "c")
+                @test result isa WorkspaceEdit && isnothing(error)
+                edits = only(result.documentChanges).edits
+                @test length(edits) == 2
+                @test all(edit -> edit isa TextEdit && edit.newText == "c", edits)
+                @test isnothing(result.changeAnnotations)
+            end
+        end
+    end
+
+    let code = """
+        │wrappedstream(text) = text
+        plain(text) = wrappedstream(text)
+        @trigger '*' ->
+        function italic(text)
+            wrappedstream(text)
+        end
+        """
+        let server = change_annotation_server()
+            (; positions, rename_binding) = global_rename_testcase(
+                server, code, 1, @__MODULE__; register_file=true)
+            (; result, error) = rename_binding(only(positions), "wrapped_stream")
+            @test result isa WorkspaceEdit && isnothing(error)
+            edits = only(result.documentChanges).edits
+            @test length(edits) == 3
+            @test annotated_lines(edits) == [4]
+            @test haskey(result.changeAnnotations, JETLSCore.RENAME_IN_MACRO_ARGUMENTS_ANNOTATION_ID)
+        end
+        let server = JETLSCore.Server()
+            (; positions, rename_binding) = global_rename_testcase(
+                server, code, 1, @__MODULE__; register_file=true)
+            (; result, error) = rename_binding(only(positions), "wrapped_stream")
+            @test result isa WorkspaceEdit && isnothing(error)
+            @test length(only(result.changes).second) == 3
+            @test isnothing(result.changeAnnotations)
+        end
+    end
+end
+
 @testset "file_rename_preparation" begin
     state = JETLSCore.ServerState()
     mktempdir() do dir

@@ -56,17 +56,6 @@ match_type = "literal"
 severity = "hint"
 path = "MarkdownSource/src/**/*.jl"
 
-# TODO [JETLS]
-# Names used only in functions wrapped as `@trigger 'c' -> function ... end` are
-# reported as unused: occurrence analysis strips the macrocall, and `'c' -> ...`
-# fails to lower on its own.
-[[diagnostic.patterns]]
-pattern = "Unused import `(record_link!|substream|wrappedstream)`"
-match_by = "message"
-match_type = "regex"
-severity = "off"
-path = "MarkdownSource/src/MarkdownSource.jl"
-
 # TOML tables hold values of any TOML type in `Dict{String,Any}`, as `TOML.parse` returns
 # them. The parser forked from `Base.TOML` tracks the tables it builds by identity in
 # `IdSet`s, and `Document` holds the parsed tables as they are.
