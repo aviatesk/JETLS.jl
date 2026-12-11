@@ -249,8 +249,6 @@ function Base.show(io::IO, uri::URI)
     return nothing
 end
 
-macro uri_str(s::AbstractString) URI(s) end
-
 include("uri-helpers.jl")
 
 end
