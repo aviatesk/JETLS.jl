@@ -1406,10 +1406,14 @@ function add_discarded_read!(ignored_reads::Set{SyntaxTree}, st::SyntaxTree)
     end
 end
 
-# The read of the function that the definition statement `block` evaluates to, if it is one.
+# The read of the function that the definition statement `block` evaluates to, if it is one,
+# or that it assigns, as in `cb = () -> ...`.
 function definition_value(block::SyntaxTree)
     JS.numchildren(block) >= 2 || return nothing
     value = block[end]
+    if JS.head(value) == :(=) && JS.numchildren(value) == 2
+        value = value[2]
+    end
     if JS.head(value) == :removable && JS.numchildren(value) >= 1
         value = value[1]
     end

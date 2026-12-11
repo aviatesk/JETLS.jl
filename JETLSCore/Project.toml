@@ -1,10 +1,10 @@
 name = "JETLSCore"
 uuid = "d3d7b685-bb06-4d0a-88d8-0ccf75a29734"
 version = "0.1.0"
-BaseSyntax = "avi/base-syntax-2026-12-07"
+BaseSyntax = "avi/base-syntax-2026-12-11"
 JET = "avi/JET-JETLS-head-2026-12-08"
-JuliaLowering = "avi/base-syntax-2026-12-07"
-JuliaSyntax = "avi/base-syntax-2026-12-07"
+JuliaLowering = "avi/base-syntax-2026-12-11"
+JuliaSyntax = "avi/base-syntax-2026-12-11"
 authors = ["Shuhei Kadowaki <aviatesk@gmail.com>"]
 
 [workspace]
@@ -32,11 +32,11 @@ Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 TestRunner = "4efbe77e-ddf3-4ce7-be91-16409ca9e85f"
 
 [sources]
-BaseSyntax = {rev = "9ce25db04c", subdir = "BaseSyntax", url = "https://github.com/JuliaLang/julia"}
+BaseSyntax = {rev = "dc1135e1b3", subdir = "BaseSyntax", url = "https://github.com/JuliaLang/julia"}
 Compiler = {path = "../Compiler"}
 JET = {rev = "8ab39de757", url = "https://github.com/aviatesk/JET.jl"}
-JuliaLowering = {rev = "9ce25db04c", subdir = "JuliaLowering", url = "https://github.com/JuliaLang/julia"}
-JuliaSyntax = {rev = "9ce25db04c", subdir = "JuliaSyntax", url = "https://github.com/JuliaLang/julia"}
+JuliaLowering = {rev = "dc1135e1b3", subdir = "JuliaLowering", url = "https://github.com/JuliaLang/julia"}
+JuliaSyntax = {rev = "dc1135e1b3", subdir = "JuliaSyntax", url = "https://github.com/JuliaLang/julia"}
 LSP = {path = "../LSP"}
 TOMLSource = {path = "../TOMLSource"}
 TestRunner = {path = "../TestRunner"}

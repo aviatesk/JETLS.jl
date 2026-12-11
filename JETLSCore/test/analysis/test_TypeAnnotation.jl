@@ -1320,6 +1320,75 @@ end
         end
     end
 
+    @testset "assigned call returns its result type, not the assignment's" begin
+        let code = """X = parse(Int, "10"; base = 10)"""
+            _, ctx = type_annotate(code)
+            typ = widenconst(get_type_for_range(
+                ctx, range_of(code, """parse(Int, "10"; base = 10)""")))
+            @test typ === Int
+        end
+        let code = """
+            let s = "10"
+                y::Float64 = parse(Int, s; base = 10)
+            end
+            """
+            _, ctx = type_annotate(code)
+            typ = widenconst(get_type_for_range(
+                ctx, range_of(code, "parse(Int, s; base = 10)")))
+            @test typ === Int
+        end
+    end
+
+    @testset "last expression of an assigned block keeps its own type" begin
+        let code = """
+            let a = 1
+                y::Float64 = begin
+                    println(a)
+                    a
+                end
+            end
+            """
+            _, ctx = type_annotate(code)
+            @test widenconst(get_type_for_range(ctx, findlast("a", code))) === Int
+        end
+        let code = """
+            let c = rand(Bool)
+                y::Float64 = begin
+                    println(c)
+                    c ? 1 : 2
+                end
+            end
+            """
+            _, ctx = type_annotate(code)
+            @test widenconst(get_type_for_range(ctx, range_of(code, "c ? 1 : 2"))) === Int
+        end
+    end
+
+    @testset "reassigned argument keeps its type" begin
+        let code = """
+            function f(x::Int)
+                x += 1
+                x
+            end
+            """
+            _, ctx = type_annotate(code)
+            @test widenconst(get_type_for_range(ctx, range_of(code, "x"))) === Int
+        end
+    end
+
+    @testset "branch value assigned to a merge slot keeps its type" begin
+        let code = """
+            function f(c::Bool)
+                mode = c ? :sum : :prod
+                mode
+            end
+            """
+            _, ctx = type_annotate(code)
+            rng = let r = range_of(code, ":sum"); (first(r)+1):last(r) end
+            @test get_type_for_range(ctx, rng) === Core.Const(:sum)
+        end
+    end
+
     # `(; a, b)` / `(a = x, b = y)` should surface the user-visible
     # `@NamedTuple{…}` value, not widen with the kwargs-constructor scaffolding
     # that lowering plants at the same byte range.
@@ -1369,6 +1438,23 @@ end
             _, ctx = type_annotate(code)
             @test widenconst(get_type_for_range(
                 ctx, range_of(code, "@something x return false"))) === Int
+        end
+        let code = """
+            let x = Union{Int,Nothing}[1, nothing][1]
+                y::Float64 = @something x 1
+            end
+            """
+            _, ctx = type_annotate(code)
+            @test widenconst(get_type_for_range(ctx, range_of(code, "@something x 1"))) === Int
+        end
+        let code = """
+            let dst = zeros(3), src = ones(2)
+                @views dst[1:2] = src
+            end
+            """
+            _, ctx = type_annotate(code)
+            @test widenconst(get_type_for_range(
+                ctx, range_of(code, "@views dst[1:2] = src"))) === Vector{Float64}
         end
     end
 
@@ -2000,6 +2086,32 @@ end
             _, ctx = type_annotate(code)
             @test widenconst(get_type_for_range(ctx, range_of(code, "x = 10"))) === Int
         end
+        let code = """
+            function f(s::String)
+                a, b = let
+                    x = parse(Int, s; base = 16)
+                    (x, x)
+                end
+                a + b
+            end
+            """
+            _, ctx = type_annotate(code)
+            rng = range_of(code, "parse(Int, s; base = 16)")
+            @test widenconst(get_type_for_range(ctx, rng)) === Int
+            @test only(get_matches_for_range(ctx, rng)).method.name === :parse
+        end
+        let code = """
+            function f(out::Vector{Bool}, bounds::Vector{@NamedTuple{lo::Int,hi::Int}}, x::Int)
+                out[findfirst(bounds) do b
+                    (; lo, hi) = b
+                    lo <= x <= hi
+                end] = true
+            end
+            """
+            _, ctx = type_annotate(code)
+            rng = let r = range_of(code, ") = b"); last(r):last(r) end
+            @test widenconst(get_type_for_range(ctx, rng)) === @NamedTuple{lo::Int, hi::Int}
+        end
     end
 
     # `(; a, b) = nt` — RHS query should surface the NamedTuple value, and
@@ -2298,6 +2410,38 @@ end
         let code = "undefined_function_for_test(99; kw1=10, kw2=20)"
             _, ctx = type_annotate(code)
             @test get_matches_for_range(ctx, range_of(code, code)) === nothing
+        end
+    end
+
+    @testset "assigned call exposes its own dispatch" begin
+        let code = """X = parse(Int, "10"; base = 10)"""
+            _, ctx = type_annotate(code)
+            ms = get_matches_for_range(ctx, range_of(code, """parse(Int, "10"; base = 10)"""))
+            @test ms isa Vector{Core.MethodMatch}
+            @test only(ms).method.name === :parse
+        end
+        let code = """
+            let s = "10"
+                y::Float64 = parse(Int, s; base = 10)
+            end
+            """
+            _, ctx = type_annotate(code)
+            ms = get_matches_for_range(ctx, range_of(code, "parse(Int, s; base = 10)"))
+            @test ms isa Vector{Core.MethodMatch}
+            @test only(ms).method.name === :parse
+        end
+    end
+
+    @testset "destructured indexed target exposes `setindex!`" begin
+        let code = """
+            function f(s::Vector{Float64}, c::Vector{Float64}, x::Float64)
+                s[1], c[1] = sincos(x)
+            end
+            """
+            _, ctx = type_annotate(code)
+            ms = get_matches_for_range(ctx, range_of(code, "s[1]"))
+            @test ms isa Vector{Core.MethodMatch}
+            @test all(m -> m.method.name === :setindex!, ms)
         end
     end
 end

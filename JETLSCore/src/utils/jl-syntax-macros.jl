@@ -1147,7 +1147,7 @@ end
 # Base lets a failing conversion (e.g. `@info "msg" "a\0b"`) propagate out of expansion;
 # we recover per the macro issue contract.
 function _logmsg_key(ex::SyntaxTree, name::AbstractString)
-    expr = JL.est_to_expr(ex)
+    expr = BS.syntax_to_expr(ex, nothing)
     return try
         Symbol(expr)
     catch err
