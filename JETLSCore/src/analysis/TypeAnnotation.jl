@@ -182,12 +182,12 @@ const OCArgtypeTable = Dict{OCArgtypeKey,Vector{Any}}
 struct SyntheticFilter
     bindings::JL.Bindings
     destructure_ranges::Vector{UnitRange{Int}}
-    user_assignment_ranges::Set{UnitRange{Int}}
+    user_assignment_lhs_ranges::Set{UnitRange{Int}}
 end
 
 function SyntheticFilter(st0::SyntaxTree, bindings::JL.Bindings)
-    destructure_ranges, user_assignment_ranges = collect_assignment_ranges(st0)
-    return SyntheticFilter(bindings, destructure_ranges, user_assignment_ranges)
+    destructure_ranges, user_assignment_lhs_ranges = collect_assignment_ranges(st0)
+    return SyntheticFilter(bindings, destructure_ranges, user_assignment_lhs_ranges)
 end
 
 const MethodBodyRangeIndex = Dict{UnitRange{Int},UnitRange{Int}}
@@ -757,35 +757,39 @@ end
 # Classify every surface `:(=)`:
 # - `:tuple` LHS → destructure trigger (catches `(a, b) = rhs`,
 #   `(; a, b) = rhs`, and the `:(=)` iter-spec of `for (a, b) in iter`)
-# - any other LHS → user-written simple assignment, recorded so it isn't
-#   misfiltered when it appears inside a destructure RHS.
+# - a variable LHS → user-written simple assignment, whose variable is recorded so it
+#   isn't misfiltered when it appears inside a destructure RHS.
 function collect_assignment_ranges(st0::SyntaxTree)
     destructure = UnitRange{Int}[]
-    user_simple = Set{UnitRange{Int}}()
+    user_simple_lhs = Set{UnitRange{Int}}()
     traverse(st0) do st::SyntaxTree
-        JS.head(st) === :(=) || return nothing
-        rng = JS.byte_range(st)
-        if JS.numchildren(st) >= 1 && JS.head(st[1]) === :tuple
-            push!(destructure, rng)
-        else
-            push!(user_simple, rng)
+        JS.head(st) === :(=) && JS.numchildren(st) >= 1 || return nothing
+        lhs = st[1]
+        if JS.head(lhs) === :tuple
+            push!(destructure, JS.byte_range(st))
+            return nothing
         end
+        if JS.head(lhs) === :(::) && JS.numchildren(lhs) == 2
+            lhs = lhs[1]
+        end
+        JS.head(lhs) === :identifier && push!(user_simple_lhs, JS.byte_range(lhs))
         return nothing
     end
-    return destructure, user_simple
+    return destructure, user_simple_lhs
 end
 
-# Skip lowered `:(=)`s that match a user-written simple `:(=)` exactly —
+# Skip lowered `:(=)`s that assign the LHS of a user-written simple `:(=)` —
 # `(a, b) = (x = 10; (x, x+1))` puts the inner `x = 10` inside the
-# destructure's byte range, where containment alone would misflag it.
+# destructure's byte range, where containment alone would misflag it. The LHS
+# is matched rather than the whole assignment, since lowering locates
+# `x = f(y; k = v)` at its RHS.
 function is_synthetic_destructure_stmt(filter::SyntheticFilter, stmttree::SyntaxTree)
     JS.head(stmttree) === :(=) || return false
     rng = JS.byte_range(stmttree)
-    rng in filter.user_assignment_ranges && return false
-    for r in filter.destructure_ranges
-        first(rng) >= first(r) && last(rng) <= last(r) && return true
-    end
-    return false
+    any(r -> first(rng) >= first(r) && last(rng) <= last(r), filter.destructure_ranges) ||
+        return false
+    JS.numchildren(stmttree) >= 1 || return true
+    return !(JS.byte_range(stmttree[1]) in filter.user_assignment_lhs_ranges)
 end
 
 # JL inserts synthetic nodes (`Base.X` / `Core.X` call-head refs for
@@ -1605,7 +1609,7 @@ function collect_provenance_indexes(inferred_tree::SyntaxTree, annotations::Tree
             end
             typ = get(annotations.types, st, nothing)
             if (JS.head(st) === :call && typ !== nothing &&
-                JS.head(prov) === :macrocall)
+                JS.head(prov) === :macrocall && !is_from_assignment_at_rhs(st))
                 push!(get!(Vector{Any}, macrocall_types, JS.byte_range(prov)), typ)
             end
         end
@@ -1939,10 +1943,27 @@ function type_for_call(ctx::InferredTreeContext, rng::UnitRange{<:Integer})
     typ = nothing
     for st in get(ctx.by_byte_range, rng, ())
         JS.head(st) === :call || continue
+        is_from_assignment_at_rhs(st) && continue
         ntyp = @something get(ctx.annotations.types, st, nothing) continue
         typ = ntyp
     end
     return typ
+end
+
+# Lowering locates an assignment whose right-hand side desugars to a block, as in
+# `X = Int[(1, 2)...]` or `y::Float64 = begin ...; a end`, at the last expression of the
+# block. The nodes lowered from the assignment (the assignment itself, `setglobal!`, and
+# the `isa` and `convert` of a typed local) share the byte range of that expression, and
+# their provenance goes through an `:(=)` located apart from its LHS.
+function is_from_assignment_at_rhs(st::SyntaxTree)
+    for s in BS.provenance(st)
+        JS.head(s) === :(=) && JS.numchildren(s) >= 1 || continue
+        lhs = s[1]
+        if JS.last_byte(lhs) < JS.first_byte(s) || JS.first_byte(lhs) > JS.last_byte(s)
+            return true
+        end
+    end
+    return false
 end
 
 # `T[expr for v in iter]` lowers to an inlined "allocate-then-fill" loop:
@@ -1986,6 +2007,7 @@ function type_for_branching(ctx::InferredTreeContext, rng::UnitRange{<:Integer})
     typ = nothing
     # (1) equality match — any lowered kind, including merge-slot `:(=)`.
     for st in get(ctx.by_byte_range, rng, ())
+        is_from_assignment_at_rhs(st) && continue
         ntyp = @something get(ctx.annotations.types, st, nothing) continue
         typ = typ === nothing ? ntyp : CC.tmerge(ntyp, typ)
     end
@@ -2098,6 +2120,7 @@ function tmerge_at_range(ctx::InferredTreeContext, rng::UnitRange{<:Integer})
         # (`Const(Any)` etc.) must not leak into surface queries.
         JS.head(st) === :core && continue
         has_binding_slot && JS.head(st) === :symbol && continue
+        is_from_assignment_at_rhs(st) && continue
         ntyp = @something get(ctx.annotations.types, st, nothing) continue
         if is_oc_site && get(ctx.oc_body_scope, st, nothing) !== rng
             continue
@@ -2136,7 +2159,8 @@ lookup hit a non-method-dispatch `CallInfo` (`InvokeCallInfo`, `OpaqueClosureCal
 
 Mirrors [`get_type_for_range`](@ref)'s "last `:call` wins" semantics for
 call-shaped surface kinds: only the last `:call` at `rng` (the user-visible call —
-kwcall scaffolding `:call`s share the byte range and precede it in preorder) is
+kwcall scaffolding `:call`s share the byte range and precede it in preorder, and
+the `:call`s storing the value of an assignment follow it but are skipped) is
 consulted, so when its callee is unresolved this returns `nothing` rather than
 leaking the scaffolding's matches.
 
@@ -2146,6 +2170,7 @@ function get_matches_for_range(ctx::InferredTreeContext, rng::UnitRange{<:Intege
     last_call = nothing
     for st in get(ctx.by_byte_range, rng, ())
         JS.head(st) === :call || continue
+        is_from_assignment_at_rhs(st) && continue
         last_call = st
     end
     last_call === nothing && return nothing
