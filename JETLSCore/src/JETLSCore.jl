@@ -127,6 +127,11 @@ include("utils/general.jl")
 
 include("types.jl")
 
+@static if isdefinedglobal(Base, :MacroContext) && BS.MacroContext === Base.MacroContext
+    error("`BS.MacroContext` is `Base.MacroContext`, so the macro stubs would replace " *
+          "the macros of Julia's own lowering in this process")
+end
+
 include("utils/jl-syntax-macros.jl")
 include("utils/string.jl")
 include("utils/path.jl")
