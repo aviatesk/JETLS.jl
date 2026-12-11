@@ -1372,14 +1372,13 @@ logging_resolve(code::AbstractString) = jlresolve(logging_module, code)
     @testset "validation" begin
         # Zero-arg form for each macro: report via sink, recover with `nothing`.
         for name in ("@debug", "@info", "@warn", "@error")
-            let diags = collect_macro_diagnostics() do
-                    logging_expand(name)
-                end
-                @test length(diags) == 1
-                d = only(diags)
-                @test d.severity == JETLSCore.LSP.DiagnosticSeverity.Error
-                @test occursin("`$name` requires at least one argument", d.msg)
+            diags = collect_macro_diagnostics() do
+                logging_expand(name)
             end
+            @test length(diags) == 1
+            d = only(diags)
+            @test d.severity == JETLSCore.LSP.DiagnosticSeverity.Error
+            @test occursin("`$name` requires at least one argument", d.msg)
         end
 
         # Duplicate keys are flagged via the sink at expansion time; without this,
@@ -1395,14 +1394,13 @@ logging_resolve(code::AbstractString) = jlresolve(logging_module, code)
                                 ("$name \"msg\" x=1 x", "x"),
                                 ("$name \"msg\" \"x\" x", "x"),
                                 ("$name \"msg\" a+b a + b", "a + b"))
-                let diags = collect_macro_diagnostics() do
-                        logging_expand(code)
-                    end
-                    @test length(diags) == 1
-                    d = only(diags)
-                    @test d.severity == JETLSCore.LSP.DiagnosticSeverity.Error
-                    @test occursin("key `$key` provided more than once", d.msg)
+                diags = collect_macro_diagnostics() do
+                    logging_expand(code)
                 end
+                @test length(diags) == 1
+                d = only(diags)
+                @test d.severity == JETLSCore.LSP.DiagnosticSeverity.Error
+                @test occursin("key `$key` provided more than once", d.msg)
             end
 
             # Accepted by Base: the message is not a key-value pair, splats are
@@ -1411,23 +1409,21 @@ logging_resolve(code::AbstractString) = jlresolve(logging_module, code)
                          "$name \"msg\" xs... xs...",
                          "$name \"msg\" :x x",
                          "$name \"msg\" _module=a _module")
-                let diags = collect_macro_diagnostics() do
-                        logging_expand(code)
-                    end
-                    @test isempty(diags)
+                diags = collect_macro_diagnostics() do
+                    logging_expand(code)
                 end
+                @test isempty(diags)
             end
 
             # Base's `Symbol(ex)` key conversion throws for keys containing `\0`.
             for code in ("$name \"msg\" \"a\\0b\"", "$name \"msg\" '\\0'", "$name \"msg\" \"\\0\"=1")
-                let diags = collect_macro_diagnostics() do
-                        logging_expand(code)
-                    end
-                    @test length(diags) == 1
-                    d = only(diags)
-                    @test d.severity == JETLSCore.LSP.DiagnosticSeverity.Error
-                    @test occursin("Symbol name may not contain \\0", d.msg)
+                diags = collect_macro_diagnostics() do
+                    logging_expand(code)
                 end
+                @test length(diags) == 1
+                d = only(diags)
+                @test d.severity == JETLSCore.LSP.DiagnosticSeverity.Error
+                @test occursin("Symbol name may not contain \\0", d.msg)
             end
 
             # Base lets the last metadata override win.
@@ -1449,14 +1445,13 @@ logging_resolve(code::AbstractString) = jlresolve(logging_module, code)
         # *key* `ppp`, on the other hand, is a metadata symbol — it must not
         # reach scope resolution.
         for name in ("@debug", "@info", "@warn", "@error")
-            let res = logging_resolve("$name \"msg: \$xxx\" yyy ppp=fff(qqq) eee...")
-                assert_binding_provenance(res, :global, "xxx")
-                assert_binding_provenance(res, :global, "yyy")
-                assert_binding_provenance(res, :global, "fff")
-                assert_binding_provenance(res, :global, "qqq")
-                assert_binding_provenance(res, :global, "eee")
-                assert_no_binding(res, :global, "ppp")
-            end
+            res = logging_resolve("$name \"msg: \$xxx\" yyy ppp=fff(qqq) eee...")
+            assert_binding_provenance(res, :global, "xxx")
+            assert_binding_provenance(res, :global, "yyy")
+            assert_binding_provenance(res, :global, "fff")
+            assert_binding_provenance(res, :global, "qqq")
+            assert_binding_provenance(res, :global, "eee")
+            assert_no_binding(res, :global, "ppp")
         end
     end
 end
@@ -1465,37 +1460,34 @@ end
     @testset "macro expansion" begin
         # Both `level` and `message` flow through a `block`; the trailing
         # `nothing::value` matches the macro's return contract.
-        let st1 = logging_expand("@logmsg lvl \"msg\" xxx yyy=zzz")
-            @test JS.head(st1) === :block
-            @test JS.head(st1[end]) === :value
-        end
+        st1 = logging_expand("@logmsg lvl \"msg\" xxx yyy=zzz")
+        @test JS.head(st1) === :block
+        @test JS.head(st1[end]) === :value
     end
 
     @testset "validation" begin
         # 0 and 1 arg both fall through to the variadic fallback, since
         # `@logmsg` requires both a `level` and a `message`.
         for code in ("@logmsg", "@logmsg lvl")
-            let diags = collect_macro_diagnostics() do
-                    logging_expand(code)
-                end
-                @test length(diags) == 1
-                d = only(diags)
-                @test d.severity == JETLSCore.LSP.DiagnosticSeverity.Error
-                @test occursin("`@logmsg` requires at least two arguments", d.msg)
+            diags = collect_macro_diagnostics() do
+                logging_expand(code)
             end
+            @test length(diags) == 1
+            d = only(diags)
+            @test d.severity == JETLSCore.LSP.DiagnosticSeverity.Error
+            @test occursin("`@logmsg` requires at least two arguments", d.msg)
         end
 
         # Duplicate keys are flagged the same way as for the level-implicit
         # logging macros: Error severity via sink, expansion still completes.
         for code in ("@logmsg lvl \"msg\" foo=1 foo=2", "@logmsg lvl \"msg\" foo foo")
-            let diags = collect_macro_diagnostics() do
-                    logging_expand(code)
-                end
-                @test length(diags) == 1
-                d = only(diags)
-                @test d.severity == JETLSCore.LSP.DiagnosticSeverity.Error
-                @test occursin("key `foo` provided more than once", d.msg)
+            diags = collect_macro_diagnostics() do
+                logging_expand(code)
             end
+            @test length(diags) == 1
+            d = only(diags)
+            @test d.severity == JETLSCore.LSP.DiagnosticSeverity.Error
+            @test occursin("key `foo` provided more than once", d.msg)
         end
 
         # Neither the level nor the message is a key-value pair.
@@ -1512,12 +1504,11 @@ end
         # a custom `LogLevel` constant whose definition site we want to track.
         # The kwarg key `yyy` is a metadata symbol and must not surface as a
         # binding.
-        let res = logging_resolve("@logmsg lvl \"msg: \$xxx\" yyy=zzz")
-            assert_binding_provenance(res, :global, "lvl")
-            assert_binding_provenance(res, :global, "xxx")
-            assert_binding_provenance(res, :global, "zzz")
-            assert_no_binding(res, :global, "yyy")
-        end
+        res = logging_resolve("@logmsg lvl \"msg: \$xxx\" yyy=zzz")
+        assert_binding_provenance(res, :global, "lvl")
+        assert_binding_provenance(res, :global, "xxx")
+        assert_binding_provenance(res, :global, "zzz")
+        assert_no_binding(res, :global, "yyy")
     end
 end
 
