@@ -106,13 +106,3 @@ function local_document_highlights!(
     end
     return highlights′
 end
-
-# used by tests
-function document_highlights(fi::FileInfo, pos::Position)
-    state = ServerState()
-    uri = filepath2uri(fi.filename)
-    store!(state.file_cache) do cache
-        Base.PersistentDict(cache, uri => fi), nothing
-    end
-    return document_highlights!(DocumentHighlight[], state, uri, fi, pos)
-end

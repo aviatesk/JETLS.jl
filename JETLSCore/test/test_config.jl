@@ -4,13 +4,15 @@ using Test
 using HierarchicalTestSets
 using JETLSCore: JETLSCore
 
+get_default_config(path::Symbol...) = JETLSCore.getobjpath(JETLSCore.DEFAULT_CONFIG, path...)
+
 @testset HierarchicalTestSet "Configuration utilities" begin
-    @testset "`get_default_config`" begin
-        @test JETLSCore.get_default_config(:testrunner, :env) == Dict{String,String}()
-        @test JETLSCore.get_default_config(:testrunner, :julia_args) == String[]
-        @test JETLSCore.get_default_config(:formatter) == "Runic"
-        @test_throws FieldError JETLSCore.get_default_config(:nonexistent)
-        @test_throws FieldError JETLSCore.get_default_config(:full_analysis, :nonexistent)
+    @testset "default configuration" begin
+        @test get_default_config(:testrunner, :env) == Dict{String,String}()
+        @test get_default_config(:testrunner, :julia_args) == String[]
+        @test get_default_config(:formatter) == "Runic"
+        @test_throws FieldError get_default_config(:nonexistent)
+        @test_throws FieldError get_default_config(:full_analysis, :nonexistent)
     end
 
     @testset "`merge_settings`" begin
@@ -647,7 +649,7 @@ end
 end
 
 @testset "`full_analysis.auto_instantiate` values" begin
-    @test JETLSCore.get_default_config(:full_analysis, :auto_instantiate) ===
+    @test get_default_config(:full_analysis, :auto_instantiate) ===
         (JETLSCore.JETLS_TEST_MODE ? JETLSCore.AUTO_INSTANTIATE_ALWAYS : JETLSCore.AUTO_INSTANTIATE_PROMPT)
     parse_auto_instantiate(value) = JETLSCore.parse_config_from_dict(JETLSCore.JETLSConfig, Dict{String,Any}(
         "full_analysis" => Dict{String,Any}("auto_instantiate" => value)))
@@ -686,7 +688,7 @@ end
 @testset HierarchicalTestSet "`full_analysis.concretization_timeout`" begin
     @testset "parsed values" begin
         @test JETLSCore.FullAnalysisConfig().concretization_timeout === nothing
-        @test JETLSCore.get_default_config(:full_analysis, :concretization_timeout) ===
+        @test get_default_config(:full_analysis, :concretization_timeout) ===
             JETLSCore.JET.DEFAULT_CONCRETIZATION_TIMEOUT
         for (value, expected) in ((15, 15.0), (0.25, 0.25), (nothing, nothing), ("inf", Inf))
             raw_config = Dict{String,Any}(

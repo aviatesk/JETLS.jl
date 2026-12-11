@@ -39,12 +39,12 @@ The pipeline has four steps. Each step's output feeds the next:
    first so incomplete user input still produces a usable lowered tree.
 
 2. **Infer & annotate**:
-   [`infer_toplevel_tree(ctx3::JL.VariableAnalysisContext, st3::SyntaxTree, st0::SyntaxTree, context_module::Module; world::UInt = Base.get_world_counter()) -> inferred_tree::SyntaxTree`](@ref infer_toplevel_tree)
+   [`infer_toplevel_tree(ctx3::JL.VariableAnalysisContext, st3::SyntaxTree, st0::SyntaxTree, context_module::Module; world::UInt = Base.get_world_counter()) -> interp::ASTTypeAnnotator | nothing`](@ref infer_toplevel_tree)
    takes `(ctx3, st3)` through the remaining JuliaLowering passes (`convert_closures` →
    `linearize_ir`), runs CC inference under the internal `ASTTypeAnnotator`, and
-   records the inferred type of each lowered statement in node-keyed side tables
-   (`TreeAnnotations`). The result covers nodes both at toplevel and inside
-   method bodies with per-statement types.
+   records the inferred type of each lowered statement of `interp.toptree` in
+   node-keyed side tables (`interp.annotations::TreeAnnotations`). The result covers
+   nodes both at toplevel and inside method bodies with per-statement types.
 
 3. **Build query indexes**:
    [`build_inferred_context_for_range`](@ref) wraps the annotated tree with
@@ -1038,18 +1038,25 @@ function get_inferrable_tree(st0::SyntaxTree, context_module::Module, world::UIn
     return (; ctx3, st3)
 end
 
+# Pass cap for the closure argtype refinement loop in `infer_toplevel_tree`: pass 1
+# collects observations; pass 2 applies them. A 3rd pass is only reached when pass 2's
+# refined inference observes new refinements itself (e.g. an inner closure whose call
+# sites live inside an outer refined closure body).
+const MAX_OC_REFINEMENT_PASSES = 3
+
 """
     infer_toplevel_tree(
             ctx3::JL.VariableAnalysisContext, st3::SyntaxTree,
             st0::SyntaxTree, context_module::Module;
             world::UInt = Base.get_world_counter()
-        ) -> inferred::SyntaxTree
+        ) -> interp::ASTTypeAnnotator | nothing
 
 [`TypeAnnotation`](@ref) pipeline step 2: take `(ctx3, st3)` (typically from
 [`get_inferrable_tree`](@ref)) through the remaining JuliaLowering passes, run CC
-inference under the internal `ASTTypeAnnotator`, and return a `SyntaxTree`
-whose lowered statements carry `:type` annotations (recorded in the
-interpreter's `TreeAnnotations` side tables). The walk recurses
+inference under the internal `ASTTypeAnnotator`, and return that interpreter:
+`interp.toptree` is the lowered tree, and `interp.annotations` records the
+inferred types of its statements in `TreeAnnotations` side tables. Returns
+`nothing` if the lowering passes fail. The walk recurses
 into `Core.define_method` calls: each method body is inferred as its own anonymous
 thunk against argtypes statically evaluated from its sig svec.
 
@@ -1057,23 +1064,14 @@ thunk against argtypes statically evaluated from its sig svec.
 is post-desugaring and no longer carries those triggers.
 
 `world` (default: the current world) selects the inference world used
-throughout. The returned tree contains both top-level statements and method
+throughout. `interp.toptree` contains both top-level statements and method
 bodies, all annotated, so downstream lookups via [`get_type_for_range`](@ref)
 work for either without descending into bodies separately.
 
 See the [`TypeAnnotation`](@ref) module docstring for the rest of the pipeline,
 the full-analysis prerequisite, and the current limitations.
 """
-infer_toplevel_tree(args...; kwargs...) =
-    (@something _infer_toplevel_tree(args...; kwargs...) return nothing).toptree
-
-# Pass cap for the closure argtype refinement loop in `_infer_toplevel_tree`: pass 1
-# collects observations; pass 2 applies them. A 3rd pass is only reached when pass 2's
-# refined inference observes new refinements itself (e.g. an inner closure whose call
-# sites live inside an outer refined closure body).
-const MAX_OC_REFINEMENT_PASSES = 3
-
-function _infer_toplevel_tree(
+function infer_toplevel_tree(
         ctx3::JL.VariableAnalysisContext, inferrable_tree3::SyntaxTree,
         st0::SyntaxTree, context_module::Module;
         world::UInt = Base.get_world_counter()
@@ -1096,7 +1094,7 @@ function _infer_toplevel_tree(
 end
 
 # Join, per slot, the previous pass's refinements with the new pass's observations,
-# so the refinement sequence `_infer_toplevel_tree` iterates is monotone (bounded
+# so the refinement sequence `infer_toplevel_tree` iterates is monotone (bounded
 # ascent via `tmerge`, saturating at `Any` where the slot drops out via
 # `is_refined_slot`). Monotonicity guarantees convergence to a fixpoint, and the
 # `isequal` break detects it.
@@ -1518,7 +1516,7 @@ end
         ) -> ctx::InferredTreeContext
 
 [`TypeAnnotation`](@ref) pipeline step 3: wrap the `inferred_tree` and its
-`annotations` side tables (from the interpreter driven by
+`annotations` side tables (from the interpreter returned by
 [`infer_toplevel_tree`](@ref)) plus the post-scope-resolution `ctx3` / `st3`
 (from [`get_inferrable_tree`](@ref)) and pre-built provenance indexes,
 yielding a query handle that [`get_type_for_range`](@ref) and friends can answer
@@ -1836,7 +1834,7 @@ function build_inferred_context(
         world::UInt = Base.get_world_counter()
     )
     (; ctx3, st3) = @something get_inferrable_tree(st0, context_module, world) return nothing
-    interp = @something _infer_toplevel_tree(ctx3, st3, st0, context_module; world) return nothing
+    interp = @something infer_toplevel_tree(ctx3, st3, st0, context_module; world) return nothing
     inferred = interp.toptree
     annotations = interp.annotations
     surface_kind_index, macrocall_types = collect_provenance_indexes(inferred, annotations)

@@ -183,7 +183,7 @@ end
             for (; ctx3, st3, st0) in results
                 @test ctx3 isa JL.VariableAnalysisContext
                 @test st3 isa JETLSCore.SyntaxTree
-                @test infer_toplevel_tree(ctx3, st3, st0, @__MODULE__) isa JETLSCore.SyntaxTree
+                @test infer_toplevel_tree(ctx3, st3, st0, @__MODULE__).toptree isa JETLSCore.SyntaxTree
             end
             JETLSCore.check_syntax_tree0(fi)
         end

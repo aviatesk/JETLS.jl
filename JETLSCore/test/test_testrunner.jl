@@ -9,6 +9,10 @@ using JETLSCore.LSP.URIs2
 
 include("jsjl-utils.jl")
 
+testrunner_code_lenses(args...) = JETLSCore.testrunner_code_lenses!(CodeLens[], args...)
+testrunner_code_actions(args...) =
+    JETLSCore.testrunner_code_actions!(Union{CodeAction,Command}[], args...)
+
 function mock_testrunner_result(; n_passed=1, n_failed=0, n_errored=0, n_broken=0, duration=1.0)
     stats = JETLSCore.TestRunner.App.TestRunnerStats(; n_passed, n_failed, n_errored, n_broken, duration)
     return JETLSCore.TestRunnerResult(; filename="test.jl", stats)
@@ -436,7 +440,7 @@ end
         testsetinfos = fi.testsetinfos
         @test length(testsetinfos) == 1
 
-        code_lenses = JETLSCore.testrunner_code_lenses(uri, fi)
+        code_lenses = testrunner_code_lenses(uri, fi)
 
         @test length(code_lenses) == 1
         first_lens = code_lenses[1]
@@ -466,7 +470,7 @@ end
         key = JETLSCore.TestsetDiagnosticsKey(uri, "\"my_tests\"", 1)
         testsetinfos[1] = JETLSCore.TestsetInfo(testsetinfos[1].st0, JETLSCore.TestsetResult(result, key))
 
-        code_lenses = JETLSCore.testrunner_code_lenses(uri, fi)
+        code_lenses = testrunner_code_lenses(uri, fi)
 
         @test length(code_lenses) == 4
 
@@ -524,7 +528,7 @@ end
             start = positions[1],
             var"end" = positions[1])
 
-        code_actions = JETLSCore.testrunner_code_actions(uri, fi, first_testset_range)
+        code_actions = testrunner_code_actions(uri, fi, first_testset_range)
         @test length(code_actions) == 2  # Now includes both @testset and @test actions
         tsn1 = JETLSCore.testset_name(testsetinfos[1])
         @test code_actions[1].title == "$(JETLSCore.TESTRUNNER_RUN_TITLE) $tsn1"
@@ -540,7 +544,7 @@ end
             start = positions[2],
             var"end" = positions[2])
 
-        code_actions = JETLSCore.testrunner_code_actions(uri, fi, second_testset_range)
+        code_actions = testrunner_code_actions(uri, fi, second_testset_range)
         @test length(code_actions) == 1
         tsn2 = JETLSCore.testset_name(testsetinfos[2])
         @test code_actions[1].title == "$(JETLSCore.TESTRUNNER_RUN_TITLE) $tsn2"
@@ -552,7 +556,7 @@ end
             start = positions[1],
             var"end" = positions[2])
 
-        code_actions = JETLSCore.testrunner_code_actions(uri, fi, multi_range)
+        code_actions = testrunner_code_actions(uri, fi, multi_range)
         @test length(code_actions) == 3  # Two @testset actions and one @test action (true)
         tsn1 = JETLSCore.testset_name(testsetinfos[1])
         tsn2 = JETLSCore.testset_name(testsetinfos[2])
@@ -571,7 +575,7 @@ end
             start = positions[3],
             var"end" = positions[3])
 
-        code_actions = JETLSCore.testrunner_code_actions(uri, fi, after_end_range)
+        code_actions = testrunner_code_actions(uri, fi, after_end_range)
         @test length(code_actions) == 1
         tsn2 = JETLSCore.testset_name(testsetinfos[2])
         @test code_actions[1].title == "$(JETLSCore.TESTRUNNER_RUN_TITLE) $tsn2"
@@ -583,7 +587,7 @@ end
             start = positions[4],
             var"end" = positions[4])
 
-        code_actions = JETLSCore.testrunner_code_actions(uri, fi, no_overlap_range)
+        code_actions = testrunner_code_actions(uri, fi, no_overlap_range)
         @test isempty(code_actions)
     end
 
@@ -609,7 +613,7 @@ end
             start = positions[1],
             var"end" = positions[1])
 
-        code_actions = JETLSCore.testrunner_code_actions(uri, fi, testset_range)
+        code_actions = testrunner_code_actions(uri, fi, testset_range)
         @test length(code_actions) == 3
 
         tsn = JETLSCore.testset_name(testsetinfos[1])
@@ -654,7 +658,7 @@ end
         standalone_range = LSP.Range(;
             start = positions[1],
             var"end" = positions[1])
-        code_actions = JETLSCore.testrunner_code_actions(uri, fi, standalone_range)
+        code_actions = testrunner_code_actions(uri, fi, standalone_range)
         @test length(code_actions) == 1
         @test code_actions[1].title == "$(JETLSCore.TESTRUNNER_RUN_TITLE) `@test 1 == 1`"
         @test code_actions[1].command.command == JETLSCore.COMMAND_TESTRUNNER_RUN_TESTCASE
@@ -665,7 +669,7 @@ end
         first_test_range = LSP.Range(;
             start = positions[2],
             var"end" = positions[2])
-        code_actions = JETLSCore.testrunner_code_actions(uri, fi, first_test_range)
+        code_actions = testrunner_code_actions(uri, fi, first_test_range)
         @test length(code_actions) == 2  # Both testset and test actions
         # First should be testset action
         @test occursin("tests with multiple @test macros", code_actions[1].title)
@@ -679,7 +683,7 @@ end
         multiline_range = LSP.Range(;
             start = positions[3],
             var"end" = positions[3])
-        code_actions = JETLSCore.testrunner_code_actions(uri, fi, multiline_range)
+        code_actions = testrunner_code_actions(uri, fi, multiline_range)
         @test length(code_actions) == 1
         @test occursin("@test_throws DomainError sin(Inf)", code_actions[1].title)
         @test code_actions[1].command.command == JETLSCore.COMMAND_TESTRUNNER_RUN_TESTCASE
@@ -688,7 +692,7 @@ end
         multiline_range = LSP.Range(;
             start = positions[4],
             var"end" = positions[4])
-        code_actions = JETLSCore.testrunner_code_actions(uri, fi, multiline_range)
+        code_actions = testrunner_code_actions(uri, fi, multiline_range)
         @test length(code_actions) == 1
         @test occursin("@test begin", code_actions[1].title)
         @test code_actions[1].command.command == JETLSCore.COMMAND_TESTRUNNER_RUN_TESTCASE
@@ -716,7 +720,7 @@ end
         testcase_title = "$(JETLSCore.TESTRUNNER_RUN_TITLE) `@test true`"
 
         action_titles(i::Int, j::Int = i) = String[code_action.title
-            for code_action in JETLSCore.testrunner_code_actions(uri, fi,
+            for code_action in testrunner_code_actions(uri, fi,
                 LSP.Range(; start = positions[i], var"end" = positions[j]))]
 
         @test action_titles(4) == [testset_title, testcase_title]

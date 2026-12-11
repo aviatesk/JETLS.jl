@@ -143,16 +143,6 @@ function get_block_keyword_label(sym::DocumentSymbol)
     return nothing
 end
 
-function syntactic_inlay_hints(
-        state::ServerState, uri::URI, fi::FileInfo, range::Range;
-        kwargs...
-    )
-    symbols = get_document_symbols!(state, uri, fi)
-    inlay_hints = InlayHint[]
-    syntactic_inlay_hints!(inlay_hints, symbols, fi, range; kwargs...)
-    return inlay_hints
-end
-
 function type_inlay_hints!(
         inlay_hints::Vector{InlayHint}, state::ServerState, fi::FileInfo,
         st0_top::SyntaxTree, uri::URI, range::Range

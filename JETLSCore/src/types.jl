@@ -858,15 +858,6 @@ const DEFAULT_CONFIG = JETLSConfig(;
         InlayHintTypesConfig(true)),
     initialization_options = DEFAULT_INIT_OPTIONS)
 
-function get_default_config(path::Symbol...)
-    if length(path) ≥ 1
-        @assert first(path) !== :initialization_options "Do not use `JETLSConfig` to get initialization options"
-    end
-    config = getobjpath(DEFAULT_CONFIG, path...)
-    @assert !isnothing(config) "Invalid default configuration values"
-    return config
-end
-
 const EMPTY_CONFIG = JETLSConfig()
 
 struct ConfigManagerData

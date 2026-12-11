@@ -306,13 +306,3 @@ function encode_semantic_tokens(raw::Vector{SemanticTokenTuple})
     end
     return data
 end
-
-# used by tests
-function semantic_tokens(fi::FileInfo; range::Union{Nothing,Range} = nothing)
-    state = ServerState()
-    uri = filepath2uri(fi.filename)
-    store!(state.file_cache) do cache
-        Base.PersistentDict(cache, uri => fi), nothing
-    end
-    return compute_semantic_tokens(state, uri, fi; range)
-end

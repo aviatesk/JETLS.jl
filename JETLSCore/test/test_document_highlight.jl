@@ -23,17 +23,25 @@ function highlight_testcase(code::AbstractString, n::Int)
     return fi, positions
 end
 
-# Analyzed in this module, so that `test_document_highlight.name` resolves
-function module_document_highlights(fi::JETLSCore.FileInfo, pos::Position)
+function document_highlights(
+        fi::JETLSCore.FileInfo, pos::Position;
+        context_module::Union{Nothing,Module} = nothing
+    )
     state = JETLSCore.ServerState()
     uri = filepath2uri(fi.filename)
     JETLSCore.store!(state.file_cache) do cache
         Base.PersistentDict(cache, uri => fi), nothing
     end
-    JETLSCore.cache_out_of_scope!(
-        state.analysis_manager, uri, JETLSCore.OutOfScope(@__MODULE__))
+    if context_module !== nothing
+        JETLSCore.cache_out_of_scope!(
+            state.analysis_manager, uri, JETLSCore.OutOfScope(context_module))
+    end
     return JETLSCore.document_highlights!(DocumentHighlight[], state, uri, fi, pos)
 end
+
+# Analyzed in this module, so that `test_document_highlight.name` resolves
+module_document_highlights(fi::JETLSCore.FileInfo, pos::Position) =
+    document_highlights(fi, pos; context_module = @__MODULE__)
 
 @testset HierarchicalTestSet "document_highlights!" begin
     @testset "local binding highlights" begin
@@ -44,7 +52,7 @@ end
             """
             fi, positions = highlight_testcase(code, 6)
             for pos in positions
-                highlights = JETLSCore.document_highlights(fi, pos)
+                highlights = document_highlights(fi, pos)
                 @test length(highlights) == 2
                 @test any(highlights) do highlight
                     highlight.range.start == positions[1] &&
@@ -66,7 +74,7 @@ end
             """
             fi, positions = highlight_testcase(code, 4)
             for pos in positions
-                highlights = JETLSCore.document_highlights(fi, pos)
+                highlights = document_highlights(fi, pos)
                 @test length(highlights) == 2
                 @test any(highlights) do highlight
                     highlight.range.start == positions[1] &&
@@ -87,7 +95,7 @@ end
             """
             fi, positions = highlight_testcase(code, 6)
             for pos in positions
-                highlights = JETLSCore.document_highlights(fi, pos)
+                highlights = document_highlights(fi, pos)
                 @test length(highlights) == 3
                 @test any(highlights) do highlight
                     highlight.range.start == positions[1] &&
@@ -112,7 +120,7 @@ end
             """
             fi, positions = highlight_testcase(code, 4)
             for pos in positions
-                highlights = JETLSCore.document_highlights(fi, pos)
+                highlights = document_highlights(fi, pos)
                 @test length(highlights) == 2
                 @test any(highlights) do highlight
                     highlight.range.start == positions[1] &&
@@ -136,7 +144,7 @@ end
                     "func(aa) = @m(aa) do │xx│\n    │xx│ + aa\nend\n")
                 fi, positions = highlight_testcase(code, 4)
                 for pos in positions
-                    highlights = JETLSCore.document_highlights(fi, pos)
+                    highlights = document_highlights(fi, pos)
                     @test length(highlights) == 2
                     @test any(highlights) do highlight
                         highlight.range.start == positions[1] &&
@@ -168,7 +176,7 @@ end
                 """
                 fi, positions = highlight_testcase(code, 9)
                 for pos in positions
-                    highlights = JETLSCore.document_highlights(fi, pos)
+                    highlights = document_highlights(fi, pos)
                     @test length(highlights) == 3
                     @test count(highlights) do highlight
                         highlight.range.start == positions[1] &&
@@ -204,7 +212,7 @@ end
                 """
                 fi, positions = highlight_testcase(code, 8)
                 for i in (1, 2, 3, 4) # cursor inside the first do-block
-                    highlights = JETLSCore.document_highlights(fi, positions[i])
+                    highlights = document_highlights(fi, positions[i])
                     @test length(highlights) == 2
                     @test count(highlights) do h
                         h.range.start == positions[1] &&
@@ -217,7 +225,7 @@ end
                     end == 1
                 end
                 for i in (5, 6, 7, 8) # cursor inside the second do-block
-                    highlights = JETLSCore.document_highlights(fi, positions[i])
+                    highlights = document_highlights(fi, positions[i])
                     @test length(highlights) == 2
                     @test count(highlights) do h
                         h.range.start == positions[5] &&
@@ -241,7 +249,7 @@ end
             """
             fi, positions = highlight_testcase(code, 4)
             for pos in positions
-                highlights = JETLSCore.document_highlights(fi, pos)
+                highlights = document_highlights(fi, pos)
                 @test length(highlights) == 2
                 @test any(highlights) do highlight
                     highlight.range.start == positions[1] &&
@@ -265,7 +273,7 @@ end
             fi, positions = highlight_testcase(code, 10)
             for i = (1,2,5,6,7,8) # x
                 pos = positions[i]
-                highlights = JETLSCore.document_highlights(fi, pos)
+                highlights = document_highlights(fi, pos)
                 @test length(highlights) == 3
                 @test count(highlights) do highlight
                     highlight.range.start == positions[1] &&
@@ -285,7 +293,7 @@ end
             end
             for i = (3,4,9,10) # y
                 pos = positions[i]
-                highlights = JETLSCore.document_highlights(fi, pos)
+                highlights = document_highlights(fi, pos)
                 @test length(highlights) == 2 # no duplications for the declaration and the write
                 @test count(highlights) do highlight
                     highlight.range.start == positions[3] &&
@@ -317,7 +325,7 @@ end
             """
             fi, positions = highlight_testcase(code, 8)
             for pos in positions
-                highlights = JETLSCore.document_highlights(fi, pos)
+                highlights = document_highlights(fi, pos)
                 @test length(highlights) == 4
                 @test count(highlights) do highlight
                     highlight.range.start == positions[1] &&
@@ -354,7 +362,7 @@ end
             """
             fi, positions = highlight_testcase(code, 6)
             for pos in positions
-                highlights = JETLSCore.document_highlights(fi, pos)
+                highlights = document_highlights(fi, pos)
                 @test length(highlights) == 3
                 @test count(highlights) do highlight
                     highlight.range.start == positions[1] &&
@@ -385,7 +393,7 @@ end
             """
             fi, positions = highlight_testcase(code, 6)
             for pos in positions
-                highlights = JETLSCore.document_highlights(fi, pos)
+                highlights = document_highlights(fi, pos)
                 @test length(highlights) == 3
                 @test count(highlights) do highlight
                     highlight.range.start == positions[1] &&
@@ -414,7 +422,7 @@ end
             """
             fi, positions = highlight_testcase(code, 4)
             for pos in positions
-                highlights = JETLSCore.document_highlights(fi, pos)
+                highlights = document_highlights(fi, pos)
                 @test length(highlights) == 2
                 @test count(highlights) do highlight
                     highlight.range.start == positions[1] &&
@@ -440,7 +448,7 @@ end
             """
             fi, positions = highlight_testcase(code, 4)
             for pos in positions
-                highlights = JETLSCore.document_highlights(fi, pos)
+                highlights = document_highlights(fi, pos)
                 @test length(highlights) == 2
                 @test count(highlights) do highlight
                     highlight.range.start == positions[1] &&
@@ -468,7 +476,7 @@ end
             """
             fi, positions = highlight_testcase(code, 6)
             for pos in positions
-                highlights = JETLSCore.document_highlights(fi, pos)
+                highlights = document_highlights(fi, pos)
                 @test length(highlights) == 3
                 @test count(highlights) do highlight
                     highlight.range.start == positions[1] &&
@@ -530,7 +538,7 @@ end
                 """
                 fi, positions = highlight_testcase(code, 6)
                 for pos in positions
-                    highlights = JETLSCore.document_highlights(fi, pos)
+                    highlights = document_highlights(fi, pos)
                     @test length(highlights) == 3
                     @test count(highlights) do highlight
                         highlight.range.start == positions[1] &&
@@ -559,7 +567,7 @@ end
                 """
                 fi, positions = highlight_testcase(code, 4)
                 for pos in positions
-                    highlights = JETLSCore.document_highlights(fi, pos)
+                    highlights = document_highlights(fi, pos)
                     @test length(highlights) == 2
                     @test count(highlights) do highlight
                         highlight.range.start == positions[1] &&
@@ -581,7 +589,7 @@ end
                 """
                 fi, positions = highlight_testcase(code, 6)
                 for pos in positions
-                    highlights = JETLSCore.document_highlights(fi, pos)
+                    highlights = document_highlights(fi, pos)
                     @test length(highlights) == 3
                 end
             end
@@ -596,7 +604,7 @@ end
                 """
                 fi, positions = highlight_testcase(code, 4)
                 for pos in positions
-                    highlights = JETLSCore.document_highlights(fi, pos)
+                    highlights = document_highlights(fi, pos)
                     @test length(highlights) == 2
                     @test any(highlights) do highlight
                         highlight.range.start == positions[1] &&
@@ -623,7 +631,7 @@ end
                 """
                 fi, positions = highlight_testcase(code, 7)
                 for pos in positions
-                    highlights = JETLSCore.document_highlights(fi, pos)
+                    highlights = document_highlights(fi, pos)
                     @test length(highlights) == 3
                     @test count(highlights) do highlight
                         highlight.range.start == positions[1] &&
@@ -654,7 +662,7 @@ end
                 """
                 fi, positions = highlight_testcase(code, 6)
                 for pos in positions
-                    highlights = JETLSCore.document_highlights(fi, pos)
+                    highlights = document_highlights(fi, pos)
                     @test length(highlights) == 3
                     @test count(highlights) do highlight
                         highlight.range.start == positions[1] &&
@@ -681,7 +689,7 @@ end
                 """
                 fi, positions = highlight_testcase(code, 6)
                 for pos in positions
-                    highlights = JETLSCore.document_highlights(fi, pos)
+                    highlights = document_highlights(fi, pos)
                     @test length(highlights) == 3
                 end
             end
@@ -696,7 +704,7 @@ end
                 """
                 fi, positions = highlight_testcase(code, 4)
                 for pos in positions
-                    highlights = JETLSCore.document_highlights(fi, pos)
+                    highlights = document_highlights(fi, pos)
                     @test length(highlights) == 2
                     @test count(highlights) do highlight
                         highlight.range.start == positions[1] &&
@@ -718,7 +726,7 @@ end
                 """
                 fi, positions = highlight_testcase(code, 4)
                 for pos in positions
-                    highlights = JETLSCore.document_highlights(fi, pos)
+                    highlights = document_highlights(fi, pos)
                     @test length(highlights) == 2
                 end
             end
@@ -729,7 +737,7 @@ end
                 """
                 fi, positions = highlight_testcase(code, 4)
                 for pos in positions
-                    highlights = JETLSCore.document_highlights(fi, pos)
+                    highlights = document_highlights(fi, pos)
                     @test length(highlights) == 2
                 end
             end

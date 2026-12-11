@@ -54,7 +54,9 @@ function get_syntactic_inlay_hints(
             start = Position(; line = 0, character = 0),
             var"end" = Position(; line = n_lines, character = 0))
     end
-    hints = JETLSCore.syntactic_inlay_hints(server.state, uri, fi, range; min_lines)
+    symbols = JETLSCore.get_document_symbols!(server.state, uri, fi)
+    hints = InlayHint[]
+    JETLSCore.syntactic_inlay_hints!(hints, symbols, fi, range; min_lines)
     JETLSCore.check_syntax_tree0(fi)
     return hints
 end

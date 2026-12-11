@@ -181,9 +181,6 @@ function testrunner_code_lenses!(
     return code_lenses
 end
 
-testrunner_code_lenses(args...) = # used by tests
-    testrunner_code_lenses!(CodeLens[], args...)
-
 function testrunner_code_actions!(
         code_actions::Vector{Union{CodeAction,Command}}, uri::URI, fi::FileInfo, action_range::Range
     )
@@ -191,9 +188,6 @@ function testrunner_code_actions!(
     testrunner_testcase_code_actions!(code_actions, uri, fi, action_range)
     return code_actions
 end
-
-testrunner_code_actions(args...) = # used by tests
-    testrunner_code_actions!(Union{CodeAction,Command}[], args...)
 
 # Unlike `overlap`, a selection that only touches the test range doesn't count,
 # but a cursor right after the test (e.g. `@test ...│`) still does.
