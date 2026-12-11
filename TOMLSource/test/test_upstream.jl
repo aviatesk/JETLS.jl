@@ -14,6 +14,11 @@ module Upstream
 @static if !isdefined(Base, :takestring!)
     takestring!(io::IOBuffer) = String(take!(io))
 end
+@static if !hasmethod(unescape_string, Tuple{String}, (:hex_as_char,))
+    using TOMLSource: TOMLSource
+    unescape_string(str::String; hex_as_char::Bool=false) =
+        hex_as_char ? TOMLSource.BaseTOML.unescape_hex_as_char(str) : Base.unescape_string(str)
+end
 end
 Base.include(Upstream, joinpath(UPSTREAM, "base", "toml", "parser.jl"))
 

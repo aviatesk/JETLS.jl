@@ -23,10 +23,9 @@ edit = TOMLSource.insert_table_entry(doc, ["compat"], "JET", "0.11")
 ## Parser
 
 `src/parser.jl` is a fork of Julia's `base/toml/parser.jl`, so values and
-syntax errors match what Pkg and code loading see. Besides a `takestring!`
-replacement for Julia 1.12, the fork only adds the `items`, `item_path`, and
-`key_spans` fields, the "Source locations" section, and calls to it guarded by
-`l.items === nothing`.
+syntax errors match those of the upstream parser, which Pkg and code loading
+use. Local changes record source locations and keep the parser working on older
+Julia versions.
 
 `upstream.toml` records the upstream commit the fork is based on.
 `update-upstream.jl` fetches the upstream parser, printer, TOML stdlib, and
