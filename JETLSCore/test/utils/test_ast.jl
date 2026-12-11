@@ -596,6 +596,18 @@ end
     end
 end
 
+@testset "macro binding tables use the names the macros are defined with" begin
+    for (mod, name) in (JETLSCore.NEW_STYLE_MACRO_BINDINGS...,
+                        JETLSCore.ORDINARY_ARGUMENT_MACRO_BINDINGS...)
+        isdefinedglobal(mod, name) || continue
+        @test nameof(getglobal(mod, name)) === name
+    end
+    for (pkgid, names) in JETLSCore.ORDINARY_ARGUMENT_STDLIB_MACROS, name in names
+        mod = get(Base.loaded_modules, pkgid, nothing)
+        mod === nothing || @test nameof(getglobal(mod, name)) === name
+    end
+end
+
 @testset "`remove_macrocalls` replaces literals with unparsed interpolations" begin
     world = Base.get_world_counter()
     for code in ("`echo hello`", "`echo '\$xxx' \\\$xxx`", "lazy\"hello\"")

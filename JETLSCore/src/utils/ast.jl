@@ -275,12 +275,26 @@ function resolve_macrocall_object(context_module::Module, world::UInt, st0::Synt
     return macro_const.val
 end
 
+# The name of the macro function is compared first, since it is much cheaper than looking up
+# the binding in `world`. This requires `name` to be the name the macro is defined with.
 function is_macro_object_binding(
         macro_object, world::UInt, defining_module::Module, name::Symbol
     )
+    macro_object isa Function && nameof(macro_object) === name || return false
     Base.invoke_in_world(world, isdefinedglobal, defining_module, name) || return false
     target = Base.invoke_in_world(world, getglobal, defining_module, name)
     return macro_object === target
+end
+
+function is_macro_object_in(
+        macro_object, world::UInt, bindings::Tuple{Vararg{Pair{Module,Symbol}}}
+    )
+    macro_object isa Function || return false
+    name = nameof(macro_object)
+    return any(bindings) do (defining_module, binding_name)
+        binding_name === name &&
+            is_macro_object_binding(macro_object, world, defining_module, name)
+    end
 end
 
 function is_macrocall_binding0(
@@ -306,9 +320,7 @@ function is_new_style_macrocall0(
         context_module::Module, world::UInt, st0::SyntaxTree
     )
     macro_object = @something resolve_macrocall_object(context_module, world, st0) return false
-    return any(NEW_STYLE_MACRO_BINDINGS) do (defining_module, name)
-        is_macro_object_binding(macro_object, world, defining_module, name)
-    end
+    return is_macro_object_in(macro_object, world, NEW_STYLE_MACRO_BINDINGS)
 end
 
 is_doc0_any(st0::SyntaxTree) = is_macrocall_st0(st0, "@doc") # Explicit `@doc` can have any module set.
@@ -380,16 +392,14 @@ function is_ordinary_argument_macrocall0(
         context_module::Module, world::UInt, st0::SyntaxTree
     )
     macro_object = @something resolve_macrocall_object(context_module, world, st0) return false
-    any(ORDINARY_ARGUMENT_MACRO_BINDINGS) do (defining_module, name)
-        is_macro_object_binding(macro_object, world, defining_module, name)
-    end && return true
+    is_macro_object_in(macro_object, world, ORDINARY_ARGUMENT_MACRO_BINDINGS) && return true
     macro_object isa Function || return false
-    defining_module = parentmodule(macro_object)
-    pkgid = Base.PkgId(defining_module)
+    name = nameof(macro_object)
     return any(ORDINARY_ARGUMENT_STDLIB_MACROS) do (stdlib, names)
-        stdlib == pkgid && any(names) do name
+        name in names || return false
+        defining_module = parentmodule(macro_object)
+        return Base.PkgId(defining_module) == stdlib &&
             is_macro_object_binding(macro_object, world, defining_module, name)
-        end
     end
 end
 
