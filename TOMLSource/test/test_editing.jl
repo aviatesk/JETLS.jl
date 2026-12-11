@@ -113,6 +113,9 @@ end
         ("name = \"x\"\n\n[deps]\n", []) => "name = \"x\"\nB = 2\n\n[deps]\n",
         ("# header comment\n[deps]\n", []) => "B = 2\n# header comment\n[deps]\n",
         ("", []) => "B = 2\n",
+        ("\ufeff[deps]\n", []) => "\ufeffB = 2\n[deps]\n",
+        ("\ufeff", []) => "\ufeffB = 2\n",
+        ("\ufeff  a = 1\n", []) => "\ufeff  a = 1\n  B = 2\n",
         ("a = {x = 1}", ["a"]) => "a = {x = 1, B = 2}",
         ("a = { x = { y = 1 } }", ["a"]) => "a = { x = { y = 1 }, B = 2 }",
         ("a = {}", ["a"]) => "a = {B = 2}",
@@ -183,6 +186,9 @@ end
         ("x = [\n  1, 2,\n]\n", ["x", 1], false) => "x = [\n  2,\n]\n",
         ("[targets]\ntest = [\"Test\", \"Foo\"]\n", ["targets", "test", 2], true) =>
             "[targets]\ntest = [\"Test\"]\n",
+        ("\ufeffa = 1\nb = 2\n", ["a"], false) => "\ufeffb = 2\n",
+        ("\ufeffa = 1\n\n[t]\nx = 1\n", ["a"], false) => "\ufeff[t]\nx = 1\n",
+        ("\ufeff[a]\nx = 1\n\n[b]\ny = 2\n", ["a"], false) => "\ufeff[b]\ny = 2\n",
     ]
     for ((source, path, prune), expected_source) in cases
         doc = TS.parse(source)
@@ -211,6 +217,7 @@ end
             "[c]\nq = 2\np = 1\n",
         ("[a]\nx = 1\n[a.b]\ny = 2\n", ["a", "x"], ["a", "b", "x"], false) =>
             "[a]\n[a.b]\ny = 2\nx = 1\n",
+        ("\ufeffa = 1\n[t]\nb = 2\n", ["a"], ["t", "a"], false) => "\ufeff[t]\nb = 2\na = 1\n",
     ]
     for ((source, old_path, new_path, prune), expected_source) in cases
         doc = TS.parse(source)

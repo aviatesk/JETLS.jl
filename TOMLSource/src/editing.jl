@@ -50,8 +50,17 @@ const LINE_BREAK_BYTES = (UInt8('\n'), UInt8('\r'))
 
 const SourceBytes = Base.CodeUnits{UInt8,String}
 
+const BOM_BYTES = codeunits("\ufeff")
+
+# The first line starts after a byte order mark, so that edits of it keep the mark.
+function source_start(bytes::SourceBytes)
+    n = length(BOM_BYTES)
+    return length(bytes) ≥ n && @view(bytes[1:n]) == BOM_BYTES ? n + 1 : 1
+end
+
 function line_start(bytes::SourceBytes, i::Int)
-    while i > 1 && bytes[i-1] != UInt8('\n')
+    first = source_start(bytes)
+    while i > first && bytes[i-1] != UInt8('\n')
         i -= 1
     end
     return i
@@ -250,7 +259,8 @@ function section_insertion(doc::Document, table::Item, entry::String)
     last_entry = last_entry_in(doc, first, past_last)
     if last_entry === nothing
         if table.kind === ROOT_TABLE
-            return SourceEdit(Span(1, 1), entry * line_ending(bytes, 1))
+            start = source_start(bytes)
+            return SourceEdit(Span(start, start), entry * line_ending(bytes, start))
         end
         anchor, indent = first, ""
     else
@@ -396,9 +406,10 @@ end
 # Removing the lines from `start` to `past_last` would leave two blank lines in a row, or one
 # at the start or end of the source, when blank lines surround them: remove one of those too.
 function lines_removal(bytes::SourceBytes, start::Int, past_last::Int)
-    blank_before = start > 1 && is_blank_line(bytes, line_start(bytes, start - 1))
+    first = source_start(bytes)
+    blank_before = start > first && is_blank_line(bytes, line_start(bytes, start - 1))
     blank_after = past_last ≤ length(bytes) && is_blank_line(bytes, past_last)
-    if (start == 1 || blank_before) && blank_after
+    if (start == first || blank_before) && blank_after
         past_last = next_line_start(bytes, line_end(bytes, past_last))
     elseif blank_before && past_last > length(bytes)
         start = line_start(bytes, start - 1)
