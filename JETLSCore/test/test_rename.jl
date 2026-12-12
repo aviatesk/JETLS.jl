@@ -610,6 +610,125 @@ end
                 length(only(rename_result.result.changes).second) == 2
         end
     end
+
+    @testset "named tuple and keyword argument shorthands" begin
+        # the shorthands keep the names of the fields and keyword arguments
+        let code = """
+            function func(│x, z)
+                nt = (; │x, z)
+                return nt.x, (z = 1, x), g(1; x, k = 2), g.(; x), (; x = x), (; x.a)
+            end
+            """
+            (; fi, positions, furi, rename_binding) = local_rename_testcase(server, code, 2, @__MODULE__)
+            for pos in positions
+                (; result, error) = rename_binding(pos, "y")
+                @test result isa WorkspaceEdit && isnothing(error)
+                @test apply_edits(fi, result.changes[furi]) == """
+                    function func(y, z)
+                        nt = (; x = y, z)
+                        return nt.x, (z = 1, x = y), g(1; x = y, k = 2), g.(; x = y), (; x = y), (; y.a)
+                    end
+                    """
+            end
+        end
+
+        let code = """
+            function func(start, var"│end")
+                return Range(; start, var"end")
+            end
+            """
+            (; fi, positions, furi, rename_binding) = local_rename_testcase(server, code, 1, @__MODULE__)
+            (; result, error) = rename_binding(only(positions), "stop")
+            @test result isa WorkspaceEdit && isnothing(error)
+            @test apply_edits(fi, result.changes[furi]) == """
+                function func(start, var"stop")
+                    return Range(; start, var"end" = var"stop")
+                end
+                """
+        end
+    end
+
+    @testset "property destructuring" begin
+        for code in ("""
+                function func(nt)
+                    (; │x::Int, z) = nt
+                    return │x, z
+                end
+                """, """
+                function func(rows)
+                    for (; │x) in rows
+                        println(│x)
+                    end
+                end
+                """, """
+                function func((; │x))
+                    return │x
+                end
+                """)
+            (; positions, rename_binding) = local_rename_testcase(server, code, 2, @__MODULE__)
+            for pos in positions
+                (; result, error) = rename_binding(pos, "y")
+                @test isnothing(result)
+                @test error isa ResponseError && occursin("property destructuring", error.message)
+            end
+        end
+    end
+
+    @testset "keyword arguments" begin
+        for code in ("""
+                function func(n; │weight::Int = 1)
+                    n == 0 && return 0
+                    return weight * n + func(n - 1; │weight)
+                end
+                """, """
+                function func(; │x::T) where {T}
+                    return │x
+                end
+                """, """
+                func = (; │x) -> │x
+                """, """
+                func = (value; │x = 1) -> value * │x
+                """, """
+                func(; @nospecialize(│x)) = │x
+                """)
+            (; positions, rename_binding) = local_rename_testcase(server, code, 2, @__MODULE__)
+            for pos in positions
+                (; result, error) = rename_binding(pos, "y")
+                @test isnothing(result)
+                @test error isa ResponseError && occursin("keyword argument", error.message)
+            end
+        end
+
+        let code = """
+            function func(x; │kws...)
+                return g(; x, │kws...)
+            end
+            """
+            (; fi, positions, furi, rename_binding) = local_rename_testcase(server, code, 2, @__MODULE__)
+            for pos in positions
+                (; result, error) = rename_binding(pos, "opts")
+                @test result isa WorkspaceEdit && isnothing(error)
+                @test apply_edits(fi, result.changes[furi]) == """
+                    function func(x; opts...)
+                        return g(; x, opts...)
+                    end
+                    """
+            end
+        end
+
+        let code = """
+            func = (│value; x = 1) -> │value * x
+            """
+            (; fi, positions, furi, rename_binding) = local_rename_testcase(server, code, 2, @__MODULE__)
+            for pos in positions
+                (; result, error) = rename_binding(pos, "v")
+                @test result isa WorkspaceEdit && isnothing(error)
+                @test apply_edits(fi, result.changes[furi]) == """
+                    func = (v; x = 1) -> v * x
+                    """
+            end
+        end
+    end
 end
 
 @testset "global_binding_rename_preparation" begin
@@ -1040,6 +1159,41 @@ end
                 @test length(edits) == 3
                 @test all(edit -> edit.newText == "qux", edits)
             end
+        end
+    end
+
+    @testset "named tuple and keyword argument shorthands" begin
+        code = """
+        │score = 1
+        summary = (; │score, n = 1)
+        qualified = (; test_rename.score)
+        g(; score)
+        """
+        (; fi, positions, furi, rename_binding) = global_rename_testcase(
+            server, code, 2, @__MODULE__; register_file=true)
+        for pos in positions
+            (; result, error) = rename_binding(pos, "samples")
+            @test result isa WorkspaceEdit && isnothing(error)
+            @test apply_edits(fi, result.changes[furi]) == """
+                samples = 1
+                summary = (; score = samples, n = 1)
+                qualified = (; score = test_rename.samples)
+                g(; score = samples)
+                """
+        end
+    end
+
+    @testset "property destructuring" begin
+        code = """
+        (; │score, n) = (; score = 1, n = 2)
+        f() = │score
+        """
+        (; positions, rename_binding) = global_rename_testcase(
+            server, code, 2, @__MODULE__; register_file=true)
+        for pos in positions
+            (; result, error) = rename_binding(pos, "samples")
+            @test isnothing(result)
+            @test error isa ResponseError && occursin("property destructuring", error.message)
         end
     end
 end
