@@ -127,6 +127,11 @@ include("utils/general.jl")
 
 include("types.jl")
 
+@static if isdefinedglobal(Base, :MacroContext) && BS.MacroContext === Base.MacroContext
+    error("`BS.MacroContext` is `Base.MacroContext`, so the macro stubs would replace " *
+          "the macros of Julia's own lowering in this process")
+end
+
 include("utils/jl-syntax-macros.jl")
 include("utils/string.jl")
 include("utils/path.jl")
@@ -495,8 +500,6 @@ function handle_response_message(
         handle_analysis_progress_response(server, request_caller, cancel_flag)
     elseif request_caller isa ShowTextDocumentContentCaller
         handle_show_text_document_content_response(server, msg, request_caller)
-    elseif request_caller isa SetDocumentContentCaller
-        handle_apply_workspace_edit_response(server, msg, request_caller)
     elseif request_caller isa ApplyWorkspaceEditCaller
         handle_apply_workspace_edit_response(server, msg, request_caller)
     elseif request_caller isa DeprecatedConfigPromptCaller

@@ -45,13 +45,6 @@ information:
 # Returns
 `binding_occurrences` is a dictionary mapping each non-internal local/argument binding to
 a set of `BindingOccurrence` objects that record where and how the binding appears.
-
-!!! note "Comparison with `select_target_binding_definitions`"
-    While [`select_target_binding_definitions`](@ref) traces definitions from a specific use
-    point (cursor position), `compute_binding_occurrences` is a more general routine that
-    analyzes all bindings in the entire syntax tree. Use this function when you need
-    comprehensive information about binding declarations and uses, such as for unused
-    variable diagnostics or comprehensive binding analysis.
 """
 function compute_binding_occurrences(
         ctx3::JL.VariableAnalysisContext, st3::SyntaxTree, st0::SyntaxTree, world::UInt;
@@ -250,6 +243,10 @@ function compute_binding_occurrences!(
             if nc ≥ 1 && may_record_occurrence!(occurrences, :decl, st[1], ctx3)
                 start_idx = 2 # skip recording use
             end
+        elseif k === :decl
+            if nc ≥ 1 && may_record_occurrence!(occurrences, :decl, st[1], ctx3)
+                start_idx = 2
+            end
         elseif k in (:method_defs, :constdecl)
             occurrence_kind = k === :method_defs ? :method_def : :def
             if nc ≥ 1 && may_record_occurrence!(occurrences, occurrence_kind, st[1], ctx3)
@@ -283,11 +280,12 @@ function compute_binding_occurrences!(
             if !isempty(newly_added)
                 if isnothing(skip_recording_uses)
                     compute_binding_occurrences!(occurrences, ctx3, st;
+                        include_global_bindings,
                         skip_recording_uses = SkipRecording(newly_added))
                 else
                     for br in newly_added; push!(skip_recording_uses, br); end
                     compute_binding_occurrences!(occurrences, ctx3, st;
-                        skip_recording_uses)
+                        include_global_bindings, skip_recording_uses)
                     for (b, _) in newly_added; delete!(skip_recording_uses, b); end
                 end
                 continue
@@ -465,10 +463,13 @@ function get_binding_occurrences!(
         cache_result = BindingOccurrencesResult()
         result = compute_full_binding_occurrences(state, uri, fi, st0; lookup_func)
         if result !== nothing
-            for (binfo, occurrences) in result
+            (; binding_occurrences, approximate_ranges) = result
+            for (binfo, occurrences) in binding_occurrences
                 cached_set = get!(Set{CachedBindingOccurrence}, cache_result, BindingInfoKey(binfo))
                 for occurrence in occurrences
-                    push!(cached_set, CachedBindingOccurrence(occurrence))
+                    approximate = within_approximate_ranges(
+                        JS.byte_range(occurrence.tree), approximate_ranges)
+                    push!(cached_set, CachedBindingOccurrence(occurrence, approximate))
                 end
             end
         end
@@ -498,21 +499,19 @@ function compute_full_binding_occurrences(
         # by `collect_import_export_occurrences!` below (lowering doesn't surface them).
         # A statement that is *only* such a declaration has no other code, so skip lowering it.
         binding_occurrences = Dict{JL.BindingInfo,Set{BindingOccurrence}}()
+        approximate_ranges = UnitRange{Int}[]
     else
-        # Remove macros to preserve precise source locations. `strip_static=true` keeps
-        # every `@static` branch as a plain conditional, so identifiers used in the
-        # condition and in branches not taken on this platform are still collected —
-        # scope-aware, since each branch is resolved within its enclosing scope.
+        # Remove macros to preserve precise source locations.
         # TODO: This won't be necessary once JuliaLowering can preserve precise
         # source locations for old macro-expanded code.
-        st0′ = remove_macrocalls(context_module, world, st0; strip_static=true)
         res = try
-            jl_lower_for_scope_resolution(context_module, world, st0′; soft_scope)
+            jl_lower_macro_removed_for_scope_resolution(
+                context_module, world, st0; soft_scope)
         catch err
             is_user_lowering_error(err) || report_lowering_bug(err)
             return nothing
         end
-        (; ctx3, st3) = res
+        (; ctx3, st3, approximate_ranges) = res
         generated_resolutions = collect_generated_inert_resolutions(
             ctx3, st3, res.st0, world)
         occs = compute_binding_occurrences(ctx3, st3, res.st0, world;
@@ -527,7 +526,7 @@ function compute_full_binding_occurrences(
         binding_occurrences = occs
     end
     collect_import_export_occurrences!(binding_occurrences, st0, context_module)
-    return binding_occurrences
+    return (; binding_occurrences, approximate_ranges)
 end
 
 function collect_struct_inner_constructor_occurrences!(

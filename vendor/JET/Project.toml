@@ -18,49 +18,31 @@ InteractiveUtils = "b77e0a4c-d291-57a0-90e8-8db25a27a240"
 Revise = "d54aa4ff-5f0d-5e64-8d83-7613e0a93f9b"
 
 [sources.Compiler]
-subdir = "vendor/Compiler"
-rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../Compiler"
 
 [sources.Preferences]
-subdir = "vendor/Preferences"
-rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../Preferences"
 
 [sources.CodeTracking]
-subdir = "vendor/CodeTracking"
-rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../CodeTracking"
 
 [sources.JuliaInterpreter]
-subdir = "vendor/JuliaInterpreter"
-rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../JuliaInterpreter"
 
 [sources.JuliaSyntax]
-subdir = "vendor/JuliaSyntax"
-rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../JuliaSyntax"
 
 [sources.MacroTools]
-subdir = "vendor/MacroTools"
-rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../MacroTools"
 
 [sources.LoweredCodeUtils]
-subdir = "vendor/LoweredCodeUtils"
-rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../LoweredCodeUtils"
 
 [sources.Revise]
-subdir = "vendor/Revise"
-rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../Revise"
 
 [sources.PrecompileTools]
-subdir = "vendor/PrecompileTools"
-rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../PrecompileTools"
 
 [compat]
 Test = "1.10"
