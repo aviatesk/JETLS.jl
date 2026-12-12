@@ -72,7 +72,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
       end
   end
   ```
-  As before, JETLS analyzes the arguments of macros it does not support natively, such as `@match`, only approximately, as if the macro calls were removed, and this now applies to the arguments that are not valid Julia code on their own as well. Since occurrences within these arguments may not refer to the renamed binding, rename now asks for confirmation before renaming them on clients that support [change annotations](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#changeAnnotation) (e.g. VS Code).
+  As before, JETLS analyzes the arguments of macros it does not support natively, such as `@match`, only approximately, as if the macro calls were removed, and this now applies to the arguments that are not valid Julia code on their own as well. Since occurrences within these arguments may not refer to the renamed binding, rename now asks for confirmation before renaming them on clients that support [change annotations](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.18/specification/#changeAnnotation) (e.g. VS Code).
   For example, the pattern variable `a` below is distinct from the global `a`, but removing `@match` makes them appear to refer to the same binding, so renaming the global `a`, which previously changed the occurrences inside `@match` without notice, now asks for confirmation before changing them:
   ```julia
   using MLStyle: @match
