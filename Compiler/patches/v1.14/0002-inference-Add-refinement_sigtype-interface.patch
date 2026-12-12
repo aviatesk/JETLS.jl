@@ -26,7 +26,7 @@ refinements that the callees provide, e.g. through `InterConditional`.
  1 file changed, 14 insertions(+), 7 deletions(-)
 
 diff --git a/Compiler/src/abstractinterpretation.jl b/Compiler/src/abstractinterpretation.jl
-index 5b9864e6bc3e0145cbf0797649d4bff84d428453..586c4de0d14e3f8f18ae3b94289d396963802fd1 100644
+index ab809d7b7d8316f1ef09899c343deb0b62e49f37..91a7565f0ae466d9e640ac4c062d209996583b8e 100644
 --- a/Compiler/src/abstractinterpretation.jl
 +++ b/Compiler/src/abstractinterpretation.jl
 @@ -263,7 +263,8 @@ function abstract_call_gf_by_type(interp::AbstractInterpreter, @nospecialize(fun
