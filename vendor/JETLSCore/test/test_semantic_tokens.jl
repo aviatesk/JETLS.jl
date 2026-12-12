@@ -31,7 +31,12 @@ end
 
 function tokens_for(code::AbstractString; range::Union{Nothing,Range} = nothing)
     fi = JETLSCore.FileInfo(1, code, @__FILE__, PositionEncodingKind.UTF16; cache_tree0 = true)
-    decoded = decode_semantic_tokens(JETLSCore.semantic_tokens(fi; range))
+    state = JETLSCore.ServerState()
+    uri = JETLSCore.filepath2uri(fi.filename)
+    JETLSCore.store!(state.file_cache) do cache
+        Base.PersistentDict(cache, uri => fi), nothing
+    end
+    decoded = decode_semantic_tokens(JETLSCore.compute_semantic_tokens(state, uri, fi; range))
     JETLSCore.check_syntax_tree0(fi)
     # LSP delta encoding requires tokens to be sorted by (line, char).
     @test issorted(decoded; by = t -> (t.line, t.char))

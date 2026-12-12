@@ -2,7 +2,7 @@
 # These are in addition to JuliaLowering.jl/src/syntax_macros.jl,
 # and can be merged there when possible.
 
-# TODO: @boundscheck, @simd
+# TODO: @simd
 
 """
     mapchildren(f, ex, indices::UnitRange{Int})
@@ -160,8 +160,13 @@ const NEW_STYLE_MACRO_BINDINGS = (
     # src/utils/jl-syntax-macros.jl, except the `@atomic` macros, `@cmd`, and `@lazy_str`
     # (see their stubs)
     Core => Symbol("@doc"),
+    Base => Symbol("@allocated"),
+    Base => Symbol("@allocations"),
     Base => Symbol("@assert"),
     Base => Symbol("@assume_effects"),
+    Base => Symbol("@boundscheck"),
+    Base => Symbol("@elapsed"),
+    Base => Symbol("@evalpoly"),
     Base => Symbol("@inbounds"),
     Base => Symbol("@invoke"),
     Base => Symbol("@invokelatest"),
@@ -171,9 +176,13 @@ const NEW_STYLE_MACRO_BINDINGS = (
     Base => Symbol("@NamedTuple"),
     Base => Symbol("@propagate_inbounds"),
     Base => Symbol("@show"),
+    Base => Symbol("@showtime"),
     Base => Symbol("@something"),
     Base => Symbol("@specialize"),
     Base => Symbol("@static"),
+    Base => Symbol("@time"),
+    Base => Symbol("@timed"),
+    Base => Symbol("@timev"),
     Base.Threads => Symbol("@spawn"),
     Base.ScopedValues => Symbol("@with"),
     Base.CoreLogging => Symbol("@debug"),
@@ -210,6 +219,20 @@ function Base.var"@specialize"(
     JL.@ast(__context__, __context__.macrocall, [:block ex1 ex2 exs...])
 end
 
+# Recovery for a wrong number of arguments, which Base rejects
+function _macro_arity_error(
+        __context__::BS.MacroContext, args::Tuple{Vararg{SyntaxTree}}, msg::String
+    )
+    mc = __context__.macrocall
+    push_macro_error!(mc, msg)
+    isempty(args) && return JL.@ast(__context__, mc, nothing::value)
+    new_args = SyntaxList()
+    for arg in args
+        push_macrocall_argument!(new_args, arg)
+    end
+    return JL.@ast(__context__, mc, [:block new_args...])
+end
+
 # `Base.@propagate_inbounds` decorates a function definition, and `@inbounds` a code block,
 # with codegen hints. The standard expansions inject `Expr(:meta, …)` or `Expr(:inbounds, …)`
 # markers around the wrapped expression; that produces synthetic nodes whose byte ranges
@@ -220,9 +243,111 @@ function Base.var"@propagate_inbounds"(__context__::BS.MacroContext, ex::SyntaxT
     JL.@ast(__context__, ex, ex)
 end
 
+Base.var"@propagate_inbounds"(__context__::BS.MacroContext, args::SyntaxTree...) =
+    _macro_arity_error(__context__, args, "`@propagate_inbounds` expects exactly one argument")
+
 function Base.var"@inbounds"(__context__::BS.MacroContext, ex::SyntaxTree)
     JL.@ast(__context__, ex, ex)
 end
+
+Base.var"@inbounds"(__context__::BS.MacroContext, args::SyntaxTree...) =
+    _macro_arity_error(__context__, args, "`@inbounds` expects exactly one argument")
+
+function Base.var"@boundscheck"(__context__::BS.MacroContext, blk::SyntaxTree)
+    JL.@ast(__context__, __context__.macrocall, [:if [:boundscheck] blk])
+end
+
+Base.var"@boundscheck"(__context__::BS.MacroContext, args::SyntaxTree...) =
+    _macro_arity_error(__context__, args, "`@boundscheck` expects exactly one argument")
+
+# `@time`, `@timev`, and `@showtime` return the value of the expression, which they evaluate
+# without introducing a scope, so the timing is dropped. The message is evaluated in the
+# same order as Base, which decides whether a name that one of them assigns is defined in
+# the other: after the expression until Julia 1.14.0-beta2, and before it since then
+# (JuliaLang/julia#64980).
+function Base.var"@time"(__context__::BS.MacroContext, ex::SyntaxTree)
+    JL.@ast(__context__, ex, ex)
+end
+
+Base.var"@time"(__context__::BS.MacroContext, msg::SyntaxTree, ex::SyntaxTree) =
+    _timed_with_message(__context__, msg, ex)
+
+Base.var"@time"(__context__::BS.MacroContext, args::SyntaxTree...) =
+    _macro_arity_error(__context__, args, "`@time` expects one or two arguments: `[msg] ex`")
+
+function Base.var"@timev"(__context__::BS.MacroContext, ex::SyntaxTree)
+    JL.@ast(__context__, ex, ex)
+end
+
+Base.var"@timev"(__context__::BS.MacroContext, msg::SyntaxTree, ex::SyntaxTree) =
+    _timed_with_message(__context__, msg, ex)
+
+Base.var"@timev"(__context__::BS.MacroContext, args::SyntaxTree...) =
+    _macro_arity_error(__context__, args, "`@timev` expects one or two arguments: `[msg] ex`")
+
+function _timed_with_message(__context__::BS.MacroContext, msg::SyntaxTree, ex::SyntaxTree)
+    if VERSION ≥ v"1.14.0-beta2"
+        return JL.@ast(__context__, _macro_generated_source(__context__), [:block msg ex])
+    end
+    JL.@ast(__context__, _macro_generated_source(__context__), [:block
+        [:local [:(=) "val"::identifier ex]]
+        msg
+        "val"::identifier])
+end
+
+function Base.var"@showtime"(__context__::BS.MacroContext, ex::SyntaxTree)
+    JL.@ast(__context__, ex, ex)
+end
+
+Base.var"@showtime"(__context__::BS.MacroContext, args::SyntaxTree...) =
+    _macro_arity_error(__context__, args, "`@showtime` expects exactly one argument")
+
+# `@elapsed`, `@allocated`, `@allocations`, and `@timed` evaluate the expression in the same
+# way but return measurements of it. The stubs return the measurements of `nothing` by
+# Base's macros instead, which have the same types on any Julia version.
+_elapsed_of_nothing() = Base.@elapsed nothing
+_allocated_of_nothing() = Base.@allocated nothing
+_allocations_of_nothing() = Base.@allocations nothing
+_timed_of(value) = (; Base.@timed(nothing)..., value)
+
+function Base.var"@elapsed"(__context__::BS.MacroContext, ex::SyntaxTree)
+    JL.@ast(__context__, __context__.macrocall,
+        [:block ex [:call _elapsed_of_nothing::value]])
+end
+
+Base.var"@elapsed"(__context__::BS.MacroContext, args::SyntaxTree...) =
+    _macro_arity_error(__context__, args, "`@elapsed` expects exactly one argument")
+
+function Base.var"@allocated"(__context__::BS.MacroContext, ex::SyntaxTree)
+    JL.@ast(__context__, __context__.macrocall,
+        [:block ex [:call _allocated_of_nothing::value]])
+end
+
+Base.var"@allocated"(__context__::BS.MacroContext, args::SyntaxTree...) =
+    _macro_arity_error(__context__, args, "`@allocated` expects exactly one argument")
+
+function Base.var"@allocations"(__context__::BS.MacroContext, ex::SyntaxTree)
+    JL.@ast(__context__, __context__.macrocall,
+        [:block ex [:call _allocations_of_nothing::value]])
+end
+
+Base.var"@allocations"(__context__::BS.MacroContext, args::SyntaxTree...) =
+    _macro_arity_error(__context__, args, "`@allocations` expects exactly one argument")
+
+function Base.var"@timed"(__context__::BS.MacroContext, ex::SyntaxTree)
+    JL.@ast(__context__, __context__.macrocall, [:call _timed_of::value [:block ex]])
+end
+
+Base.var"@timed"(__context__::BS.MacroContext, args::SyntaxTree...) =
+    _macro_arity_error(__context__, args, "`@timed` expects exactly one argument")
+
+function Base.var"@evalpoly"(__context__::BS.MacroContext, z::SyntaxTree, p::SyntaxTree...)
+    JL.@ast(__context__, _macro_generated_source(__context__),
+        [:call [:top "evalpoly"::identifier] z [:tuple p...]])
+end
+
+Base.var"@evalpoly"(__context__::BS.MacroContext) =
+    _macro_arity_error(__context__, (), "`@evalpoly` expects at least one argument: `z, c...`")
 
 # Keep the lock expression in the enclosing scope, but wrap only the protected
 # body in a local scope to mirror the `try` scope introduced by Base's macro.
@@ -1147,7 +1272,7 @@ end
 # Base lets a failing conversion (e.g. `@info "msg" "a\0b"`) propagate out of expansion;
 # we recover per the macro issue contract.
 function _logmsg_key(ex::SyntaxTree, name::AbstractString)
-    expr = JL.est_to_expr(ex)
+    expr = BS.syntax_to_expr(ex, nothing)
     return try
         Symbol(expr)
     catch err

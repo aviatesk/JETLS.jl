@@ -21,12 +21,19 @@ end
 macro lazy_str(str)
     return str
 end
+macro code_typed(args...)
+    return nothing
+end
 end
 
 module varargs_macro_context
 macro m(args...)
     return nothing
 end
+end
+
+module code_reflection_macro_context
+using InteractiveUtils: @code_typed, @infer_effects
 end
 
 module nested_same_named_macro_context
@@ -531,23 +538,34 @@ end
             "B.Experimental.@opaque x -> x",
             "T.@test true")
         st0 = jlparse(code; rule=:statement)
-        transformed = JETLSCore.remove_macrocalls(new_style_macro_context, world, st0)
+        removed_macro_ranges = UnitRange{Int}[]
+        transformed = JETLSCore.remove_macrocalls(
+            new_style_macro_context, world, st0; removed_macro_ranges)
         @test JS.head(transformed) === :macrocall
+        @test isempty(removed_macro_ranges)
     end
 
-    let st0 = jlparse("@inline x"; rule=:statement)
-        transformed = JETLSCore.remove_macrocalls(same_named_macro_context, world, st0)
+    let code = "@inline x"
+        st0 = jlparse(code; rule=:statement)
+        removed_macro_ranges = UnitRange{Int}[]
+        transformed = JETLSCore.remove_macrocalls(
+            same_named_macro_context, world, st0; removed_macro_ranges)
         @test JS.head(transformed) === :block
+        @test [code[r] for r in removed_macro_ranges] == ["x"]
     end
 
-    let st0 = jlparse("""
+    let code = """
             ThreadsAlias.@spawn begin
                 B.@static if true
-                    x
+                    @custom x
                 end
             end
-            """; rule=:statement)
-        transformed = JETLSCore.remove_macrocalls(new_style_macro_context, world, st0; strip_static=true)
+            """
+        st0 = jlparse(code; rule=:statement)
+        removed_macro_ranges = UnitRange{Int}[]
+        transformed = JETLSCore.remove_macrocalls(
+            new_style_macro_context, world, st0; strip_static=true, removed_macro_ranges)
+        @test [code[r] for r in removed_macro_ranges] == ["x"]
         macrocalls = String[]
         JETLSCore.traverse(transformed) do node
             JS.head(node) === :macrocall || return nothing
@@ -560,14 +578,21 @@ end
     for (context_module, expected_macrocalls) in (
             (nested_same_named_macro_context, String[]),
             (nested_new_style_macro_context, ["@inline"]))
-        st0 = jlparse("""
+        code = """
             begin
                 module Inner
                     @inline f() = 1
                 end
             end
-            """; rule=:statement)
-        transformed = JETLSCore.remove_macrocalls(context_module, world, st0)
+            """
+        st0 = jlparse(code; rule=:statement)
+        removed_macro_ranges = UnitRange{Int}[]
+        transformed = JETLSCore.remove_macrocalls(context_module, world, st0; removed_macro_ranges)
+        if isempty(expected_macrocalls)
+            @test [code[r] for r in removed_macro_ranges] == [" f() = 1"]
+        else
+            @test isempty(removed_macro_ranges)
+        end
         macrocalls = String[]
         JETLSCore.traverse(transformed) do node
             JS.head(node) === :macrocall || return nothing
@@ -576,6 +601,25 @@ end
         end
         @test macrocalls == expected_macrocalls
     end
+end
+
+@testset "macro binding tables use the names the macros are defined with" begin
+    for (mod, name) in (JETLSCore.NEW_STYLE_MACRO_BINDINGS...,
+                        JETLSCore.ORDINARY_ARGUMENT_MACRO_BINDINGS...)
+        isdefinedglobal(mod, name) || continue
+        @test nameof(getglobal(mod, name)) === name
+    end
+    for (pkgid, names) in (JETLSCore.ORDINARY_ARGUMENT_STDLIB_MACROS...,
+                           JETLSCore.INTERACTIVEUTILS_PKGID => JETLSCore.REFLECTION_OPTION_MACROS),
+            name in names
+        mod = get(Base.loaded_modules, pkgid, nothing)
+        mod === nothing || @test nameof(getglobal(mod, name)) === name
+    end
+    ordinary_names = Set{Symbol}(last.(JETLSCore.ORDINARY_ARGUMENT_MACRO_BINDINGS))
+    for (_, names) in JETLSCore.ORDINARY_ARGUMENT_STDLIB_MACROS
+        union!(ordinary_names, names)
+    end
+    @test JETLSCore.HARD_SCOPE_ARGUMENT_MACRO_NAMES ⊆ ordinary_names
 end
 
 @testset "`remove_macrocalls` replaces literals with unparsed interpolations" begin
@@ -600,7 +644,7 @@ end
                 "    ```",
             ), '\n'),
             # in the arguments of macro calls
-            "`echo \$(@time(string(key)))`",
+            "`echo \$(@views(string(key)))`",
             join((
                 "```",
                 "    echo \$(read(@static(Sys.isunix() ?",
@@ -621,7 +665,7 @@ end
             "lazy\"value \$(lazy\\\"nested \$key\\\")\"",
             "lazy\"value \$(`echo \$key`)\"",
             "`echo \$(lazy\"value \$key\")`",
-            "lazy\"value \$(@time(string(key)))\"",
+            "lazy\"value \$(@views(string(key)))\"",
         )
         st0 = jlparse(code; rule=:statement)
         transformed = JETLSCore.remove_macrocalls(@__MODULE__, world, st0)
@@ -646,7 +690,7 @@ end
         @test all(JS.is_leaf, JS.children(transformed))
     end
 
-    let st0 = jlparse("`echo \$(@time(xxx)) \$(@inline(yyy))`"; rule=:statement)
+    let st0 = jlparse("`echo \$(@views(xxx)) \$(@inline(yyy))`"; rule=:statement)
         transformed = JETLSCore.remove_macrocalls(@__MODULE__, world, st0)
         macrocalls = String[]
         JETLSCore.traverse(transformed) do node
@@ -708,6 +752,21 @@ end
     let st0 = jlparse("f(a) do x\n    @m(x; k=a)\nend"; rule=:statement)
         transformed = JETLSCore.remove_macrocalls(varargs_macro_context, world, st0)
         @test JS.head(transformed) === :do
+    end
+
+    # the options of `@code_typed` and the like are replaced with their values, but the
+    # arguments of a macro of the same name are kept as written
+    for (context_module, code, expected) in (
+            (code_reflection_macro_context, "@code_typed optimize=opt debuginfo=:none f(x)",
+             [:identifier, :inert, :call]),
+            (code_reflection_macro_context, "@code_typed(optimize=opt, f(x))",
+             [:identifier, :call]),
+            (code_reflection_macro_context, "@infer_effects world=w f(x)", [:identifier, :call]),
+            (same_named_macro_context, "@code_typed optimize=opt f(x)", [:(=), :call]))
+        st0 = jlparse(code; rule=:statement)
+        transformed = JETLSCore.remove_macrocalls(context_module, world, st0)
+        @test JS.head(transformed) === :block
+        @test [JS.head(c) for c in JS.children(transformed)] == expected
     end
 end
 

@@ -715,6 +715,9 @@ struct UnusedVariableData
     lhs_eq_range::Union{Nothing,Range}
     return_insert_position::Union{Nothing,Position}
     return_insert_text::Union{Nothing,String}
+    rename_ranges::Union{Nothing,Vector{Range}}
+    is_typed::Bool
+    binding_delete_range::Union{Nothing,Range}
 end
 export UnusedVariableData
 

@@ -1,8 +1,8 @@
 # This file is a part of Julia. License is MIT: https://julialang.org/license
 
 # Forked from `base/toml/parser.jl` of JuliaLang/julia at the commit in `upstream.toml`.
-# Local changes record source locations into `Parser.items` and avoid `takestring!` for
-# Julia 1.12.
+# Local changes record source locations into `Parser.items` and keep the parser working
+# on older Julia versions.
 
 using Base: IdSet
 
@@ -180,9 +180,9 @@ end
 
 function startup(l::Parser)
     # Populate our one character look-ahead
-    c = eat_char(l)
+    eat_char(l)
     # Skip BOM
-    if c === '\ufeff'
+    if peek(l) === '\ufeff'
         l.column -= 1
         eat_char(l)
     end
@@ -740,6 +740,8 @@ function recurse_dict!(l::Parser, d::Dict, dotted_keys::AbstractVector{String}, 
             # tables that were closed by a different [table] section.
             check_def = define_implicit ? true : (i == length(dotted_keys))
             @try check_allowed_add_key(l, d, check_def)
+        else
+            @try check_allowed_add_key(l, d, false)
         end
         if define_implicit && d isa TOMLDict
             push!(l.implicit_tables, d)
@@ -847,18 +849,12 @@ function parse_entry(l::Parser, d)::Union{Nothing, ParserError}
     v = get(d, last_key_part, nothing)
     if v !== nothing
         @try check_allowed_add_key(l, v)
-        if v isa TOMLDict && v in l.implicit_tables
-            return ParserError(ErrDuplicatedKey)
-        end
+        return ParserError(ErrDuplicatedKey)
     end
 
     skip_ws(l)
     entry = l.items === nothing ? nothing : enter_entry!(l, key)
     value = @try parse_value(l)
-    # Not allowed to overwrite a value with an inline dict
-    if value isa Dict && haskey(d, last_key_part)
-        return ParserError(ErrInlineTableRedefine)
-    end
     # TODO: Performance, hashing `last_key_part` again here
     d[last_key_part] = value
     entry === nothing || exit_value!(l, entry, value)
@@ -1018,6 +1014,7 @@ function parse_array(l::Parser{Dates})::Err{Vector} where Dates
     elseif T === Union{}
         new = Any[]
     elseif (T === TOMLDict) || (T === BigInt) || (T === UInt128) || (T === Int128) || (T <: Vector) ||
+        (T === Date) || (T === Time) || (T === DateTime) ||
         (Dates !== nothing && ((T === Dates.Date) || (T === Dates.Time) || (T === Dates.DateTime)))
         # do nothing, leave as Vector{Any}
         new = array
@@ -1133,22 +1130,27 @@ function parse_number_or_date_start(l::Parser)
         elseif accept(l, 'x')
             parsed_sign && return ParserError(ErrSignInNonBase10Number)
             ate, contains_underscore = @try accept_batch_underscore(l, isvalid_hex)
-            ate && return parse_hex(l, contains_underscore)
+            ate || return ParserError(ErrGenericValueError)
+            return parse_hex(l, contains_underscore)
         elseif accept(l, 'o')
             parsed_sign && return ParserError(ErrSignInNonBase10Number)
             ate, contains_underscore = @try accept_batch_underscore(l, isvalid_oct)
-            ate && return parse_oct(l, contains_underscore)
+            ate || return ParserError(ErrGenericValueError)
+            return parse_oct(l, contains_underscore)
         elseif accept(l, 'b')
             parsed_sign && return ParserError(ErrSignInNonBase10Number)
             ate, contains_underscore = @try accept_batch_underscore(l, isvalid_binary)
-            ate && return parse_bin(l, contains_underscore)
+            ate || return ParserError(ErrGenericValueError)
+            return parse_bin(l, contains_underscore)
         elseif accept(l, isdigit)
             # Could be a local time (00:30) or a zero-padded date (0001-01-01).
             # Consume remaining digits, then check for ':' or '-'.
             accept_batch(l, isdigit)
             if peek(l) == ':'
+                parsed_sign && return ParserError(ErrParsingDateTime)
                 return parse_local_time(l)
             elseif peek(l) == '-'
+                parsed_sign && return ParserError(ErrParsingDateTime)
                 return parse_datetime(l)
             else
                 return ParserError(ErrLeadingZeroNotAllowedInteger)
@@ -1175,8 +1177,10 @@ function parse_number_or_date_start(l::Parser)
     if !read_underscore
         # No underscores in date / times
         if peek(l) == '-'
+            parsed_sign && return ParserError(ErrParsingDateTime)
             return parse_datetime(l)
         elseif peek(l) == ':'
+            parsed_sign && return ParserError(ErrParsingDateTime)
             return parse_local_time(l)
         end
     end
@@ -1193,7 +1197,8 @@ function parse_number_or_date_start(l::Parser)
         accept(l, x-> x == '+' || x == '-')
         # SPEC: (which follows the same rules as decimal integer values but may include leading zeros)
         read_digit = accept_batch(l, isdigit)
-        _, read_underscore = @try accept_batch_underscore(l, isdigit, !read_digit)
+        _, contains_underscore = @try accept_batch_underscore(l, isdigit, !read_digit)
+        read_underscore |= contains_underscore
     end
     if !ok_end_value(peek(l))
         eat_char(l)
@@ -1238,9 +1243,9 @@ for (name, T1, T2, n1, n2) in (("integer", Int64,  Int128,  17,  33),
         len = length(s)
         v = try
             if len ≤ $(n1)
-                Base.parse($(T1), s; base)
+                @something(Base.tryparse($(T1), s; base), Base.parse($(T2), s; base))
             elseif $(n1) < len ≤ $(n2)
-                Base.parse($(T2), s; base)
+                @something(Base.tryparse($(T2), s; base), Base.parse(BigInt, s; base))
             else
                 Base.parse(BigInt, s; base)
             end
@@ -1499,7 +1504,7 @@ function parse_string_continue(l::Parser, multiline::Bool, quoted::Bool)::Err{St
         c = eat_char(l) # eat the character we stopped at
         next_slash = c == '\\'
         if next_slash && !quoted
-            if peek(l) == '\n' || peek(l) == '\r'
+            if multiline && (peek(l) == '\n' || peek(l) == '\r')
                 push!(l.chunks, start_chunk:(l.prevpos-1-1)) # -1 due to eating the slash
                 skip_ws_nl_no_comment(l)
                 start_chunk = l.prevpos
@@ -1549,5 +1554,20 @@ function take_chunks(l::Parser, unescape::Bool)::String
         offset += n
     end
     empty!(l.chunks)
-    return unescape ? unescape_string(str) : str
+    # TOML defines `\xHH` as the code point U+00HH, not a raw byte
+    return unescape ? unescape_hex_as_char(str) : str
+end
+
+function unescape_hex_as_char(str::String)
+    occursin("\\x", str) || return unescape_string(str)
+    io = IOBuffer()
+    chars = Iterators.Stateful(str)
+    for c in chars
+        print(io, c)
+        if c == '\\' && !isempty(chars)
+            c = popfirst!(chars)
+            print(io, c == 'x' ? "u00" : c)
+        end
+    end
+    return unescape_string(String(take!(io)))
 end

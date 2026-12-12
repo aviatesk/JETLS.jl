@@ -1,6 +1,6 @@
 name = "JETLS"
 uuid = "a3b70258-0602-4ee2-b5a6-54c2470400db"
-version = "2026.12.09"
+version = "2026.12.12"
 authors = ["Shuhei Kadowaki <aviatesk@gmail.com>"]
 
 [workspace]
@@ -30,27 +30,27 @@ TOMLSource = "7718a0b2-46c0-5f25-a46d-52644d8fb185"
 TestRunner = "65a77010-ae58-5cc9-8243-71cff1cf0f92"
 
 [sources]
-BaseSyntax = {rev = "fd93747158b92a429975de5ac910f9abe1b7ed15", subdir = "vendor/BaseSyntax", url = "https://github.com/aviatesk/JETLS.jl"}
-CodeTracking = {rev = "fd93747158b92a429975de5ac910f9abe1b7ed15", subdir = "vendor/CodeTracking", url = "https://github.com/aviatesk/JETLS.jl"}
-Compiler = {rev = "fd93747158b92a429975de5ac910f9abe1b7ed15", subdir = "vendor/Compiler", url = "https://github.com/aviatesk/JETLS.jl"}
-Glob = {rev = "fd93747158b92a429975de5ac910f9abe1b7ed15", subdir = "vendor/Glob", url = "https://github.com/aviatesk/JETLS.jl"}
-JET = {rev = "fd93747158b92a429975de5ac910f9abe1b7ed15", subdir = "vendor/JET", url = "https://github.com/aviatesk/JETLS.jl"}
-JETLSCore = {rev = "fd93747158b92a429975de5ac910f9abe1b7ed15", subdir = "vendor/JETLSCore", url = "https://github.com/aviatesk/JETLS.jl"}
-JSON3 = {rev = "fd93747158b92a429975de5ac910f9abe1b7ed15", subdir = "vendor/JSON3", url = "https://github.com/aviatesk/JETLS.jl"}
-JuliaInterpreter = {rev = "fd93747158b92a429975de5ac910f9abe1b7ed15", subdir = "vendor/JuliaInterpreter", url = "https://github.com/aviatesk/JETLS.jl"}
-JuliaLowering = {rev = "fd93747158b92a429975de5ac910f9abe1b7ed15", subdir = "vendor/JuliaLowering", url = "https://github.com/aviatesk/JETLS.jl"}
-JuliaSyntax = {rev = "fd93747158b92a429975de5ac910f9abe1b7ed15", subdir = "vendor/JuliaSyntax", url = "https://github.com/aviatesk/JETLS.jl"}
-LSP = {rev = "fd93747158b92a429975de5ac910f9abe1b7ed15", subdir = "vendor/LSP", url = "https://github.com/aviatesk/JETLS.jl"}
-LoweredCodeUtils = {rev = "fd93747158b92a429975de5ac910f9abe1b7ed15", subdir = "vendor/LoweredCodeUtils", url = "https://github.com/aviatesk/JETLS.jl"}
-MacroTools = {rev = "fd93747158b92a429975de5ac910f9abe1b7ed15", subdir = "vendor/MacroTools", url = "https://github.com/aviatesk/JETLS.jl"}
-OrderedCollections = {rev = "fd93747158b92a429975de5ac910f9abe1b7ed15", subdir = "vendor/OrderedCollections", url = "https://github.com/aviatesk/JETLS.jl"}
-Parsers = {rev = "fd93747158b92a429975de5ac910f9abe1b7ed15", subdir = "vendor/Parsers", url = "https://github.com/aviatesk/JETLS.jl"}
-PrecompileTools = {rev = "fd93747158b92a429975de5ac910f9abe1b7ed15", subdir = "vendor/PrecompileTools", url = "https://github.com/aviatesk/JETLS.jl"}
-Preferences = {rev = "fd93747158b92a429975de5ac910f9abe1b7ed15", subdir = "vendor/Preferences", url = "https://github.com/aviatesk/JETLS.jl"}
-Revise = {rev = "fd93747158b92a429975de5ac910f9abe1b7ed15", subdir = "vendor/Revise", url = "https://github.com/aviatesk/JETLS.jl"}
-StructTypes = {rev = "fd93747158b92a429975de5ac910f9abe1b7ed15", subdir = "vendor/StructTypes", url = "https://github.com/aviatesk/JETLS.jl"}
-TOMLSource = {rev = "fd93747158b92a429975de5ac910f9abe1b7ed15", subdir = "vendor/TOMLSource", url = "https://github.com/aviatesk/JETLS.jl"}
-TestRunner = {rev = "fd93747158b92a429975de5ac910f9abe1b7ed15", subdir = "vendor/TestRunner", url = "https://github.com/aviatesk/JETLS.jl"}
+BaseSyntax = {rev = "d89832cda9cd2d513c7df82919df8c4b14a86244", subdir = "vendor/BaseSyntax", url = "https://github.com/aviatesk/JETLS.jl"}
+CodeTracking = {rev = "d89832cda9cd2d513c7df82919df8c4b14a86244", subdir = "vendor/CodeTracking", url = "https://github.com/aviatesk/JETLS.jl"}
+Compiler = {rev = "d89832cda9cd2d513c7df82919df8c4b14a86244", subdir = "vendor/Compiler", url = "https://github.com/aviatesk/JETLS.jl"}
+Glob = {rev = "d89832cda9cd2d513c7df82919df8c4b14a86244", subdir = "vendor/Glob", url = "https://github.com/aviatesk/JETLS.jl"}
+JET = {rev = "d89832cda9cd2d513c7df82919df8c4b14a86244", subdir = "vendor/JET", url = "https://github.com/aviatesk/JETLS.jl"}
+JETLSCore = {rev = "d89832cda9cd2d513c7df82919df8c4b14a86244", subdir = "vendor/JETLSCore", url = "https://github.com/aviatesk/JETLS.jl"}
+JSON3 = {rev = "d89832cda9cd2d513c7df82919df8c4b14a86244", subdir = "vendor/JSON3", url = "https://github.com/aviatesk/JETLS.jl"}
+JuliaInterpreter = {rev = "d89832cda9cd2d513c7df82919df8c4b14a86244", subdir = "vendor/JuliaInterpreter", url = "https://github.com/aviatesk/JETLS.jl"}
+JuliaLowering = {rev = "d89832cda9cd2d513c7df82919df8c4b14a86244", subdir = "vendor/JuliaLowering", url = "https://github.com/aviatesk/JETLS.jl"}
+JuliaSyntax = {rev = "d89832cda9cd2d513c7df82919df8c4b14a86244", subdir = "vendor/JuliaSyntax", url = "https://github.com/aviatesk/JETLS.jl"}
+LSP = {rev = "d89832cda9cd2d513c7df82919df8c4b14a86244", subdir = "vendor/LSP", url = "https://github.com/aviatesk/JETLS.jl"}
+LoweredCodeUtils = {rev = "d89832cda9cd2d513c7df82919df8c4b14a86244", subdir = "vendor/LoweredCodeUtils", url = "https://github.com/aviatesk/JETLS.jl"}
+MacroTools = {rev = "d89832cda9cd2d513c7df82919df8c4b14a86244", subdir = "vendor/MacroTools", url = "https://github.com/aviatesk/JETLS.jl"}
+OrderedCollections = {rev = "d89832cda9cd2d513c7df82919df8c4b14a86244", subdir = "vendor/OrderedCollections", url = "https://github.com/aviatesk/JETLS.jl"}
+Parsers = {rev = "d89832cda9cd2d513c7df82919df8c4b14a86244", subdir = "vendor/Parsers", url = "https://github.com/aviatesk/JETLS.jl"}
+PrecompileTools = {rev = "d89832cda9cd2d513c7df82919df8c4b14a86244", subdir = "vendor/PrecompileTools", url = "https://github.com/aviatesk/JETLS.jl"}
+Preferences = {rev = "d89832cda9cd2d513c7df82919df8c4b14a86244", subdir = "vendor/Preferences", url = "https://github.com/aviatesk/JETLS.jl"}
+Revise = {rev = "d89832cda9cd2d513c7df82919df8c4b14a86244", subdir = "vendor/Revise", url = "https://github.com/aviatesk/JETLS.jl"}
+StructTypes = {rev = "d89832cda9cd2d513c7df82919df8c4b14a86244", subdir = "vendor/StructTypes", url = "https://github.com/aviatesk/JETLS.jl"}
+TOMLSource = {rev = "d89832cda9cd2d513c7df82919df8c4b14a86244", subdir = "vendor/TOMLSource", url = "https://github.com/aviatesk/JETLS.jl"}
+TestRunner = {rev = "d89832cda9cd2d513c7df82919df8c4b14a86244", subdir = "vendor/TestRunner", url = "https://github.com/aviatesk/JETLS.jl"}
 
 [compat]
 JET = "0.13.6"

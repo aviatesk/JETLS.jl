@@ -11,6 +11,15 @@ module lowering_module
 const B = Base
 end
 
+module stdlib_macro_module
+using InteractiveUtils: @code_typed, @infer_return_type
+using JETLSCore: Profile
+end
+
+module notebook_module
+score = 0
+end
+
 module user_macro_module
 using JETLSCore: BS, JL, SyntaxTree
 var"@throwing"(::BS.MacroContext, ::SyntaxTree) = error("user macro failed")
@@ -55,6 +64,20 @@ end
     let (err, is_user) = lowering_error(JETLSCore, "@throwing_stub_for_test x")
         @test err isa JETLSCore.JL.MacroExpansionError
         @test !is_user
+    end
+end
+
+@testset "collect_validation_errors" begin
+    st0 = jlparse("f(_, _)"; rule=:statement)
+    for (collect_validation_errors, nerrors) in ((false, 1), (true, 2))
+        err = try
+            JETLSCore.jl_lower_for_scope_resolution(lowering_module, Base.get_world_counter(),
+                st0; collect_validation_errors)
+        catch err
+            err
+        end
+        @test err isa JL.LoweringError
+        @test length(err.sts) == length(err.msgs) == nerrors
     end
 end
 
@@ -312,6 +335,193 @@ end
         offset = JETLSCore.xy_to_offset(clean_code, only(positions), @__FILE__)
         @test isnothing(JETLSCore.select_target_binding(st0_top, offset, lowering_module, Base.get_world_counter()))
     end
+
+    # Bindings within macro arguments that are not valid code on their own
+    @test with_target_binding("""
+        @trigger '*' ->
+        function italic(│stream│)
+            println(│stream│)
+        end
+        """) do _, (; ctx3, binding)
+        binfo = JL.get_binding(ctx3, binding)
+        @test binfo.name == "stream"
+        @test binfo.kind === :argument
+        return true
+    end == 4
+end
+
+@testset "jl_lower_macro_removed_for_scope_resolution" begin
+    @testset "approximate macro arguments" begin
+        for (text, expected) in (
+                ("@match x begin Some(a) => a end", ["x", "begin Some(a) => a end"]),
+                ("@inline f(x) = x", String[]),
+                ("@inline f(x) = @custom x", ["x"]),
+                ("@custom @inline f(x) = x", ["@inline f(x) = x"]),
+                ("@outer @inner x", ["@inner x"]),
+                ("@custom", String[]),
+                ("@static if true; f(x); end", String[]),
+                ("@static if true; @custom x; end", ["x"]),
+                ("@atomic x.f += y", String[]),
+                ("@atomic :monotonic x.f", String[]),
+                ("@atomicswap x.f = y", String[]),
+                ("@atomicreplace x.f y => z", String[]),
+                ("@atomiconce x.f = y", String[]),
+                ("@atomic x.f += @custom y", ["y"]),
+                ("@custom @atomic x.f += y", ["@atomic x.f += y"]),
+                ("@views x = f(y)", String[]),
+                ("@views @custom x", ["x"]),
+                ("Threads.@threads for i in xs; f(i); end", String[]),
+                ("@m(x; k=y) do z; @custom z; end", ["; k=y", "x", " do z; @custom z; end"]),
+                ("`echo \$(@custom x) \$y`", ["x"]))
+            (; relaxed_ranges, approximate_ranges) =
+                JETLSCore.jl_lower_macro_removed_for_scope_resolution(
+                    lowering_module, Base.get_world_counter(), jlparse(text; rule=:statement))
+            @test isempty(relaxed_ranges)
+            @test [text[r] for r in approximate_ranges] == expected
+        end
+        for (text, expected) in (
+                ("Profile.@profile f(@custom x)", ["x"]),
+                # Not `Profile.@profile`, though in the same package
+                ("Profile.Allocs.@profile f(@custom x)", ["f(@custom x)"]),
+                ("@code_typed f(::Int)", ["f(::Int)"]))
+            (; approximate_ranges) = JETLSCore.jl_lower_macro_removed_for_scope_resolution(
+                stdlib_macro_module, Base.get_world_counter(), jlparse(text; rule=:statement))
+            @test [text[r] for r in approximate_ranges] == expected
+        end
+        let text = "@infer_return_type world=w f(::Int)"
+            (; relaxed_ranges) = JETLSCore.jl_lower_macro_removed_for_scope_resolution(
+                stdlib_macro_module, Base.get_world_counter(), jlparse(text; rule=:statement))
+            @test [text[r] for r in relaxed_ranges] == ["::Int"]
+        end
+        let text = "@match x begin Some(a) => a; _ => 0 end"
+            (; relaxed_ranges, approximate_ranges) =
+                JETLSCore.jl_lower_macro_removed_for_scope_resolution(
+                    lowering_module, Base.get_world_counter(), jlparse(text; rule=:statement))
+            @test !isempty(relaxed_ranges)
+            @test [text[r] for r in approximate_ranges] ==
+                ["x", "begin Some(a) => a; _ => 0 end"]
+        end
+        for (code, expected) in (
+                ("│@custom│ x", false),
+                ("@outer │@custom│ x", true),
+                ("using Base: │sin│", false),
+                ("@custom using Base: │sin│", true),
+                ("export │foo│", false),
+                ("@custom export │foo│", true),
+                ("@atomic x.f += │y│", false),
+                ("@custom @atomic x.f += │y│", true))
+            @test with_target_binding(code) do _, (; binding, approximate_ranges)
+                @test JETLSCore.within_approximate_ranges(
+                    JS.byte_range(binding), approximate_ranges) === expected
+                return true
+            end == 2
+        end
+    end
+
+    # A top-level loop in a notebook assigns to an existing global, unlike the expansions of
+    # the loop macros
+    @testset "loop macros keep the hard scope of their expansions" begin
+        for (code, kind) in (
+                ("for i in 1:2; │score│ = i; end", :global),
+                ("Threads.@threads for i in 1:2; │score│ = i; end", :local),
+                ("Threads.@threads :static for i in 1:2; │score│ = i; end", :local),
+                ("@simd for i in 1:2; │score│ = i; end", :local),
+                ("@sync Threads.@threads for i in 1:2; │score│ = i; end", :local))
+            clean_code, positions = JETLSCore.get_text_and_positions(code)
+            offset = JETLSCore.xy_to_offset(clean_code, first(positions), @__FILE__)
+            (; ctx3, binding) = JETLSCore.select_target_binding(
+                jlparse(clean_code), offset, notebook_module, Base.get_world_counter();
+                soft_scope = true)
+            @test JL.get_binding(ctx3, binding).kind === kind
+        end
+    end
+
+    function relaxed_texts(text::AbstractString)
+        (; relaxed_ranges) = JETLSCore.jl_lower_macro_removed_for_scope_resolution(
+            lowering_module, Base.get_world_counter(), jlparse(text; rule=:statement))
+        return sort!([text[range] for range in relaxed_ranges])
+    end
+
+    @test isempty(relaxed_texts("@inline f(x) = x"))
+
+    # Replacing `'*'` with `nothing` leaves `->` without valid arguments, which is relaxed
+    # next, so `italic` stays a global method definition
+    let text = """
+        @trigger '*' ->
+        function italic(stream)
+            stream
+        end"""
+        @test relaxed_texts(text) == [text[sizeof("@trigger ")+1:end], "*"]
+    end
+
+    # The innermost node on the path to the error is relaxed
+    @test relaxed_texts("""
+        function f(x, y)
+            @match x begin
+                Some(a) => a
+                _ => y
+            end
+        end""") == ["_"]
+
+    @test relaxed_texts("""
+        @match x begin
+            (a, _) => a
+        end""") == ["_"]
+
+    # Relaxing the innermost node keeps the enclosing definitions and scopes
+    function binding_kinds(text::AbstractString, name::AbstractString)
+        (; ctx3) = JETLSCore.jl_lower_macro_removed_for_scope_resolution(
+            lowering_module, Base.get_world_counter(), jlparse(text; rule=:statement))
+        return Set(binfo.kind for binfo in ctx3.bindings.info
+            if !binfo.is_internal && binfo.name == name)
+    end
+    let text = "@with_kw struct A; x::Int = 1; y = 2; A(x) = new(x, 2); end"
+        @test isempty(binding_kinds(text, "y"))
+        @test binding_kinds(text, "x") == Set((:argument,))
+    end
+    @test binding_kinds("@custom let x = 1; _ end", "x") == Set((:local,))
+    @test binding_kinds("@custom map(x -> _ + x, xs)", "x") == Set((:argument,))
+    @test binding_kinds("@kernel function f(A, @Const(B)); A[1] = B[1]; end", "B") ==
+        Set((:argument,))
+    @test binding_kinds("function f(m, x); @constraint(m, [i=1:3], x[i] <= 1); end", "i") ==
+        Set((:local,))
+
+    # Relaxing keeps names that are not references from being resolved as references
+    @test isempty(binding_kinds("@chain data model(; key=_)", "key"))
+    @test isempty(binding_kinds("@transform(df, :z = 1)", "z"))
+
+    # A macrocall kept by `remove_macrocalls` is relaxed before the nodes within it, since
+    # its expansion may fail on relaxed arguments
+    let text = "@custom Base.@kwdef struct A; x::Int = _; end"
+        @test relaxed_texts(text) == [" x::Int = _", text[sizeof("@custom ")+1:end], "_"]
+    end
+
+    # Nodes are relaxed for all errors at once, so the number of retries does not grow with
+    # the number of branches of the same shape
+    let text = "@match x begin\n" * join(("    (a$i, _) => a$i" for i = 1:20), '\n') * "\nend"
+        lower(max_relaxation_rounds) = JETLSCore.jl_lower_macro_removed_for_scope_resolution(
+            lowering_module, Base.get_world_counter(), jlparse(text; rule=:statement);
+            max_relaxation_rounds)
+        @test length(lower(1).relaxed_ranges) == 20
+        @test_throws JL.LoweringError lower(0)
+    end
+
+    # Errors outside of removed macrocalls, including those in the arguments of `@static` and
+    # the `@atomic` macros, are not recovered
+    @test_throws JL.LoweringError relaxed_texts("@static if true; _; end")
+    @test relaxed_texts("@custom @static if true; _; end") == ["_"]
+    @test_throws JL.LoweringError relaxed_texts("@atomic x.f += _")
+    @test_throws JL.LoweringError relaxed_texts("""
+        function f(x)
+            @inline _ + x
+        end""")
+    @test_throws JL.LoweringError relaxed_texts("""
+        function f(x)
+            @match x begin
+                _ => x
+            end
+            return _
+        end""")
 end
 
 @testset "macro definition bindings" begin
@@ -400,12 +610,18 @@ function with_target_binding_definitions(f, text::AbstractString; kwargs...)
     cnt = 0
     for (i, pos) in enumerate(positions)
         offset = JETLSCore.xy_to_offset(clean_code, pos, @__FILE__)
-        cnt += f(i, JETLSCore.select_target_binding_definitions(st0_top, offset, lowering_module, Base.get_world_counter()))
+        res = JETLSCore.select_target_binding(st0_top, offset, lowering_module, Base.get_world_counter())
+        if res !== nothing
+            (; ctx3, st3, binding) = res
+            defs = JETLSCore.lookup_binding_definitions(st3, JL.get_binding(ctx3, binding))
+            res = isempty(defs) ? nothing : (binding, defs)
+        end
+        cnt += f(i, res)
     end
     return cnt
 end
 
-@testset "`select_target_binding_definitions" begin
+@testset "`lookup_binding_definitions`" begin
     @test with_target_binding_definitions("""
         function mapfunc(xs)
             Any[Core.Const(x│)

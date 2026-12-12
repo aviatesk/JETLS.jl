@@ -858,15 +858,6 @@ const DEFAULT_CONFIG = JETLSConfig(;
         InlayHintTypesConfig(true)),
     initialization_options = DEFAULT_INIT_OPTIONS)
 
-function get_default_config(path::Symbol...)
-    if length(path) ≥ 1
-        @assert first(path) !== :initialization_options "Do not use `JETLSConfig` to get initialization options"
-    end
-    config = getobjpath(DEFAULT_CONFIG, path...)
-    @assert !isnothing(config) "Invalid default configuration values"
-    return config
-end
-
 const EMPTY_CONFIG = JETLSConfig()
 
 struct ConfigManagerData
@@ -956,8 +947,12 @@ JS.source_location(cst::CachedSyntaxTree) = (cst.line, cst.column)
 struct CachedBindingOccurrence
     tree::CachedSyntaxTree
     kind::Symbol
-    function CachedBindingOccurrence(occurrence::BindingOccurrence)
-        return new(CachedSyntaxTree(occurrence.tree), occurrence.kind)
+    # Whether the occurrence is within macro arguments that are resolved only
+    # approximately, where it may not refer to the binding
+    # (see `jl_lower_macro_removed_for_scope_resolution`)
+    approximate::Bool
+    function CachedBindingOccurrence(occurrence::BindingOccurrence, approximate::Bool)
+        return new(CachedSyntaxTree(occurrence.tree), occurrence.kind, approximate)
     end
 end
 

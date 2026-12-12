@@ -275,12 +275,26 @@ function resolve_macrocall_object(context_module::Module, world::UInt, st0::Synt
     return macro_const.val
 end
 
+# The name of the macro function is compared first, since it is much cheaper than looking up
+# the binding in `world`. This requires `name` to be the name the macro is defined with.
 function is_macro_object_binding(
         macro_object, world::UInt, defining_module::Module, name::Symbol
     )
+    macro_object isa Function && nameof(macro_object) === name || return false
     Base.invoke_in_world(world, isdefinedglobal, defining_module, name) || return false
     target = Base.invoke_in_world(world, getglobal, defining_module, name)
     return macro_object === target
+end
+
+function is_macro_object_in(
+        macro_object, world::UInt, bindings::Tuple{Vararg{Pair{Module,Symbol}}}
+    )
+    macro_object isa Function || return false
+    name = nameof(macro_object)
+    return any(bindings) do (defining_module, binding_name)
+        binding_name === name &&
+            is_macro_object_binding(macro_object, world, defining_module, name)
+    end
 end
 
 function is_macrocall_binding0(
@@ -306,9 +320,7 @@ function is_new_style_macrocall0(
         context_module::Module, world::UInt, st0::SyntaxTree
     )
     macro_object = @something resolve_macrocall_object(context_module, world, st0) return false
-    return any(NEW_STYLE_MACRO_BINDINGS) do (defining_module, name)
-        is_macro_object_binding(macro_object, world, defining_module, name)
-    end
+    return is_macro_object_in(macro_object, world, NEW_STYLE_MACRO_BINDINGS)
 end
 
 is_doc0_any(st0::SyntaxTree) = is_macrocall_st0(st0, "@doc") # Explicit `@doc` can have any module set.
@@ -333,6 +345,84 @@ is_synthesized_macro_name(macro_name::SyntaxTree) =
 
 is_static0(context_module::Module, world::UInt, st0::SyntaxTree) =
     is_macrocall_binding0(context_module, world, st0, Base, Symbol("@static"))
+
+# Old-style macros whose arguments are ordinary code that refers to the same bindings as it
+# would without the macro, so `remove_macrocalls` doesn't collect them as approximate.
+const ORDINARY_ARGUMENT_MACRO_BINDINGS = (
+    Base => Symbol("@atomic"),
+    Base => Symbol("@atomiconce"),
+    Base => Symbol("@atomicreplace"),
+    Base => Symbol("@atomicswap"),
+    Base => Symbol("@ccallable"),
+    Base => Symbol("@constprop"),
+    Base => Symbol("@nospecializeinfer"),
+    Base => Symbol("@polly"),
+    Base => Symbol("@simd"),
+    Base => Symbol("@view"),
+    Base => Symbol("@views"),
+    Base.Threads => Symbol("@threads"),
+)
+
+# Identified by `PkgId` since JETLSCore doesn't depend on all of them
+const ORDINARY_ARGUMENT_STDLIB_MACROS = (
+    Base.PkgId(Base.UUID("8ba89e20-285c-5b6f-9357-94700520ee1b"), "Distributed") =>
+        (Symbol("@distributed"),),
+    Base.PkgId(Base.UUID("de0858da-6303-5e67-8744-51eddeeeb8d7"), "Printf") =>
+        (Symbol("@printf"), Symbol("@sprintf")),
+    Base.PkgId(Base.UUID("9abbd945-dff8-562f-b5e8-e1ebf5ef1b79"), "Profile") =>
+        (Symbol("@profile"), Symbol("@profile_walltime")),
+)
+
+# The macros above that expand their loop in a `let` or a closure, whose hard scope
+# `remove_macrocalls` keeps by lifting their arguments into a `let`. A top-level loop in a
+# notebook would otherwise assign to a global of the same name.
+const HARD_SCOPE_ARGUMENT_MACRO_NAMES =
+    (Symbol("@distributed"), Symbol("@simd"), Symbol("@threads"))
+
+# The name of the macro that `st0` calls if it is one of the macros above, or `nothing`
+function ordinary_argument_macro_name0(
+        context_module::Module, world::UInt, st0::SyntaxTree
+    )
+    macro_object = @something resolve_macrocall_object(context_module, world, st0) return nothing
+    macro_object isa Function || return nothing
+    name = nameof(macro_object)
+    is_macro_object_in(macro_object, world, ORDINARY_ARGUMENT_MACRO_BINDINGS) && return name
+    for (stdlib, names) in ORDINARY_ARGUMENT_STDLIB_MACROS
+        is_stdlib_macro_object(macro_object, world, stdlib, names) && return name
+    end
+    return nothing
+end
+
+const INTERACTIVEUTILS_PKGID =
+    Base.PkgId(Base.UUID("b77e0a4c-d291-57a0-90e8-8db25a27a240"), "InteractiveUtils")
+
+# The InteractiveUtils macros that take `name=value` options before the call to reflect on,
+# e.g. `optimize=false` in `@code_typed optimize=false f(x)`
+const REFLECTION_OPTION_MACROS = (
+    Symbol("@code_ircode"), Symbol("@code_llvm"), Symbol("@code_lowered"),
+    Symbol("@code_native"), Symbol("@code_typed"), Symbol("@code_warntype"),
+    Symbol("@infer_effects"), Symbol("@infer_exception_type"), Symbol("@infer_return_type"))
+
+function takes_reflection_options0(
+        context_module::Module, world::UInt, st0::SyntaxTree
+    )
+    macro_object = @something resolve_macrocall_object(context_module, world, st0) return false
+    return is_stdlib_macro_object(
+        macro_object, world, INTERACTIVEUTILS_PKGID, REFLECTION_OPTION_MACROS)
+end
+
+function is_stdlib_macro_object(
+        macro_object, world::UInt, stdlib::Base.PkgId, names::Tuple{Vararg{Symbol}}
+    )
+    macro_object isa Function || return false
+    name = nameof(macro_object)
+    name in names || return false
+    defining_module = parentmodule(macro_object)
+    # Submodules share the `PkgId` of the root module, e.g. `Profile.Allocs.@profile`
+    return parentmodule(defining_module) === defining_module &&
+        Base.PkgId(defining_module) == stdlib &&
+        is_macro_object_binding(macro_object, world, defining_module, name)
+end
 
 """
     collect_import_names(st0::SyntaxTree) -> Vector{Pair{SyntaxTree, String}}
@@ -474,6 +564,12 @@ function is_nospecialize_or_specialize_macrocall3(st3::SyntaxTree)
     return get_name_val(macro_name) in ("nospecialize", "specialize")
 end
 
+is_name_value_argument(st0::SyntaxTree) =
+    JS.head(st0) === :(=) && JS.numchildren(st0) == 2 && JS.head(st0[1]) === :identifier
+
+has_leading_name_value_argument(macrocall::SyntaxTree) =
+    any(i -> is_name_value_argument(macrocall[i]), 2:JS.numchildren(macrocall)-1)
+
 function push_macrocall_argument!(new_children::SyntaxList, arg::SyntaxTree)
     if JS.head(arg) === :parameters
         for param in JS.children(arg)
@@ -492,7 +588,8 @@ end
 
 function _remove_macrocalls(
         context_module::Union{Nothing,Module}, world::UInt, st0::SyntaxTree;
-        strip_static::Bool = false
+        strip_static::Bool = false,
+        removed_macro_ranges::Union{Nothing,Vector{UnitRange{Int}}} = nothing
     )
     if JS.head(st0) === :macrocall
         is_new_style = context_module !== nothing &&
@@ -506,7 +603,8 @@ function _remove_macrocalls(
             push!(new_children, st0[1])
             changed = false
             for i = 2:JS.numchildren(st0)
-                child, child_changed = _remove_macrocalls(context_module, world, st0[i]; strip_static)
+                child, child_changed = _remove_macrocalls(
+                    context_module, world, st0[i]; strip_static, removed_macro_ranges)
                 changed |= child_changed
                 push!(new_children, child)
             end
@@ -519,10 +617,28 @@ function _remove_macrocalls(
         stripped = strip_interpolated_literal(context_module, world, st0)
         if stripped !== nothing
             stripped === st0 && return st0, false
-            return first(_remove_macrocalls(context_module, world, stripped; strip_static)), true
+            return first(_remove_macrocalls(
+                context_module, world, stripped; strip_static, removed_macro_ranges)), true
         end
+        # Resolved even without `removed_macro_ranges`, e.g. within the arguments of another
+        # removed macrocall, to keep the hard scope of `HARD_SCOPE_ARGUMENT_MACRO_NAMES`
+        ordinary_macro_name = if context_module === nothing
+            nothing
+        elseif strip_current_static
+            Symbol("@static")
+        else
+            ordinary_argument_macro_name0(context_module, world, st0)
+        end
+        ordinary_arguments = ordinary_macro_name !== nothing
+        nargs = JS.numchildren(st0)
+        takes_options = context_module !== nothing && has_leading_name_value_argument(st0) &&
+            takes_reflection_options0(context_module, world, st0)
         new_children = SyntaxList()
         for i = 2:JS.numchildren(st0)
+            if (removed_macro_ranges !== nothing && !ordinary_arguments &&
+                !is_synthesized_value(st0[i]))
+                push!(removed_macro_ranges, JS.byte_range(st0[i]))
+            end
             # `$` interpolations at macrocall-argument position are legal only
             # because the macro will typically splice the argument into a
             # `quote`/`:(...)` (`@eval`, code-generating macros, user-defined
@@ -530,8 +646,17 @@ function _remove_macrocalls(
             # arguments out of the macrocall into a bare `block`, any surviving
             # `$` would be out of context and fail lowering, so unwrap
             # interpolations on the lifted child.
-            stripped, _ = _remove_macrocalls(context_module, world, st0[i]; strip_static)
-            push_macrocall_argument!(new_children, _unwrap_interpolations(stripped)[1])
+            stripped, _ = _remove_macrocalls(
+                context_module, world, st0[i]; strip_static,
+                removed_macro_ranges = ordinary_arguments ? removed_macro_ranges : nothing)
+            arg = _unwrap_interpolations(stripped)[1]
+            if takes_options && i < nargs && is_name_value_argument(arg)
+                arg = arg[2]
+            end
+            push_macrocall_argument!(new_children, arg)
+        end
+        if ordinary_macro_name in HARD_SCOPE_ARGUMENT_MACRO_NAMES
+            return JL.@ast(_, st0, [:let [:block] [:block new_children...]]), true
         end
         return JL.@ast(_, st0, [:block new_children...]), true
     elseif JS.is_leaf(st0)
@@ -551,13 +676,19 @@ function _remove_macrocalls(
     for c in JS.children(st0)
         child_context = JS.head(st0) === :module && JS.head(c) === :block ?
             inner_context : context_module
-        nc, cc = _remove_macrocalls(child_context, world, c; strip_static)
+        nc, cc = _remove_macrocalls(
+            child_context, world, c; strip_static, removed_macro_ranges)
         changed |= cc
         push!(new_children, nc)
     end
     if (JS.head(st0) === :do && JS.numchildren(st0) == 2 &&
         JS.head(st0[1]) === :macrocall && JS.head(new_children[1]) !== :macrocall)
         # The `do` block of a removed macrocall is left without a call to pass it to
+        if removed_macro_ranges !== nothing
+            lambda_range = JS.byte_range(st0[2])
+            filter!(r -> !(r ⊆ lambda_range), removed_macro_ranges)
+            push!(removed_macro_ranges, lambda_range)
+        end
         lambda = unwrap_interpolations(new_children[2])
         return JL.@ast(_, st0, [:block new_children[1] lambda]), true
     end
@@ -621,7 +752,8 @@ end
 """
     remove_macrocalls(
         context_module::Module, world::UInt, st0::SyntaxTree;
-        strip_static::Bool=false
+        strip_static::Bool=false,
+        removed_macro_ranges::Union{Nothing,Vector{UnitRange{Int}}}=nothing
     ) -> SyntaxTree
 
 Convert each old-style `macrocall` node to a `block` node, keeping the arguments intact
@@ -642,6 +774,19 @@ parameters after `;`, e.g. `@m(x; a, b=c, d...)`, with `a`, `c`, and `d`, where 
 of a keyword argument is dropped since it doesn't refer to a binding, and a splatted
 argument, e.g. `@m(xs...)`, with `xs`. The `do` block of `@m(x) do ... end` is kept as an
 anonymous function next to the arguments, since the macro would receive it as an argument.
+The options of the InteractiveUtils macros like `@code_typed` are replaced with their
+values in the same way, e.g. `optimize=opt` in `@code_typed optimize=opt f(x)` with `opt`.
+
+If provided, `removed_macro_ranges` collects the byte ranges of the removed macrocalls'
+arguments, including the `do` block of `@m(x) do ... end`. These ranges are approximate
+for binding resolution even when the arguments lower successfully as ordinary code. Nested
+ranges already covered by an outer removed macro's arguments are not collected separately.
+The arguments of `@static` conditionals removed by `strip_static=true` and of the macros in
+`ORDINARY_ARGUMENT_MACRO_BINDINGS` and `ORDINARY_ARGUMENT_STDLIB_MACROS`, e.g. `@atomic`
+and `@views`, and the interpolations of the literals replaced above are ordinary code, so
+they are not collected either, but the removed macrocalls within them are. The arguments of
+the loop macros among them, e.g. `Threads.@threads`, are lifted into a `let` instead of a
+`block`, keeping the hard scope that their expansions give the loop.
 
 With `strip_static=true`, `@static` conditionals are also rewritten to plain runtime
 conditionals (keeping every branch) rather than expanded to the single branch selected
@@ -685,9 +830,121 @@ any bindings or control flow the macros themselves would have introduced.
 """
 function remove_macrocalls(
         context_module::Module, world::UInt, st0::SyntaxTree;
-        strip_static::Bool = false
+        strip_static::Bool = false,
+        removed_macro_ranges::Union{Nothing,Vector{UnitRange{Int}}} = nothing
     )
-    return first(_remove_macrocalls(context_module, world, st0; strip_static))
+    return first(_remove_macrocalls(
+        context_module, world, st0; strip_static, removed_macro_ranges))
+end
+
+"""
+    relax_nodes(st0::SyntaxTree, relaxed::Set{SyntaxTree}) -> SyntaxTree
+
+Relax each node of `st0` in `relaxed`:
+- A leaf or a quoted node, e.g. `:x`, is replaced with `nothing`, so that names that are
+  not references, e.g. `k` in `f(; k=_)` and `x` in `:x = y`, are not resolved as such.
+- A `block` is spliced into its parent, e.g. the one that replaces `@Const(x)` in a
+  function signature.
+- An assignment to a name, e.g. `i = 1:n` in JuMP's `[i = 1:n]`, is wrapped in a `block`,
+  so that it still defines the name.
+- Any other node is replaced with a `block` of its children.
+
+Once a field with a default value of a `struct`, e.g. `x::Int = 1` in
+`@with_kw struct A ... end`, is relaxed, all such fields of the `struct` are replaced with
+their declarations, since lowering reports only the first of them.
+See [`jl_lower_macro_removed_for_scope_resolution`](@ref).
+"""
+function relax_nodes(st0::SyntaxTree, relaxed::Set{SyntaxTree}; struct_body::Bool = false)
+    is_relaxed = st0 in relaxed
+    if JS.is_leaf(st0) || (is_relaxed && JS.head(st0) in (:inert, :quote))
+        return is_relaxed ? JL.@ast(_, st0, nothing::value) : st0
+    end
+    relax_fields = struct_body &&
+        any(child -> child in relaxed && is_field_with_default(child), JS.children(st0))
+    new_children = SyntaxList()
+    changed = false
+    for child in JS.children(st0)
+        if relax_fields && is_field_with_default(child)
+            child = child[1]
+            changed = true
+        end
+        if JS.head(child) === :block && child in relaxed
+            for grandchild in JS.children(child)
+                is_synthesized_value(grandchild) ||
+                    push!(new_children, relax_nodes(grandchild, relaxed))
+            end
+            changed = true
+            continue
+        end
+        new_child = relax_nodes(child, relaxed;
+            struct_body = JS.head(st0) === :struct && JS.head(child) === :block)
+        changed |= new_child !== child
+        push!(new_children, new_child)
+    end
+    if is_relaxed
+        if JS.head(st0) === :(=) && JS.head(st0[1]) === :identifier
+            return JL.@ast(_, st0, [:block BS.@mknode(st0; children=new_children)])
+        end
+        return JL.@ast(_, st0, [:block new_children...])
+    end
+    return changed ? BS.@mknode(st0; children=new_children) : st0
+end
+
+is_field_with_default(st0::SyntaxTree) =
+    JS.head(st0) === :(=) && JS.numchildren(st0) == 2 && (JS.head(st0[1]) === :identifier ||
+        (JS.head(st0[1]) === :(::) && JS.numchildren(st0[1]) == 2 &&
+         JS.head(st0[1][1]) === :identifier))
+
+"""
+    next_relaxation(
+            st0::SyntaxTree, relaxed::Set{SyntaxTree},
+            approximate_ranges::Vector{UnitRange{Int}}, error_range::UnitRange{Int}
+        ) -> Union{Nothing,SyntaxTree}
+
+Select the node of `st0`, a tree whose macrocalls have been removed by
+[`remove_macrocalls`](@ref), to relax for a lowering error at `error_range`: on the path
+from `st0` down to the error, the innermost node within `approximate_ranges`, i.e. the
+arguments of the removed macrocalls, that is not relaxed yet. A `block` is selected only
+when the error is at the `block` itself, e.g. the one that replaces `@Const(x)` in
+`@kernel function f(@Const(x)) ... end`. Relaxing the innermost node keeps the enclosing
+definitions and scopes intact, e.g. the `struct` in `@with_kw struct A; x::Int = 1; end`
+and the `function` in the `@kernel` example above. A macrocall kept by `remove_macrocalls`
+is selected before the nodes within it, since its expansion may fail on relaxed arguments.
+Return `nothing` if the error is not within `approximate_ranges` or there is nothing left
+to relax.
+See [`jl_lower_macro_removed_for_scope_resolution`](@ref).
+"""
+function next_relaxation(
+        st0::SyntaxTree, relaxed::Set{SyntaxTree},
+        approximate_ranges::Vector{UnitRange{Int}}, error_range::UnitRange{Int}
+    )
+    candidate = nothing
+    node = st0
+    while true
+        if (node ∉ relaxed && !is_synthesized_value(node) &&
+            (JS.head(node) !== :block || JS.byte_range(node) == error_range) &&
+            within_approximate_ranges(JS.byte_range(node), approximate_ranges))
+            candidate = node
+            JS.head(node) === :macrocall && break
+        end
+        node = @something narrowest_child_covering(node, error_range) break
+    end
+    return candidate
+end
+
+# A child may cover its whole parent, e.g. the synthesized first child of a `struct`, so the
+# narrowest child is selected rather than the first one
+function narrowest_child_covering(st0::SyntaxTree, range::UnitRange{Int})
+    JS.is_leaf(st0) && return nothing
+    narrowest = nothing
+    for child in JS.children(st0)
+        child_range = JS.byte_range(child)
+        first(child_range) ≤ first(range) && last(range) ≤ last(child_range) || continue
+        if narrowest === nothing || length(child_range) < length(JS.byte_range(narrowest))
+            narrowest = child
+        end
+    end
+    return narrowest
 end
 
 # Iteratively peel a function-definition signature's `where {…}` clauses and outer `::T`
@@ -924,7 +1181,7 @@ function iterate_toplevel_tree(callback, st0_top::SyntaxTree)
         elseif JS.head(st0) === :module
             # The body `:block` is typically the last child, but trailing
             # `:error` nodes from incomplete code can push it earlier.
-            stblk_idx = @something findlast(i::Int -> JS.head(st0[i]) === :block,
+            stblk_idx = @something findlast(i -> JS.head(st0[i]) === :block,
                 1:JS.numchildren(st0)) continue
             stblk = st0[stblk_idx]
             for i = JS.numchildren(stblk):-1:1 # reversed since we use `pop!`
@@ -1026,7 +1283,7 @@ struct TokenCursor
     next_byte::UInt32
 end
 function TokenCursor(ps::JS.ParseStream)
-    tokens = filter(tok::JS.RawGreenNode -> !JS.is_non_terminal(tok) && JS.kind(tok) !== JS.K"TOMBSTONE", ps.output)
+    tokens = filter(tok -> !JS.is_non_terminal(tok) && JS.kind(tok) !== JS.K"TOMBSTONE", ps.output)
     next_byte = 1
     if !isempty(tokens)
         next_byte += tokens[1].byte_span

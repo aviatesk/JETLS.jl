@@ -274,9 +274,6 @@ end
 # AbstractAnalyzer API
 # ====================
 
-const empty_target_modules = Set{Module}()
-const resolver_hash = rand(UInt)
-
 JETInterface.AnalyzerState(analyzer::LSAnalyzer) = analyzer.state
 function JETInterface.AbstractAnalyzer(analyzer::LSAnalyzer, state::AnalyzerState)
     analysis_cache_key = JET.compute_hash(state.inf_params, analyzer.invariable_analysis_hash)

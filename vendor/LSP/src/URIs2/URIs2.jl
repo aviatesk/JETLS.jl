@@ -5,7 +5,7 @@
 # TODO Move this under LSP.jl?
 module URIs2
 
-export @uri_str, UNSAVED_DOCUMENT_SCHEMES, URI, filename2uri, filepath2uri, isunsavedfile,
+export UNSAVED_DOCUMENT_SCHEMES, URI, filename2uri, filepath2uri, isunsavedfile,
     isunsaveduri, uri2filename, uri2filepath
 
 using StructTypes: StructTypes
@@ -183,11 +183,6 @@ end
     end
 end
 
-@inline function is_ipliteral(_s::AbstractString)
-    # TODO Implement this
-    return false
-end
-
 function encode_host(io::IO, s::AbstractString)
     if is_ipv4address(s) # || is_ipliteral(s)
         print(io, s)
@@ -253,8 +248,6 @@ function Base.show(io::IO, uri::URI)
 
     return nothing
 end
-
-macro uri_str(s::AbstractString) URI(s) end
 
 include("uri-helpers.jl")
 
