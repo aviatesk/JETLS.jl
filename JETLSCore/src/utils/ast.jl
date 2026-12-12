@@ -348,27 +348,16 @@ is_static0(context_module::Module, world::UInt, st0::SyntaxTree) =
 
 # Old-style macros whose arguments are ordinary code that refers to the same bindings as it
 # would without the macro, so `remove_macrocalls` doesn't collect them as approximate.
-# The bodies of `@simd`, `Threads.@threads`, and `@distributed` are expanded in a `let` or a
-# closure, which resolves names the same as a `for` loop does inside a function.
 const ORDINARY_ARGUMENT_MACRO_BINDINGS = (
-    Base => Symbol("@allocated"),
-    Base => Symbol("@allocations"),
     Base => Symbol("@atomic"),
     Base => Symbol("@atomiconce"),
     Base => Symbol("@atomicreplace"),
     Base => Symbol("@atomicswap"),
-    Base => Symbol("@boundscheck"),
     Base => Symbol("@ccallable"),
     Base => Symbol("@constprop"),
-    Base => Symbol("@elapsed"),
-    Base => Symbol("@evalpoly"),
     Base => Symbol("@nospecializeinfer"),
     Base => Symbol("@polly"),
-    Base => Symbol("@showtime"),
     Base => Symbol("@simd"),
-    Base => Symbol("@time"),
-    Base => Symbol("@timed"),
-    Base => Symbol("@timev"),
     Base => Symbol("@view"),
     Base => Symbol("@views"),
     Base.Threads => Symbol("@threads"),
@@ -378,29 +367,61 @@ const ORDINARY_ARGUMENT_MACRO_BINDINGS = (
 const ORDINARY_ARGUMENT_STDLIB_MACROS = (
     Base.PkgId(Base.UUID("8ba89e20-285c-5b6f-9357-94700520ee1b"), "Distributed") =>
         (Symbol("@distributed"),),
-    Base.PkgId(Base.UUID("b77e0a4c-d291-57a0-90e8-8db25a27a240"), "InteractiveUtils") =>
-        (Symbol("@code_ircode"), Symbol("@code_llvm"), Symbol("@code_lowered"),
-         Symbol("@code_native"), Symbol("@code_typed"), Symbol("@code_warntype"),
-         Symbol("@which")),
     Base.PkgId(Base.UUID("de0858da-6303-5e67-8744-51eddeeeb8d7"), "Printf") =>
         (Symbol("@printf"), Symbol("@sprintf")),
     Base.PkgId(Base.UUID("9abbd945-dff8-562f-b5e8-e1ebf5ef1b79"), "Profile") =>
         (Symbol("@profile"), Symbol("@profile_walltime")),
 )
 
-function is_ordinary_argument_macrocall0(
+# The macros above that expand their loop in a `let` or a closure, whose hard scope
+# `remove_macrocalls` keeps by lifting their arguments into a `let`. A top-level loop in a
+# notebook would otherwise assign to a global of the same name.
+const HARD_SCOPE_ARGUMENT_MACRO_NAMES =
+    (Symbol("@distributed"), Symbol("@simd"), Symbol("@threads"))
+
+# The name of the macro that `st0` calls if it is one of the macros above, or `nothing`
+function ordinary_argument_macro_name0(
+        context_module::Module, world::UInt, st0::SyntaxTree
+    )
+    macro_object = @something resolve_macrocall_object(context_module, world, st0) return nothing
+    macro_object isa Function || return nothing
+    name = nameof(macro_object)
+    is_macro_object_in(macro_object, world, ORDINARY_ARGUMENT_MACRO_BINDINGS) && return name
+    for (stdlib, names) in ORDINARY_ARGUMENT_STDLIB_MACROS
+        is_stdlib_macro_object(macro_object, world, stdlib, names) && return name
+    end
+    return nothing
+end
+
+const INTERACTIVEUTILS_PKGID =
+    Base.PkgId(Base.UUID("b77e0a4c-d291-57a0-90e8-8db25a27a240"), "InteractiveUtils")
+
+# The InteractiveUtils macros that take `name=value` options before the call to reflect on,
+# e.g. `optimize=false` in `@code_typed optimize=false f(x)`
+const REFLECTION_OPTION_MACROS = (
+    Symbol("@code_ircode"), Symbol("@code_llvm"), Symbol("@code_lowered"),
+    Symbol("@code_native"), Symbol("@code_typed"), Symbol("@code_warntype"),
+    Symbol("@infer_effects"), Symbol("@infer_exception_type"), Symbol("@infer_return_type"))
+
+function takes_reflection_options0(
         context_module::Module, world::UInt, st0::SyntaxTree
     )
     macro_object = @something resolve_macrocall_object(context_module, world, st0) return false
-    is_macro_object_in(macro_object, world, ORDINARY_ARGUMENT_MACRO_BINDINGS) && return true
+    return is_stdlib_macro_object(
+        macro_object, world, INTERACTIVEUTILS_PKGID, REFLECTION_OPTION_MACROS)
+end
+
+function is_stdlib_macro_object(
+        macro_object, world::UInt, stdlib::Base.PkgId, names::Tuple{Vararg{Symbol}}
+    )
     macro_object isa Function || return false
     name = nameof(macro_object)
-    return any(ORDINARY_ARGUMENT_STDLIB_MACROS) do (stdlib, names)
-        name in names || return false
-        defining_module = parentmodule(macro_object)
-        return Base.PkgId(defining_module) == stdlib &&
-            is_macro_object_binding(macro_object, world, defining_module, name)
-    end
+    name in names || return false
+    defining_module = parentmodule(macro_object)
+    # Submodules share the `PkgId` of the root module, e.g. `Profile.Allocs.@profile`
+    return parentmodule(defining_module) === defining_module &&
+        Base.PkgId(defining_module) == stdlib &&
+        is_macro_object_binding(macro_object, world, defining_module, name)
 end
 
 """
@@ -543,6 +564,12 @@ function is_nospecialize_or_specialize_macrocall3(st3::SyntaxTree)
     return get_name_val(macro_name) in ("nospecialize", "specialize")
 end
 
+is_name_value_argument(st0::SyntaxTree) =
+    JS.head(st0) === :(=) && JS.numchildren(st0) == 2 && JS.head(st0[1]) === :identifier
+
+has_leading_name_value_argument(macrocall::SyntaxTree) =
+    any(i -> is_name_value_argument(macrocall[i]), 2:JS.numchildren(macrocall)-1)
+
 function push_macrocall_argument!(new_children::SyntaxList, arg::SyntaxTree)
     if JS.head(arg) === :parameters
         for param in JS.children(arg)
@@ -593,9 +620,19 @@ function _remove_macrocalls(
             return first(_remove_macrocalls(
                 context_module, world, stripped; strip_static, removed_macro_ranges)), true
         end
-        ordinary_arguments = removed_macro_ranges !== nothing && (strip_current_static ||
-            (context_module !== nothing &&
-             is_ordinary_argument_macrocall0(context_module, world, st0)))
+        # Resolved even without `removed_macro_ranges`, e.g. within the arguments of another
+        # removed macrocall, to keep the hard scope of `HARD_SCOPE_ARGUMENT_MACRO_NAMES`
+        ordinary_macro_name = if context_module === nothing
+            nothing
+        elseif strip_current_static
+            Symbol("@static")
+        else
+            ordinary_argument_macro_name0(context_module, world, st0)
+        end
+        ordinary_arguments = ordinary_macro_name !== nothing
+        nargs = JS.numchildren(st0)
+        takes_options = context_module !== nothing && has_leading_name_value_argument(st0) &&
+            takes_reflection_options0(context_module, world, st0)
         new_children = SyntaxList()
         for i = 2:JS.numchildren(st0)
             if (removed_macro_ranges !== nothing && !ordinary_arguments &&
@@ -612,7 +649,14 @@ function _remove_macrocalls(
             stripped, _ = _remove_macrocalls(
                 context_module, world, st0[i]; strip_static,
                 removed_macro_ranges = ordinary_arguments ? removed_macro_ranges : nothing)
-            push_macrocall_argument!(new_children, _unwrap_interpolations(stripped)[1])
+            arg = _unwrap_interpolations(stripped)[1]
+            if takes_options && i < nargs && is_name_value_argument(arg)
+                arg = arg[2]
+            end
+            push_macrocall_argument!(new_children, arg)
+        end
+        if ordinary_macro_name in HARD_SCOPE_ARGUMENT_MACRO_NAMES
+            return JL.@ast(_, st0, [:let [:block] [:block new_children...]]), true
         end
         return JL.@ast(_, st0, [:block new_children...]), true
     elseif JS.is_leaf(st0)
@@ -730,6 +774,8 @@ parameters after `;`, e.g. `@m(x; a, b=c, d...)`, with `a`, `c`, and `d`, where 
 of a keyword argument is dropped since it doesn't refer to a binding, and a splatted
 argument, e.g. `@m(xs...)`, with `xs`. The `do` block of `@m(x) do ... end` is kept as an
 anonymous function next to the arguments, since the macro would receive it as an argument.
+The options of the InteractiveUtils macros like `@code_typed` are replaced with their
+values in the same way, e.g. `optimize=opt` in `@code_typed optimize=opt f(x)` with `opt`.
 
 If provided, `removed_macro_ranges` collects the byte ranges of the removed macrocalls'
 arguments, including the `do` block of `@m(x) do ... end`. These ranges are approximate
@@ -737,8 +783,10 @@ for binding resolution even when the arguments lower successfully as ordinary co
 ranges already covered by an outer removed macro's arguments are not collected separately.
 The arguments of `@static` conditionals removed by `strip_static=true` and of the macros in
 `ORDINARY_ARGUMENT_MACRO_BINDINGS` and `ORDINARY_ARGUMENT_STDLIB_MACROS`, e.g. `@atomic`
-and `@time`, and the interpolations of the literals replaced above are ordinary code, so
-they are not collected either, but the removed macrocalls within them are.
+and `@views`, and the interpolations of the literals replaced above are ordinary code, so
+they are not collected either, but the removed macrocalls within them are. The arguments of
+the loop macros among them, e.g. `Threads.@threads`, are lifted into a `let` instead of a
+`block`, keeping the hard scope that their expansions give the loop.
 
 With `strip_static=true`, `@static` conditionals are also rewritten to plain runtime
 conditionals (keeping every branch) rather than expanded to the single branch selected
@@ -1133,7 +1181,7 @@ function iterate_toplevel_tree(callback, st0_top::SyntaxTree)
         elseif JS.head(st0) === :module
             # The body `:block` is typically the last child, but trailing
             # `:error` nodes from incomplete code can push it earlier.
-            stblk_idx = @something findlast(i::Int -> JS.head(st0[i]) === :block,
+            stblk_idx = @something findlast(i -> JS.head(st0[i]) === :block,
                 1:JS.numchildren(st0)) continue
             stblk = st0[stblk_idx]
             for i = JS.numchildren(stblk):-1:1 # reversed since we use `pop!`
@@ -1235,7 +1283,7 @@ struct TokenCursor
     next_byte::UInt32
 end
 function TokenCursor(ps::JS.ParseStream)
-    tokens = filter(tok::JS.RawGreenNode -> !JS.is_non_terminal(tok) && JS.kind(tok) !== JS.K"TOMBSTONE", ps.output)
+    tokens = filter(tok -> !JS.is_non_terminal(tok) && JS.kind(tok) !== JS.K"TOMBSTONE", ps.output)
     next_byte = 1
     if !isempty(tokens)
         next_byte += tokens[1].byte_span

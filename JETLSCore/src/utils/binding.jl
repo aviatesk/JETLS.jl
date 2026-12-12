@@ -210,7 +210,7 @@ with a `block` of their children, and lowering is retried, at most
 retries independent of how many arguments or branches, e.g. the patterns of `@match`,
 have the same problem. `relaxed_ranges` holds the byte ranges of the relaxed nodes.
 `approximate_ranges` holds the argument ranges of all removed macrocalls except `@static`
-and the macros whose arguments are ordinary code, e.g. `@atomic` and `@time` (see
+and the macros whose arguments are ordinary code, e.g. `@atomic` and `@views` (see
 [`remove_macrocalls`](@ref)), whether or not relaxation was needed: names within them are
 resolved as code even where the macro gives them another meaning, e.g. the pattern variable
 `a` in `@match x begin Some(a) => a end`. Errors within the arguments of `@static` and the

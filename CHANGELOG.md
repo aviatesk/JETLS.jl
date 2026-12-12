@@ -53,6 +53,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 >
 > Note: Path glob patterns use `/` as the separator on all platforms, including Windows; backslashes are not supported as separators.
 
+### Changed
+
+- Improved the analysis of code using `@time`, `@timev`, `@showtime`, `@elapsed`, `@allocated`, `@allocations`, `@timed`, `@boundscheck`, and `@evalpoly`.
+
 ### Fixed
 
 - Fixed top-level code containing macro calls whose arguments are not valid Julia code on their own, such as `_` in the patterns of `@match`, being left out of the analysis of which bindings names refer to.

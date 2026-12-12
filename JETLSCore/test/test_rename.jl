@@ -45,6 +45,10 @@ end
 
 module test_import_rename_context end
 
+module code_reflection_context
+using InteractiveUtils: @code_typed
+end
+
 function binding_rename_testcase(code::AbstractString, n::Int; kwargs...)
     fi, positions, furi = rename_testcase(code, n; kwargs...)
     world = Base.get_world_counter()
@@ -310,6 +314,25 @@ end
             let
                 var"⊕" = 2
                 var"⊕" + 1
+            end
+            """
+    end
+
+    # the name of an option of `@code_typed` doesn't refer to the local variable
+    let code = """
+        function show_ir(f, x)
+            │optimize = should_optimize()
+            return @code_typed optimize=optimize f(x)
+        end
+        """
+        (; fi, positions, furi, rename_binding) =
+            local_rename_testcase(server, code, 1, code_reflection_context)
+        (; result, error) = rename_binding(only(positions), "opt")
+        @test result isa WorkspaceEdit && isnothing(error)
+        @test apply_edits(fi, result.changes[furi]) == """
+            function show_ir(f, x)
+                opt = should_optimize()
+                return @code_typed optimize=opt f(x)
             end
             """
     end

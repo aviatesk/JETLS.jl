@@ -1015,10 +1015,9 @@ same_cmd(a, b) = typeof(a) === typeof(b) && repr(a) == repr(b)
     end
 
     @testset "interpolations in old-style macro output" begin
-        let code = "Base.@constprop :none cmdfunc(c) = `a \$(c.name) b`"
-            st5 = JL.lower(lowering_module, jlparse(code; rule=:statement))
-            @test_logs min_level=Base.CoreLogging.Warn JL.to_lowered_expr(st5)
-        end
+        code = "Base.@constprop :none cmdfunc(c) = `a \$(c.name) b`"
+        st5 = JL.lower(lowering_module, jlparse(code; rule=:statement))
+        @test_logs min_level=Base.CoreLogging.Warn JL.to_lowered_expr(st5)
     end
 
     @testset "runtime semantics" begin
@@ -1053,12 +1052,10 @@ same_cmd(a, b) = typeof(a) === typeof(b) && repr(a) == repr(b)
             )
             @test same_cmd(jleval(code), native_cmd(code))
         end
-        @test same_cmd(
-            jleval(lowering_module, "let x = \"a b\"; @cmd_wrapper x; end"), `echo 'a b'`)
+        @test same_cmd(jleval(lowering_module, "let x = \"a b\"; @cmd_wrapper x; end"), `echo 'a b'`)
 
         # Macro calls in the interpolations are located in the source file
-        let (file, line, cmd) = jleval(
-                "(@__FILE__, @__LINE__,\n`echo \$(@__FILE__) \$(@__LINE__)`)")
+        let (file, line, cmd) = jleval("(@__FILE__, @__LINE__,\n`echo \$(@__FILE__) \$(@__LINE__)`)")
             @test cmd.exec == ["echo", file, string(line + 1)]
         end
 
@@ -1068,11 +1065,7 @@ same_cmd(a, b) = typeof(a) === typeof(b) && repr(a) == repr(b)
                 "let file = \"out.txt\"; `echo a > \$file`; end",
                 "let user = \"\"; `ls ~ ~\$user/dir`; end",
             )
-            native = try
-                native_cmd(code)
-            catch
-                nothing
-            end
+            native = try; native_cmd(code); catch; nothing; end
             if native === nothing
                 diags = collect_macro_diagnostics() do
                     jlexpand(code)
@@ -1110,23 +1103,21 @@ end
 
     @testset "validation" begin
         # Zero-argument form: report via sink, recover with `nothing`.
-        let diags = collect_macro_diagnostics() do
-                jlexpand("@assert")
-            end
-            @test length(diags) == 1
-            d = only(diags)
-            @test d.severity == JETLSCore.LSP.DiagnosticSeverity.Error
-            @test occursin("at least one argument is required", d.msg)
+        diags = collect_macro_diagnostics() do
+            jlexpand("@assert")
         end
+        @test length(diags) == 1
+        d = only(diags)
+        @test d.severity == JETLSCore.LSP.DiagnosticSeverity.Error
+        @test occursin("at least one argument is required", d.msg)
     end
 
     @testset "binding resolution preserves provenance" begin
         # Identifiers in the condition and the message must both be visible
         # to the resolver as user-written.
-        let res = jlresolve("@assert sin(xxx) == 0 \"oops: \$yyy\"")
-            assert_binding_provenance(res, :global, "xxx")
-            assert_binding_provenance(res, :global, "yyy")
-        end
+        res = jlresolve("@assert sin(xxx) == 0 \"oops: \$yyy\"")
+        assert_binding_provenance(res, :global, "xxx")
+        assert_binding_provenance(res, :global, "yyy")
     end
 
     @testset "generated helper hygiene" begin
@@ -1161,10 +1152,159 @@ end
     end
 
     @testset "binding resolution preserves provenance" begin
-        let res = jlresolve("@show sin(xxx) cos(yyy)")
-            assert_binding_provenance(res, :global, "xxx")
-            assert_binding_provenance(res, :global, "yyy")
+        res = jlresolve("@show sin(xxx) cos(yyy)")
+        assert_binding_provenance(res, :global, "xxx")
+        assert_binding_provenance(res, :global, "yyy")
+    end
+end
+
+@testset "@boundscheck" begin
+    @testset "macro expansion" begin
+        st1 = jlexpand("@boundscheck checkbounds(xs, i)")
+        @test JS.head(st1) === :if
+        @test JS.head(st1[1]) === :boundscheck
+        @test JS.sourcetext(st1[2]) == "checkbounds(xs, i)"
+    end
+
+    @testset "binding resolution preserves provenance" begin
+        res = jlresolve("""
+            function f(xxx, i)
+                @boundscheck checkbounds(xxx, i)
+                yyy = xxx[i]
+                yyy
+            end
+            """)
+        assert_binding_provenance(res, :argument, "xxx")
+        assert_binding_provenance(res, :local, "yyy")
+    end
+
+    @testset "runtime semantics" begin
+        @test jleval("let xs = [1]; @boundscheck xs[1] = 2; xs[1]; end") == 2
+    end
+end
+
+@testset "@time, @timev, and @showtime" begin
+    @testset "macro expansion" begin
+        for code in ("@time f(xxx)", "@timev f(xxx)", "@showtime f(xxx)")
+            @test JS.sourcetext(jlexpand(code)) == "f(xxx)"
         end
+        for code in ("@time \"msg\" f(xxx)", "@timev \"msg\" f(xxx)")
+            st1 = jlexpand(code)
+            if VERSION ≥ v"1.14.0-beta2"
+                @test JS.numchildren(st1) == 2
+                @test JS.sourcetext(st1[2]) == "f(xxx)"
+            else
+                @test JS.numchildren(st1) == 3
+                @test JS.head(st1[1]) === :local
+                @test JS.sourcetext(st1[1][1][2]) == "f(xxx)"
+            end
+        end
+    end
+
+    @testset "binding resolution preserves provenance" begin
+        # The expression is evaluated without introducing a scope
+        for code in ("@time yyy = g(xxx)", "@time \"msg\" yyy = g(xxx)")
+            res = jlresolve("""
+                function f(xxx)
+                    $code
+                    yyy
+                end
+                """)
+            assert_binding_provenance(res, :argument, "xxx")
+            assert_binding_provenance(res, :local, "yyy")
+            assert_no_binding(res, :global, "yyy")
+        end
+    end
+
+    @testset "evaluation with a message" begin
+        @test jleval("let val = 10; r = @time \"m \$val\" val + 1; (r, val); end") == (11, 10)
+        @test jleval("let; a = @time \"a\" 1; b = @timev \"b\" 2; (a, b); end") == (1, 2)
+        # Base evaluates the message after the expression until 1.14.0-beta2, and before it
+        # since then
+        if VERSION ≥ v"1.14.0-beta2"
+            @test jleval("let; @time (n = 2) n + 1; end") == 3
+        else
+            @test jleval("let; @time \"\$n\" n = 2; end") == 2
+        end
+    end
+end
+
+@testset "@elapsed, @allocated, @allocations, and @timed" begin
+    @testset "binding resolution preserves provenance" begin
+        for macroname in ("@elapsed", "@allocated", "@allocations", "@timed")
+            # The expression is evaluated without introducing a scope
+            res = jlresolve("""
+                function f(xxx)
+                    $macroname yyy = g(xxx)
+                    yyy
+                end
+                """)
+            assert_binding_provenance(res, :argument, "xxx")
+            assert_binding_provenance(res, :local, "yyy")
+            assert_no_binding(res, :global, "yyy")
+        end
+    end
+
+    @testset "runtime semantics" begin
+        # The stubs return values of the same types as Base's macros
+        @test typeof(jleval("@elapsed sum(1:3)")) === typeof(@elapsed sum(1:3))
+        @test typeof(jleval("@allocated sum(1:3)")) === typeof(@allocated sum(1:3))
+        @test typeof(jleval("@allocations sum(1:3)")) === typeof(@allocations sum(1:3))
+        @test typeof(jleval("@timed sum(1:3)")) === typeof(@timed sum(1:3))
+        @test jleval("(@timed sum(1:3)).value") == 6
+    end
+end
+
+@testset "@evalpoly" begin
+    @testset "macro expansion" begin
+        st1 = jlexpand("@evalpoly(z, 1, c)")
+        @test JS.head(st1) === :call
+        @test has_qualified_name(st1, :top, "evalpoly")
+    end
+
+    @testset "binding resolution preserves provenance" begin
+        res = jlresolve("f(zzz, ccc) = @evalpoly(zzz, 1, ccc)")
+        assert_binding_provenance(res, :argument, "zzz")
+        assert_binding_provenance(res, :argument, "ccc")
+    end
+
+    @testset "runtime semantics" begin
+        @test jleval("@evalpoly(2, 1, 2, 3)") == 17
+    end
+end
+
+@testset "wrong numbers of arguments to the stubs of Base macros" begin
+    for code in ("@inbounds", "@inbounds a b",
+                 "Base.@propagate_inbounds", "Base.@propagate_inbounds a b",
+                 "@boundscheck", "@time", "@time a b c", "@timev", "@showtime", "@showtime a b",
+                 "@elapsed", "@allocated", "@allocations", "@timed a b", "@evalpoly")
+        diags = collect_macro_diagnostics() do
+            jlexpand(code)
+        end
+        @test length(diags) == 1
+        @test only(diags).severity == JETLSCore.LSP.DiagnosticSeverity.Error
+    end
+
+    # A bare macro call while typing keeps the enclosing function analyzable
+    for macroname in ("@time", "@inbounds")
+        res = jlresolve("""
+            function f(xxx)
+                $macroname
+                xxx
+            end
+            """)
+        assert_binding_provenance(res, :argument, "xxx")
+    end
+
+    # Splats and parameters, which are invalid outside an argument list, are lifted out
+    for code in ("@elapsed(f, xxx...)", "@elapsed(f; k=xxx)")
+        res = jlresolve("""
+            function g(xxx)
+                $code
+                xxx
+            end
+            """)
+        assert_binding_provenance(res, :argument, "xxx")
     end
 end
 
