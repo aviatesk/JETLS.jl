@@ -43,6 +43,77 @@ rename_name_text(newName::String; quoted::Bool = false, operator::Bool = false) 
     Base.isidentifier(newName) || (operator && Base.isoperator(newName)) ? newName :
     string("var\"", Base.escape_raw_string(newName), '"')
 
+# The ancestors of the occurrence of a binding at `range`, starting from its name, within
+# the top-level statement that contains it
+function occurrence_ancestors(st0_top::SyntaxTree, range::UnitRange{Int})
+    st0 = @something lowerable_toplevel_at(st0_top, first(range)) st0_top
+    return byte_ancestors(st0, range)
+end
+
+# The error for renaming the binding that the occurrence at `ancestors[1]` defines as the
+# property of the same name, e.g. `x` of `(; x) = v` or `for (; x) in xs`, since no syntax
+# binds a property to a variable of another name
+function property_destructuring_rename_error(kind::Symbol, ancestors::SyntaxList, name::String)
+    kind !== :use && is_property_field(ancestors, declaration_index(ancestors)) || return nothing
+    return ResponseError(;
+        code = ErrorCodes.RequestFailed,
+        message = "Cannot rename `$name`: property destructuring `(; $name)` binds it to the " *
+            "property of the same name.")
+end
+
+# No syntax binds a keyword argument to a variable of another name either, and callers pass
+# it by name
+keyword_argument_rename_error(name::String) = ResponseError(;
+    code = ErrorCodes.RequestFailed,
+    message = "Cannot rename `$name`: it is a keyword argument, which callers pass by name.")
+
+# The field of a named tuple or the keyword argument that is named after the binding used at
+# `ancestors[1]`, i.e. `x` of `(; x)`, `(y = v, x)` or `g(; x)`, or `M.x` of `(; M.x)`
+function shorthand_field(kind::Symbol, ancestors::SyntaxList)
+    n = length(ancestors)
+    kind === :use && n ≥ 2 && JS.head(ancestors[1]) === :identifier || return nothing
+    i = 1
+    if n ≥ 3 && JS.head(ancestors[2]) === :inert && JS.head(ancestors[3]) === :. &&
+            JS.numchildren(ancestors[3]) == 2 && same_syntax_range(ancestors[3][2], ancestors[2])
+        i = 3
+    end
+    i < n || return nothing
+    parent = ancestors[i+1]
+    if JS.head(parent) === :parameters
+        i+1 < n || return nothing
+        container = ancestors[i+2]
+        JS.head(container) in (:call, :tuple) || return nothing
+    elseif JS.head(parent) === :tuple
+        any(child -> JS.head(child) === :(=), JS.children(parent)) || return nothing
+    else
+        return nothing
+    end
+    return ancestors[i]
+end
+
+# The range and the text that rename the binding `oldName` at its occurrence `tree` to
+# `newName`. A shorthand `field` (see `shorthand_field`) keeps the name of the field or the
+# keyword argument, e.g. `(; x)` becomes `(; x = y)` and `(; M.x)` becomes `(; x = M.y)`.
+function rename_occurrence_edit(
+        fi::FileInfo, tree, oldName::String, newName::String;
+        ismacro::Bool = false, field::Union{Nothing,SyntaxTree} = nothing
+    )
+    name = rename_name_range(fi, tree; ismacro)
+    newText = rename_name_text(newName; name.quoted, name.operator)
+    field === nothing && return name.range, newText
+    buf = fi.parsed_stream.textbuf
+    fb = JS.first_byte(field)
+    if fb > 4 && view(buf, fb-4:fb-1) == b"var\"" # the node of `var"x"` may exclude `var"`
+        fb -= 4
+    end
+    prefix = String(buf[fb:xy_to_offset(fi, name.range.start)-1])
+    range = Range(; start = offset_to_xy(fi, fb), var"end" = name.range.var"end")
+    # keep `var"..."` as written, which keywords such as `var"end"` need even though
+    # `isidentifier` holds for them
+    fieldName = name.quoted ? string("var\"", Base.escape_raw_string(oldName), '"') : oldName
+    return range, string(fieldName, " = ", prefix, newText)
+end
+
 # Resolve the document version to attach to a `TextDocumentEdit` targeting `edit_uri`.
 # For a notebook cell the concat-source `FileInfo.version` (passed as `fallback`) is the
 # *notebook* version, which does not match the client's per-cell version and makes the
@@ -298,10 +369,18 @@ function get_local_binding_rename(
     approximate_edits = supports_rename_change_annotations(server) ?
         Set{Tuple{URI,TextEdit}}() : nothing
     target_is_approximate = within_approximate_ranges(target_range, approximate_ranges)
+    _, kwarg_locations = compute_kwarg_type_annotation_names(
+        @something lowerable_toplevel_at(st0_top, offset) st0_top)
     for occurrence in binding_occurrences[binfo]
-        name = rename_name_range(fi, occurrence.tree)
-        adjusted_uri, range = unadjust_range(state, uri, name.range)
-        newText = rename_name_text(newName; name.quoted, name.operator)
+        ancestors = occurrence_ancestors(st0_top, JS.byte_range(occurrence.tree))
+        error = property_destructuring_rename_error(occurrence.kind, ancestors, binfo.name)
+        error === nothing || return (; result = nothing, error)
+        if occurrence.kind !== :use && JS.source_location(occurrence.tree) in kwarg_locations
+            return (; result = nothing, error = keyword_argument_rename_error(binfo.name))
+        end
+        range, newText = rename_occurrence_edit(fi, occurrence.tree, binfo.name, newName;
+            field = shorthand_field(occurrence.kind, ancestors))
+        adjusted_uri, range = unadjust_range(state, uri, range)
         edit = (adjusted_uri, TextEdit(; range, newText))
         push!(seen_edits, edit)
         if (approximate_edits !== nothing &&
@@ -378,7 +457,7 @@ function get_global_binding_rename(
     end
     approximate_edits = supports_rename_change_annotations(server) ?
         Set{Tuple{URI,TextEdit}}() : nothing
-    local completed = errored = false
+    local completed = local errored = false
     try
         completed = collect_global_rename_edits!(
             changes, approximate_edits, server, uris_to_search, binfo, newName,
@@ -391,13 +470,15 @@ function get_global_binding_rename(
         if token !== nothing
             send_progress(server, token,
                 WorkDoneProgressEnd(;
-                    message = errored ? "Failed renaming symbol" :
+                    message = errored || completed isa ResponseError ? "Failed renaming symbol" :
                         !completed ? "Cancelled renaming symbol" :
                         "Completed renaming symbol"))
         end
     end
     if errored
         return (; result = nothing, error = request_failed_error("global_binding_rename failed"))
+    elseif completed isa ResponseError
+        return (; result = nothing, error = completed)
     elseif !completed
         return (; result = nothing, error = request_cancelled_error("global_binding_rename cancelled"))
     end
@@ -410,6 +491,8 @@ function get_global_binding_rename(
     return (; result, error = nothing)
 end
 
+# Returns `true` when completed, `false` when cancelled, or the error if the binding cannot
+# be renamed
 function collect_global_rename_edits!(
         changes::Union{Vector{TextDocumentEdit},Dict{URI,Vector{TextEdit}}},
         approximate_edits::Union{Nothing,Set{Tuple{URI,TextEdit}}},
@@ -442,9 +525,10 @@ function collect_global_rename_edits!(
         end
         search_st0_top = build_syntax_tree(fi)
         empty!(seen_edits)
-        collect_global_rename_edits_in_file!(
+        error = collect_global_rename_edits_in_file!(
             seen_edits, approximate_edits, state, uri, fi, search_st0_top, binfo, newName;
             target_is_approximate)
+        error === nothing || return error
         isempty(seen_edits) && continue
 
         # Group edits by URI (for notebooks, occurrences may map to different cell URIs)
@@ -478,6 +562,9 @@ function collect_global_rename_edits_in_file!(
     ismacro = startswith(binfo.name, '@')
     for occurrence in find_global_binding_occurrences_from_tree!(state, uri, fi, st0_top, binfo)
         id_byte_range = JS.byte_range(occurrence.tree)
+        ancestors = occurrence_ancestors(st0_top, id_byte_range)
+        error = property_destructuring_rename_error(occurrence.kind, ancestors, binfo.name)
+        error === nothing || return error
         classification = classify_import_rename(st0_top, id_byte_range, occurrence.kind)
         if classification === :needs_as
             # Insert ` as <newname>` right after the full identifier (including any
@@ -497,9 +584,9 @@ function collect_global_rename_edits_in_file!(
             adjusted_uri, collapse_range = unadjust_range(state, uri, collapse)
             edit = (adjusted_uri, TextEdit(; range = collapse_range, newText = ""))
         else
-            name = rename_name_range(fi, occurrence.tree; ismacro)
-            adjusted_uri, range = unadjust_range(state, uri, name.range)
-            newText = rename_name_text(newName; name.quoted, name.operator)
+            range, newText = rename_occurrence_edit(fi, occurrence.tree, binfo.name, newName;
+                ismacro, field = shorthand_field(occurrence.kind, ancestors))
+            adjusted_uri, range = unadjust_range(state, uri, range)
             edit = (adjusted_uri, TextEdit(; range, newText))
         end
         push!(seen_edits, edit)
@@ -507,7 +594,7 @@ function collect_global_rename_edits_in_file!(
             push!(approximate_edits, edit)
         end
     end
-    return seen_edits
+    return nothing
 end
 
 # Classify a `:decl` occurrence sitting inside an `import`/`using` statement.
