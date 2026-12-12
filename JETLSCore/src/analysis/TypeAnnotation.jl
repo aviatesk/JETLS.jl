@@ -39,12 +39,12 @@ The pipeline has four steps. Each step's output feeds the next:
    first so incomplete user input still produces a usable lowered tree.
 
 2. **Infer & annotate**:
-   [`infer_toplevel_tree(ctx3::JL.VariableAnalysisContext, st3::SyntaxTree, st0::SyntaxTree, context_module::Module; world::UInt = Base.get_world_counter()) -> inferred_tree::SyntaxTree`](@ref infer_toplevel_tree)
+   [`infer_toplevel_tree(ctx3::JL.VariableAnalysisContext, st3::SyntaxTree, st0::SyntaxTree, context_module::Module; world::UInt = Base.get_world_counter()) -> interp::ASTTypeAnnotator | nothing`](@ref infer_toplevel_tree)
    takes `(ctx3, st3)` through the remaining JuliaLowering passes (`convert_closures` →
    `linearize_ir`), runs CC inference under the internal `ASTTypeAnnotator`, and
-   records the inferred type of each lowered statement in node-keyed side tables
-   (`TreeAnnotations`). The result covers nodes both at toplevel and inside
-   method bodies with per-statement types.
+   records the inferred type of each lowered statement of `interp.toptree` in
+   node-keyed side tables (`interp.annotations::TreeAnnotations`). The result covers
+   nodes both at toplevel and inside method bodies with per-statement types.
 
 3. **Build query indexes**:
    [`build_inferred_context_for_range`](@ref) wraps the annotated tree with
@@ -182,12 +182,12 @@ const OCArgtypeTable = Dict{OCArgtypeKey,Vector{Any}}
 struct SyntheticFilter
     bindings::JL.Bindings
     destructure_ranges::Vector{UnitRange{Int}}
-    user_assignment_ranges::Set{UnitRange{Int}}
+    user_assignment_lhs_ranges::Set{UnitRange{Int}}
 end
 
 function SyntheticFilter(st0::SyntaxTree, bindings::JL.Bindings)
-    destructure_ranges, user_assignment_ranges = collect_assignment_ranges(st0)
-    return SyntheticFilter(bindings, destructure_ranges, user_assignment_ranges)
+    destructure_ranges, user_assignment_lhs_ranges = collect_assignment_ranges(st0)
+    return SyntheticFilter(bindings, destructure_ranges, user_assignment_lhs_ranges)
 end
 
 const MethodBodyRangeIndex = Dict{UnitRange{Int},UnitRange{Int}}
@@ -757,35 +757,39 @@ end
 # Classify every surface `:(=)`:
 # - `:tuple` LHS → destructure trigger (catches `(a, b) = rhs`,
 #   `(; a, b) = rhs`, and the `:(=)` iter-spec of `for (a, b) in iter`)
-# - any other LHS → user-written simple assignment, recorded so it isn't
-#   misfiltered when it appears inside a destructure RHS.
+# - a variable LHS → user-written simple assignment, whose variable is recorded so it
+#   isn't misfiltered when it appears inside a destructure RHS.
 function collect_assignment_ranges(st0::SyntaxTree)
     destructure = UnitRange{Int}[]
-    user_simple = Set{UnitRange{Int}}()
+    user_simple_lhs = Set{UnitRange{Int}}()
     traverse(st0) do st::SyntaxTree
-        JS.head(st) === :(=) || return nothing
-        rng = JS.byte_range(st)
-        if JS.numchildren(st) >= 1 && JS.head(st[1]) === :tuple
-            push!(destructure, rng)
-        else
-            push!(user_simple, rng)
+        JS.head(st) === :(=) && JS.numchildren(st) >= 1 || return nothing
+        lhs = st[1]
+        if JS.head(lhs) === :tuple
+            push!(destructure, JS.byte_range(st))
+            return nothing
         end
+        if JS.head(lhs) === :(::) && JS.numchildren(lhs) == 2
+            lhs = lhs[1]
+        end
+        JS.head(lhs) === :identifier && push!(user_simple_lhs, JS.byte_range(lhs))
         return nothing
     end
-    return destructure, user_simple
+    return destructure, user_simple_lhs
 end
 
-# Skip lowered `:(=)`s that match a user-written simple `:(=)` exactly —
+# Skip lowered `:(=)`s that assign the LHS of a user-written simple `:(=)` —
 # `(a, b) = (x = 10; (x, x+1))` puts the inner `x = 10` inside the
-# destructure's byte range, where containment alone would misflag it.
+# destructure's byte range, where containment alone would misflag it. The LHS
+# is matched rather than the whole assignment, since lowering locates
+# `x = f(y; k = v)` at its RHS.
 function is_synthetic_destructure_stmt(filter::SyntheticFilter, stmttree::SyntaxTree)
     JS.head(stmttree) === :(=) || return false
     rng = JS.byte_range(stmttree)
-    rng in filter.user_assignment_ranges && return false
-    for r in filter.destructure_ranges
-        first(rng) >= first(r) && last(rng) <= last(r) && return true
-    end
-    return false
+    any(r -> first(rng) >= first(r) && last(rng) <= last(r), filter.destructure_ranges) ||
+        return false
+    JS.numchildren(stmttree) >= 1 || return true
+    return !(JS.byte_range(stmttree[1]) in filter.user_assignment_lhs_ranges)
 end
 
 # JL inserts synthetic nodes (`Base.X` / `Core.X` call-head refs for
@@ -1034,18 +1038,25 @@ function get_inferrable_tree(st0::SyntaxTree, context_module::Module, world::UIn
     return (; ctx3, st3)
 end
 
+# Pass cap for the closure argtype refinement loop in `infer_toplevel_tree`: pass 1
+# collects observations; pass 2 applies them. A 3rd pass is only reached when pass 2's
+# refined inference observes new refinements itself (e.g. an inner closure whose call
+# sites live inside an outer refined closure body).
+const MAX_OC_REFINEMENT_PASSES = 3
+
 """
     infer_toplevel_tree(
             ctx3::JL.VariableAnalysisContext, st3::SyntaxTree,
             st0::SyntaxTree, context_module::Module;
             world::UInt = Base.get_world_counter()
-        ) -> inferred::SyntaxTree
+        ) -> interp::ASTTypeAnnotator | nothing
 
 [`TypeAnnotation`](@ref) pipeline step 2: take `(ctx3, st3)` (typically from
 [`get_inferrable_tree`](@ref)) through the remaining JuliaLowering passes, run CC
-inference under the internal `ASTTypeAnnotator`, and return a `SyntaxTree`
-whose lowered statements carry `:type` annotations (recorded in the
-interpreter's `TreeAnnotations` side tables). The walk recurses
+inference under the internal `ASTTypeAnnotator`, and return that interpreter:
+`interp.toptree` is the lowered tree, and `interp.annotations` records the
+inferred types of its statements in `TreeAnnotations` side tables. Returns
+`nothing` if the lowering passes fail. The walk recurses
 into `Core.define_method` calls: each method body is inferred as its own anonymous
 thunk against argtypes statically evaluated from its sig svec.
 
@@ -1053,23 +1064,14 @@ thunk against argtypes statically evaluated from its sig svec.
 is post-desugaring and no longer carries those triggers.
 
 `world` (default: the current world) selects the inference world used
-throughout. The returned tree contains both top-level statements and method
+throughout. `interp.toptree` contains both top-level statements and method
 bodies, all annotated, so downstream lookups via [`get_type_for_range`](@ref)
 work for either without descending into bodies separately.
 
 See the [`TypeAnnotation`](@ref) module docstring for the rest of the pipeline,
 the full-analysis prerequisite, and the current limitations.
 """
-infer_toplevel_tree(args...; kwargs...) =
-    (@something _infer_toplevel_tree(args...; kwargs...) return nothing).toptree
-
-# Pass cap for the closure argtype refinement loop in `_infer_toplevel_tree`: pass 1
-# collects observations; pass 2 applies them. A 3rd pass is only reached when pass 2's
-# refined inference observes new refinements itself (e.g. an inner closure whose call
-# sites live inside an outer refined closure body).
-const MAX_OC_REFINEMENT_PASSES = 3
-
-function _infer_toplevel_tree(
+function infer_toplevel_tree(
         ctx3::JL.VariableAnalysisContext, inferrable_tree3::SyntaxTree,
         st0::SyntaxTree, context_module::Module;
         world::UInt = Base.get_world_counter()
@@ -1092,7 +1094,7 @@ function _infer_toplevel_tree(
 end
 
 # Join, per slot, the previous pass's refinements with the new pass's observations,
-# so the refinement sequence `_infer_toplevel_tree` iterates is monotone (bounded
+# so the refinement sequence `infer_toplevel_tree` iterates is monotone (bounded
 # ascent via `tmerge`, saturating at `Any` where the slot drops out via
 # `is_refined_slot`). Monotonicity guarantees convergence to a fixpoint, and the
 # `isequal` break detects it.
@@ -1514,7 +1516,7 @@ end
         ) -> ctx::InferredTreeContext
 
 [`TypeAnnotation`](@ref) pipeline step 3: wrap the `inferred_tree` and its
-`annotations` side tables (from the interpreter driven by
+`annotations` side tables (from the interpreter returned by
 [`infer_toplevel_tree`](@ref)) plus the post-scope-resolution `ctx3` / `st3`
 (from [`get_inferrable_tree`](@ref)) and pre-built provenance indexes,
 yielding a query handle that [`get_type_for_range`](@ref) and friends can answer
@@ -1605,7 +1607,7 @@ function collect_provenance_indexes(inferred_tree::SyntaxTree, annotations::Tree
             end
             typ = get(annotations.types, st, nothing)
             if (JS.head(st) === :call && typ !== nothing &&
-                JS.head(prov) === :macrocall)
+                JS.head(prov) === :macrocall && !is_from_assignment_at_rhs(st))
                 push!(get!(Vector{Any}, macrocall_types, JS.byte_range(prov)), typ)
             end
         end
@@ -1832,7 +1834,7 @@ function build_inferred_context(
         world::UInt = Base.get_world_counter()
     )
     (; ctx3, st3) = @something get_inferrable_tree(st0, context_module, world) return nothing
-    interp = @something _infer_toplevel_tree(ctx3, st3, st0, context_module; world) return nothing
+    interp = @something infer_toplevel_tree(ctx3, st3, st0, context_module; world) return nothing
     inferred = interp.toptree
     annotations = interp.annotations
     surface_kind_index, macrocall_types = collect_provenance_indexes(inferred, annotations)
@@ -1939,10 +1941,27 @@ function type_for_call(ctx::InferredTreeContext, rng::UnitRange{<:Integer})
     typ = nothing
     for st in get(ctx.by_byte_range, rng, ())
         JS.head(st) === :call || continue
+        is_from_assignment_at_rhs(st) && continue
         ntyp = @something get(ctx.annotations.types, st, nothing) continue
         typ = ntyp
     end
     return typ
+end
+
+# Lowering locates an assignment whose right-hand side desugars to a block, as in
+# `X = Int[(1, 2)...]` or `y::Float64 = begin ...; a end`, at the last expression of the
+# block. The nodes lowered from the assignment (the assignment itself, `setglobal!`, and
+# the `isa` and `convert` of a typed local) share the byte range of that expression, and
+# their provenance goes through an `:(=)` located apart from its LHS.
+function is_from_assignment_at_rhs(st::SyntaxTree)
+    for s in BS.provenance(st)
+        JS.head(s) === :(=) && JS.numchildren(s) >= 1 || continue
+        lhs = s[1]
+        if JS.last_byte(lhs) < JS.first_byte(s) || JS.first_byte(lhs) > JS.last_byte(s)
+            return true
+        end
+    end
+    return false
 end
 
 # `T[expr for v in iter]` lowers to an inlined "allocate-then-fill" loop:
@@ -1986,6 +2005,7 @@ function type_for_branching(ctx::InferredTreeContext, rng::UnitRange{<:Integer})
     typ = nothing
     # (1) equality match — any lowered kind, including merge-slot `:(=)`.
     for st in get(ctx.by_byte_range, rng, ())
+        is_from_assignment_at_rhs(st) && continue
         ntyp = @something get(ctx.annotations.types, st, nothing) continue
         typ = typ === nothing ? ntyp : CC.tmerge(ntyp, typ)
     end
@@ -2098,6 +2118,7 @@ function tmerge_at_range(ctx::InferredTreeContext, rng::UnitRange{<:Integer})
         # (`Const(Any)` etc.) must not leak into surface queries.
         JS.head(st) === :core && continue
         has_binding_slot && JS.head(st) === :symbol && continue
+        is_from_assignment_at_rhs(st) && continue
         ntyp = @something get(ctx.annotations.types, st, nothing) continue
         if is_oc_site && get(ctx.oc_body_scope, st, nothing) !== rng
             continue
@@ -2136,7 +2157,8 @@ lookup hit a non-method-dispatch `CallInfo` (`InvokeCallInfo`, `OpaqueClosureCal
 
 Mirrors [`get_type_for_range`](@ref)'s "last `:call` wins" semantics for
 call-shaped surface kinds: only the last `:call` at `rng` (the user-visible call —
-kwcall scaffolding `:call`s share the byte range and precede it in preorder) is
+kwcall scaffolding `:call`s share the byte range and precede it in preorder, and
+the `:call`s storing the value of an assignment follow it but are skipped) is
 consulted, so when its callee is unresolved this returns `nothing` rather than
 leaking the scaffolding's matches.
 
@@ -2146,6 +2168,7 @@ function get_matches_for_range(ctx::InferredTreeContext, rng::UnitRange{<:Intege
     last_call = nothing
     for st in get(ctx.by_byte_range, rng, ())
         JS.head(st) === :call || continue
+        is_from_assignment_at_rhs(st) && continue
         last_call = st
     end
     last_call === nothing && return nothing

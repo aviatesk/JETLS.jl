@@ -1015,10 +1015,9 @@ same_cmd(a, b) = typeof(a) === typeof(b) && repr(a) == repr(b)
     end
 
     @testset "interpolations in old-style macro output" begin
-        let code = "Base.@constprop :none cmdfunc(c) = `a \$(c.name) b`"
-            st5 = JL.lower(lowering_module, jlparse(code; rule=:statement))
-            @test_logs min_level=Base.CoreLogging.Warn JL.to_lowered_expr(st5)
-        end
+        code = "Base.@constprop :none cmdfunc(c) = `a \$(c.name) b`"
+        st5 = JL.lower(lowering_module, jlparse(code; rule=:statement))
+        @test_logs min_level=Base.CoreLogging.Warn JL.to_lowered_expr(st5)
     end
 
     @testset "runtime semantics" begin
@@ -1053,12 +1052,10 @@ same_cmd(a, b) = typeof(a) === typeof(b) && repr(a) == repr(b)
             )
             @test same_cmd(jleval(code), native_cmd(code))
         end
-        @test same_cmd(
-            jleval(lowering_module, "let x = \"a b\"; @cmd_wrapper x; end"), `echo 'a b'`)
+        @test same_cmd(jleval(lowering_module, "let x = \"a b\"; @cmd_wrapper x; end"), `echo 'a b'`)
 
         # Macro calls in the interpolations are located in the source file
-        let (file, line, cmd) = jleval(
-                "(@__FILE__, @__LINE__,\n`echo \$(@__FILE__) \$(@__LINE__)`)")
+        let (file, line, cmd) = jleval("(@__FILE__, @__LINE__,\n`echo \$(@__FILE__) \$(@__LINE__)`)")
             @test cmd.exec == ["echo", file, string(line + 1)]
         end
 
@@ -1068,11 +1065,7 @@ same_cmd(a, b) = typeof(a) === typeof(b) && repr(a) == repr(b)
                 "let file = \"out.txt\"; `echo a > \$file`; end",
                 "let user = \"\"; `ls ~ ~\$user/dir`; end",
             )
-            native = try
-                native_cmd(code)
-            catch
-                nothing
-            end
+            native = try; native_cmd(code); catch; nothing; end
             if native === nothing
                 diags = collect_macro_diagnostics() do
                     jlexpand(code)
@@ -1110,23 +1103,21 @@ end
 
     @testset "validation" begin
         # Zero-argument form: report via sink, recover with `nothing`.
-        let diags = collect_macro_diagnostics() do
-                jlexpand("@assert")
-            end
-            @test length(diags) == 1
-            d = only(diags)
-            @test d.severity == JETLSCore.LSP.DiagnosticSeverity.Error
-            @test occursin("at least one argument is required", d.msg)
+        diags = collect_macro_diagnostics() do
+            jlexpand("@assert")
         end
+        @test length(diags) == 1
+        d = only(diags)
+        @test d.severity == JETLSCore.LSP.DiagnosticSeverity.Error
+        @test occursin("at least one argument is required", d.msg)
     end
 
     @testset "binding resolution preserves provenance" begin
         # Identifiers in the condition and the message must both be visible
         # to the resolver as user-written.
-        let res = jlresolve("@assert sin(xxx) == 0 \"oops: \$yyy\"")
-            assert_binding_provenance(res, :global, "xxx")
-            assert_binding_provenance(res, :global, "yyy")
-        end
+        res = jlresolve("@assert sin(xxx) == 0 \"oops: \$yyy\"")
+        assert_binding_provenance(res, :global, "xxx")
+        assert_binding_provenance(res, :global, "yyy")
     end
 
     @testset "generated helper hygiene" begin
@@ -1161,10 +1152,159 @@ end
     end
 
     @testset "binding resolution preserves provenance" begin
-        let res = jlresolve("@show sin(xxx) cos(yyy)")
-            assert_binding_provenance(res, :global, "xxx")
-            assert_binding_provenance(res, :global, "yyy")
+        res = jlresolve("@show sin(xxx) cos(yyy)")
+        assert_binding_provenance(res, :global, "xxx")
+        assert_binding_provenance(res, :global, "yyy")
+    end
+end
+
+@testset "@boundscheck" begin
+    @testset "macro expansion" begin
+        st1 = jlexpand("@boundscheck checkbounds(xs, i)")
+        @test JS.head(st1) === :if
+        @test JS.head(st1[1]) === :boundscheck
+        @test JS.sourcetext(st1[2]) == "checkbounds(xs, i)"
+    end
+
+    @testset "binding resolution preserves provenance" begin
+        res = jlresolve("""
+            function f(xxx, i)
+                @boundscheck checkbounds(xxx, i)
+                yyy = xxx[i]
+                yyy
+            end
+            """)
+        assert_binding_provenance(res, :argument, "xxx")
+        assert_binding_provenance(res, :local, "yyy")
+    end
+
+    @testset "runtime semantics" begin
+        @test jleval("let xs = [1]; @boundscheck xs[1] = 2; xs[1]; end") == 2
+    end
+end
+
+@testset "@time, @timev, and @showtime" begin
+    @testset "macro expansion" begin
+        for code in ("@time f(xxx)", "@timev f(xxx)", "@showtime f(xxx)")
+            @test JS.sourcetext(jlexpand(code)) == "f(xxx)"
         end
+        for code in ("@time \"msg\" f(xxx)", "@timev \"msg\" f(xxx)")
+            st1 = jlexpand(code)
+            if VERSION ≥ v"1.14.0-beta2"
+                @test JS.numchildren(st1) == 2
+                @test JS.sourcetext(st1[2]) == "f(xxx)"
+            else
+                @test JS.numchildren(st1) == 3
+                @test JS.head(st1[1]) === :local
+                @test JS.sourcetext(st1[1][1][2]) == "f(xxx)"
+            end
+        end
+    end
+
+    @testset "binding resolution preserves provenance" begin
+        # The expression is evaluated without introducing a scope
+        for code in ("@time yyy = g(xxx)", "@time \"msg\" yyy = g(xxx)")
+            res = jlresolve("""
+                function f(xxx)
+                    $code
+                    yyy
+                end
+                """)
+            assert_binding_provenance(res, :argument, "xxx")
+            assert_binding_provenance(res, :local, "yyy")
+            assert_no_binding(res, :global, "yyy")
+        end
+    end
+
+    @testset "evaluation with a message" begin
+        @test jleval("let val = 10; r = @time \"m \$val\" val + 1; (r, val); end") == (11, 10)
+        @test jleval("let; a = @time \"a\" 1; b = @timev \"b\" 2; (a, b); end") == (1, 2)
+        # Base evaluates the message after the expression until 1.14.0-beta2, and before it
+        # since then
+        if VERSION ≥ v"1.14.0-beta2"
+            @test jleval("let; @time (n = 2) n + 1; end") == 3
+        else
+            @test jleval("let; @time \"\$n\" n = 2; end") == 2
+        end
+    end
+end
+
+@testset "@elapsed, @allocated, @allocations, and @timed" begin
+    @testset "binding resolution preserves provenance" begin
+        for macroname in ("@elapsed", "@allocated", "@allocations", "@timed")
+            # The expression is evaluated without introducing a scope
+            res = jlresolve("""
+                function f(xxx)
+                    $macroname yyy = g(xxx)
+                    yyy
+                end
+                """)
+            assert_binding_provenance(res, :argument, "xxx")
+            assert_binding_provenance(res, :local, "yyy")
+            assert_no_binding(res, :global, "yyy")
+        end
+    end
+
+    @testset "runtime semantics" begin
+        # The stubs return values of the same types as Base's macros
+        @test typeof(jleval("@elapsed sum(1:3)")) === typeof(@elapsed sum(1:3))
+        @test typeof(jleval("@allocated sum(1:3)")) === typeof(@allocated sum(1:3))
+        @test typeof(jleval("@allocations sum(1:3)")) === typeof(@allocations sum(1:3))
+        @test typeof(jleval("@timed sum(1:3)")) === typeof(@timed sum(1:3))
+        @test jleval("(@timed sum(1:3)).value") == 6
+    end
+end
+
+@testset "@evalpoly" begin
+    @testset "macro expansion" begin
+        st1 = jlexpand("@evalpoly(z, 1, c)")
+        @test JS.head(st1) === :call
+        @test has_qualified_name(st1, :top, "evalpoly")
+    end
+
+    @testset "binding resolution preserves provenance" begin
+        res = jlresolve("f(zzz, ccc) = @evalpoly(zzz, 1, ccc)")
+        assert_binding_provenance(res, :argument, "zzz")
+        assert_binding_provenance(res, :argument, "ccc")
+    end
+
+    @testset "runtime semantics" begin
+        @test jleval("@evalpoly(2, 1, 2, 3)") == 17
+    end
+end
+
+@testset "wrong numbers of arguments to the stubs of Base macros" begin
+    for code in ("@inbounds", "@inbounds a b",
+                 "Base.@propagate_inbounds", "Base.@propagate_inbounds a b",
+                 "@boundscheck", "@time", "@time a b c", "@timev", "@showtime", "@showtime a b",
+                 "@elapsed", "@allocated", "@allocations", "@timed a b", "@evalpoly")
+        diags = collect_macro_diagnostics() do
+            jlexpand(code)
+        end
+        @test length(diags) == 1
+        @test only(diags).severity == JETLSCore.LSP.DiagnosticSeverity.Error
+    end
+
+    # A bare macro call while typing keeps the enclosing function analyzable
+    for macroname in ("@time", "@inbounds")
+        res = jlresolve("""
+            function f(xxx)
+                $macroname
+                xxx
+            end
+            """)
+        assert_binding_provenance(res, :argument, "xxx")
+    end
+
+    # Splats and parameters, which are invalid outside an argument list, are lifted out
+    for code in ("@elapsed(f, xxx...)", "@elapsed(f; k=xxx)")
+        res = jlresolve("""
+            function g(xxx)
+                $code
+                xxx
+            end
+            """)
+        assert_binding_provenance(res, :argument, "xxx")
     end
 end
 
@@ -1372,14 +1512,13 @@ logging_resolve(code::AbstractString) = jlresolve(logging_module, code)
     @testset "validation" begin
         # Zero-arg form for each macro: report via sink, recover with `nothing`.
         for name in ("@debug", "@info", "@warn", "@error")
-            let diags = collect_macro_diagnostics() do
-                    logging_expand(name)
-                end
-                @test length(diags) == 1
-                d = only(diags)
-                @test d.severity == JETLSCore.LSP.DiagnosticSeverity.Error
-                @test occursin("`$name` requires at least one argument", d.msg)
+            diags = collect_macro_diagnostics() do
+                logging_expand(name)
             end
+            @test length(diags) == 1
+            d = only(diags)
+            @test d.severity == JETLSCore.LSP.DiagnosticSeverity.Error
+            @test occursin("`$name` requires at least one argument", d.msg)
         end
 
         # Duplicate keys are flagged via the sink at expansion time; without this,
@@ -1395,14 +1534,13 @@ logging_resolve(code::AbstractString) = jlresolve(logging_module, code)
                                 ("$name \"msg\" x=1 x", "x"),
                                 ("$name \"msg\" \"x\" x", "x"),
                                 ("$name \"msg\" a+b a + b", "a + b"))
-                let diags = collect_macro_diagnostics() do
-                        logging_expand(code)
-                    end
-                    @test length(diags) == 1
-                    d = only(diags)
-                    @test d.severity == JETLSCore.LSP.DiagnosticSeverity.Error
-                    @test occursin("key `$key` provided more than once", d.msg)
+                diags = collect_macro_diagnostics() do
+                    logging_expand(code)
                 end
+                @test length(diags) == 1
+                d = only(diags)
+                @test d.severity == JETLSCore.LSP.DiagnosticSeverity.Error
+                @test occursin("key `$key` provided more than once", d.msg)
             end
 
             # Accepted by Base: the message is not a key-value pair, splats are
@@ -1411,23 +1549,21 @@ logging_resolve(code::AbstractString) = jlresolve(logging_module, code)
                          "$name \"msg\" xs... xs...",
                          "$name \"msg\" :x x",
                          "$name \"msg\" _module=a _module")
-                let diags = collect_macro_diagnostics() do
-                        logging_expand(code)
-                    end
-                    @test isempty(diags)
+                diags = collect_macro_diagnostics() do
+                    logging_expand(code)
                 end
+                @test isempty(diags)
             end
 
             # Base's `Symbol(ex)` key conversion throws for keys containing `\0`.
             for code in ("$name \"msg\" \"a\\0b\"", "$name \"msg\" '\\0'", "$name \"msg\" \"\\0\"=1")
-                let diags = collect_macro_diagnostics() do
-                        logging_expand(code)
-                    end
-                    @test length(diags) == 1
-                    d = only(diags)
-                    @test d.severity == JETLSCore.LSP.DiagnosticSeverity.Error
-                    @test occursin("Symbol name may not contain \\0", d.msg)
+                diags = collect_macro_diagnostics() do
+                    logging_expand(code)
                 end
+                @test length(diags) == 1
+                d = only(diags)
+                @test d.severity == JETLSCore.LSP.DiagnosticSeverity.Error
+                @test occursin("Symbol name may not contain \\0", d.msg)
             end
 
             # Base lets the last metadata override win.
@@ -1449,14 +1585,13 @@ logging_resolve(code::AbstractString) = jlresolve(logging_module, code)
         # *key* `ppp`, on the other hand, is a metadata symbol — it must not
         # reach scope resolution.
         for name in ("@debug", "@info", "@warn", "@error")
-            let res = logging_resolve("$name \"msg: \$xxx\" yyy ppp=fff(qqq) eee...")
-                assert_binding_provenance(res, :global, "xxx")
-                assert_binding_provenance(res, :global, "yyy")
-                assert_binding_provenance(res, :global, "fff")
-                assert_binding_provenance(res, :global, "qqq")
-                assert_binding_provenance(res, :global, "eee")
-                assert_no_binding(res, :global, "ppp")
-            end
+            res = logging_resolve("$name \"msg: \$xxx\" yyy ppp=fff(qqq) eee...")
+            assert_binding_provenance(res, :global, "xxx")
+            assert_binding_provenance(res, :global, "yyy")
+            assert_binding_provenance(res, :global, "fff")
+            assert_binding_provenance(res, :global, "qqq")
+            assert_binding_provenance(res, :global, "eee")
+            assert_no_binding(res, :global, "ppp")
         end
     end
 end
@@ -1465,37 +1600,34 @@ end
     @testset "macro expansion" begin
         # Both `level` and `message` flow through a `block`; the trailing
         # `nothing::value` matches the macro's return contract.
-        let st1 = logging_expand("@logmsg lvl \"msg\" xxx yyy=zzz")
-            @test JS.head(st1) === :block
-            @test JS.head(st1[end]) === :value
-        end
+        st1 = logging_expand("@logmsg lvl \"msg\" xxx yyy=zzz")
+        @test JS.head(st1) === :block
+        @test JS.head(st1[end]) === :value
     end
 
     @testset "validation" begin
         # 0 and 1 arg both fall through to the variadic fallback, since
         # `@logmsg` requires both a `level` and a `message`.
         for code in ("@logmsg", "@logmsg lvl")
-            let diags = collect_macro_diagnostics() do
-                    logging_expand(code)
-                end
-                @test length(diags) == 1
-                d = only(diags)
-                @test d.severity == JETLSCore.LSP.DiagnosticSeverity.Error
-                @test occursin("`@logmsg` requires at least two arguments", d.msg)
+            diags = collect_macro_diagnostics() do
+                logging_expand(code)
             end
+            @test length(diags) == 1
+            d = only(diags)
+            @test d.severity == JETLSCore.LSP.DiagnosticSeverity.Error
+            @test occursin("`@logmsg` requires at least two arguments", d.msg)
         end
 
         # Duplicate keys are flagged the same way as for the level-implicit
         # logging macros: Error severity via sink, expansion still completes.
         for code in ("@logmsg lvl \"msg\" foo=1 foo=2", "@logmsg lvl \"msg\" foo foo")
-            let diags = collect_macro_diagnostics() do
-                    logging_expand(code)
-                end
-                @test length(diags) == 1
-                d = only(diags)
-                @test d.severity == JETLSCore.LSP.DiagnosticSeverity.Error
-                @test occursin("key `foo` provided more than once", d.msg)
+            diags = collect_macro_diagnostics() do
+                logging_expand(code)
             end
+            @test length(diags) == 1
+            d = only(diags)
+            @test d.severity == JETLSCore.LSP.DiagnosticSeverity.Error
+            @test occursin("key `foo` provided more than once", d.msg)
         end
 
         # Neither the level nor the message is a key-value pair.
@@ -1512,12 +1644,11 @@ end
         # a custom `LogLevel` constant whose definition site we want to track.
         # The kwarg key `yyy` is a metadata symbol and must not surface as a
         # binding.
-        let res = logging_resolve("@logmsg lvl \"msg: \$xxx\" yyy=zzz")
-            assert_binding_provenance(res, :global, "lvl")
-            assert_binding_provenance(res, :global, "xxx")
-            assert_binding_provenance(res, :global, "zzz")
-            assert_no_binding(res, :global, "yyy")
-        end
+        res = logging_resolve("@logmsg lvl \"msg: \$xxx\" yyy=zzz")
+        assert_binding_provenance(res, :global, "lvl")
+        assert_binding_provenance(res, :global, "xxx")
+        assert_binding_provenance(res, :global, "zzz")
+        assert_no_binding(res, :global, "yyy")
     end
 end
 

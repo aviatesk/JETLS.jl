@@ -863,8 +863,7 @@ Example:
 ```@diagnostics; codes = ["lowering/captured-boxed-variable"]
 function captured_variable()
     x = 1
-    f = () ->
-        println(x)
+    f = () -> println(x)
     x = 2  # `x` is reassigned after capture
     return f
 end
@@ -875,10 +874,8 @@ captured by closures and where else it is assigned:
 ```@diagnostics; codes = ["lowering/captured-boxed-variable"]
 function multi_capture()
     x = 1
-    f = () ->
-        println(x)
-    g = () ->
-        println(x + 1)
+    f = () -> println(x)
+    g = () -> println(x + 1)
     x = 2
     return f, g
 end
@@ -1105,6 +1102,8 @@ end
     - "Delete assignment" to remove only the left-hand side (keeping the
       right-hand side expression)
     - "Delete statement" to remove the entire assignment statement
+    - "Delete binding" to remove a field of `(; x, y) = row` or a binding of
+      `let`, which are deleted instead of being prefixed with `_`
 
 #### [Unused assignment (`lowering/unused-assignment`)](@id diagnostic/reference/lowering/unused-assignment)
 
@@ -1164,6 +1163,7 @@ end
     - "Delete assignment" to remove only the left-hand side (keeping the
       right-hand side expression)
     - "Delete statement" to remove the entire assignment statement
+    - "Delete binding" to remove a field of `(; x, y) = row`
 
 !!! note "Closure-captured variables"
     Variables captured by closures are excluded from this analysis to

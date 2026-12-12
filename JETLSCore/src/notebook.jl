@@ -394,9 +394,18 @@ function localize_diagnostic_data(@nospecialize(data), concat::ConcatenatedNoteb
                 concat, return_insert_position) return data
             return_insert_position = local_position
         end
+        rename_ranges = data.rename_ranges
+        if rename_ranges !== nothing
+            rename_ranges = Range[localize_range(range, concat) for range in rename_ranges]
+        end
+        binding_delete_range = data.binding_delete_range
+        if binding_delete_range !== nothing
+            binding_delete_range = localize_range(binding_delete_range, concat)
+        end
         return UnusedVariableData(
             data.is_tuple_unpacking, assignment_range, lhs_eq_range,
-            return_insert_position, data.return_insert_text)
+            return_insert_position, data.return_insert_text, rename_ranges, data.is_typed,
+            binding_delete_range)
     end
     return data
 end

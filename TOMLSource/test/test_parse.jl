@@ -1,7 +1,6 @@
 module test_parse
 
 using Test
-using TOML: TOML
 using TOMLSource: TOMLSource as TS
 
 source_text(doc::TS.Document, span::TS.Span) =
@@ -42,6 +41,10 @@ get_value_span(doc::TS.Document, path::AbstractVector) = TS.value_span(doc, path
     let doc = TS.parse("date = 2026-10-06 # comment\ntime = 07:32:00\t\n")
         @test source_text(doc, get_value_span(doc, ["date"])) == "2026-10-06"
         @test source_text(doc, get_value_span(doc, ["time"])) == "07:32:00"
+    end
+    let doc = TS.parse("\ufeffa = 1\n")
+        @test doc.data["a"] == 1
+        @test source_text(doc, get_key_span(doc, ["a"])) == "a"
     end
 end
 
@@ -101,9 +104,6 @@ end
         @test err isa TS.ParserError && err.pos isa Int
         @test_throws TS.ParserError TS.parse(source)
     end
-    # `Base.TOML`, and hence Pkg, does not skip a byte order mark.
-    @test TS.tryparse("﻿a = 1") isa TS.ParserError
-    @test TOML.tryparse("﻿a = 1") isa TOML.ParserError
 end
 
 end # module test_parse

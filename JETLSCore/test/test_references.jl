@@ -1127,7 +1127,7 @@ end
         for code in (
                 """
                 function func(│aaa│)
-                    return `echo \$(@time(string(│aaa│)))`
+                    return `echo \$(@views(string(│aaa│)))`
                 end
                 """,
                 """
@@ -1180,7 +1180,7 @@ end
                 # macro calls in the interpolations are removed as well, even undefined ones
                 """
                 function func(│aaa│)
-                    return lazy"value: \$(@time(string(│aaa│))) \$(@undefinedmacro(│aaa│))"
+                    return lazy"value: \$(@views(string(│aaa│))) \$(@undefinedmacro(│aaa│))"
                 end
                 """,
             )
