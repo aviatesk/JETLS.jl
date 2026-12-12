@@ -88,6 +88,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Fixed quick fixes for `lowering/unused-local` and `lowering/unused-assignment` that broke code or changed its behavior:
   "Delete assignment" now turns `local x = f()` into `f()`, not `local f()`, and `(; x, y) = row` gets "Delete binding", which turns it into `(; y) = row`, instead of "Prefix with '_'", which turned it into `(; _x, y) = row` and read `row._x`.
 
+- Fixed rename changing the meaning of code where the variable's name also serves as the name of a named tuple field, a property, or a keyword argument.
+  Renaming `x` to `y` now works as follows:
+  - `(; x)` and `g(; x)` become `(; x = y)` and `g(; x = y)`, keeping the field and keyword names. They used to become `(; y)` and `g(; y)`.
+  - For `x` bound by property destructuring, as in `(; x) = nt` or `for (; x) in rows`, rename fails with an error, since Julia has no syntax to bind the property `x` to a variable named `y`. It used to produce `(; y) = nt`, which reads `nt.y`.
+  - For a keyword argument, such as `x` in `f(n; x = 1)`, rename fails with an error, since callers pass it by name. It used to rename it only within `f`, breaking call sites outside `f`.
+
 ## 2026-12-09
 
 - Commit: [`1be817a`](https://github.com/aviatesk/JETLS.jl/commit/1be817a)
