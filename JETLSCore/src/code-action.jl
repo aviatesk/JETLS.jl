@@ -169,8 +169,8 @@ function unused_variable_code_actions!(
     )
     for diagnostic in diagnostics
         code = diagnostic.code
-        if code == LOWERING_UNUSED_ARGUMENT_CODE || code == LOWERING_UNUSED_LOCAL_CODE
-            if code == LOWERING_UNUSED_LOCAL_CODE
+        if code == BINDING_UNUSED_ARGUMENT_CODE || code == BINDING_UNUSED_LOCAL_CODE
+            if code == BINDING_UNUSED_LOCAL_CODE
                 add_explicit_return_unused_var_code_action!(code_actions, uri, diagnostic)
             end
             is_kwarg = let data = diagnostic.data
@@ -180,10 +180,10 @@ function unused_variable_code_actions!(
                 add_rename_unused_var_code_action!(code_actions, uri, diagnostic;
                     allow_unused_underscore)
             end
-            if code == LOWERING_UNUSED_LOCAL_CODE
+            if code == BINDING_UNUSED_LOCAL_CODE
                 add_delete_unused_var_code_action!(code_actions, uri, diagnostic)
             end
-        elseif code == LOWERING_UNUSED_ASSIGNMENT_CODE
+        elseif code == BINDING_UNUSED_ASSIGNMENT_CODE
             add_explicit_return_unused_var_code_action!(code_actions, uri, diagnostic)
             add_delete_unused_var_code_action!(code_actions, uri, diagnostic)
         end
@@ -232,7 +232,7 @@ function abstract_ref_field_code_actions!(
         diagnostics::Vector{Diagnostic}
     )
     for diagnostic in diagnostics
-        diagnostic.code == TOPLEVEL_ABSTRACT_FIELD_CODE || continue
+        diagnostic.code == DEFINITION_ABSTRACT_FIELD_CODE || continue
         data = diagnostic.data
         data isa AbstractRefFieldData || continue
         push!(code_actions, CodeAction(;
@@ -350,7 +350,7 @@ function sort_imports_code_actions!(
         uri::URI, diagnostics::Vector{Diagnostic}
     )
     for diagnostic in diagnostics
-        diagnostic.code == LOWERING_UNSORTED_IMPORT_NAMES_CODE || continue
+        diagnostic.code == IMPORT_UNSORTED_NAMES_CODE || continue
         data = diagnostic.data
         data isa UnsortedImportData || continue
         push!(code_actions, CodeAction(;
@@ -370,7 +370,7 @@ function ambiguous_soft_scope_code_actions!(
         diagnostics::Vector{Diagnostic}
     )
     for diagnostic in diagnostics
-        diagnostic.code == LOWERING_AMBIGUOUS_SOFT_SCOPE_CODE || continue
+        diagnostic.code == BINDING_AMBIGUOUS_SOFT_SCOPE_CODE || continue
         data = diagnostic.data
         data isa AmbiguousSoftScopeData || continue
         insert_pos = Position(; line = diagnostic.range.start.line, character = 0)
@@ -402,7 +402,7 @@ function orphaned_docstring_code_actions!(
         diagnostics::Vector{Diagnostic}
     )
     for diagnostic in diagnostics
-        diagnostic.code == LOWERING_ORPHANED_DOCSTRING_CODE || continue
+        diagnostic.code == DOCSTRING_ORPHANED_CODE || continue
         data = diagnostic.data
         data isa OrphanedDocstringData || continue
         push!(code_actions, CodeAction(;
@@ -421,7 +421,7 @@ function missing_concretization_code_actions!(
         diagnostics::Vector{Diagnostic}
     )
     for diagnostic in diagnostics
-        diagnostic.code == TOPLEVEL_MISSING_CONCRETIZATION_CODE || continue
+        diagnostic.code == CODE_LOADING_MISSING_CONCRETIZATION_CODE || continue
         data = diagnostic.data
         data isa MissingConcretizationData || continue
         config_path = @something jetls_config_path_for_code_action(server) continue

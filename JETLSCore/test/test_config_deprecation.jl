@@ -15,9 +15,9 @@ const DEPRECATIONS = JETLSCore.DeprecatedConfigurations([
 const VALUE_DEPRECATIONS = JETLSCore.DeprecatedConfigurationValues([
     ["full_analysis", "auto_instantiate"] => (true => "always"),
 ])
-const OLD_CODE = JETLSCore.DEPRECATED_INFERENCE_NON_BOOLEAN_COND_CODE
-const NEW_CODE = JETLSCore.INFERENCE_TYPE_ERROR_NON_BOOL_COND_CODE
-const CODE_DEPRECATIONS = Dict{String,String}(OLD_CODE => NEW_CODE)
+const OLD_CODE = "inference/non-boolean-cond"
+const NEW_CODE = JETLSCore.CONTROL_NON_BOOL_COND_CODE
+const CODE_DEPRECATIONS = Dict{String,Vector{String}}(OLD_CODE => [NEW_CODE])
 
 function fix_deprecated(text::String, path::Vector{String})
     doc = TS.parse(text)
@@ -152,8 +152,9 @@ diagnostic_pattern(code::String, match_by::String, match_type::String) = """
     end
 
     let d = JETLSCore.tryparse_config_data(text)::Dict{String,Any}
-        @test JETLSCore.migrate_deprecated_config!(d) == [JETLSCore.deprecated_diagnostic_code_message(OLD_CODE, NEW_CODE)]
-        @test [pattern["pattern"] for pattern in d["diagnostic"]["patterns"]] == [NEW_CODE, OLD_CODE, OLD_CODE, NEW_CODE]
+        @test JETLSCore.migrate_deprecated_config!(d) == [JETLSCore.deprecated_diagnostic_code_message(OLD_CODE, [NEW_CODE])]
+        # legacy codes are kept and match through `DIAGNOSTIC_CODE_ALIASES`
+        @test [pattern["pattern"] for pattern in d["diagnostic"]["patterns"]] == fill(OLD_CODE, 4)
         @test JETLSCore.parse_config_dict(d) isa JETLSCore.JETLSConfig
     end
 
@@ -164,8 +165,22 @@ diagnostic_pattern(code::String, match_by::String, match_type::String) = """
             var"end" = Position(; line = 1, character = 12 + length(OLD_CODE)))
         @test diagnostic.code == JETLSCore.CONFIG_DEPRECATED_VALUE_CODE
         @test diagnostic.tags == [DiagnosticTag.Deprecated]
-        @test diagnostic.message == JETLSCore.deprecated_diagnostic_code_message(OLD_CODE, NEW_CODE)
+        @test diagnostic.message == JETLSCore.deprecated_diagnostic_code_message(OLD_CODE, [NEW_CODE])
     end
+end
+
+@testset "legacy diagnostic code split into several codes" begin
+    text = diagnostic_pattern("inference/method-error", "code", "literal")
+    doc = TS.parse(text)
+    deprecated = only(JETLSCore.find_deprecated_configs(doc))::JETLSCore.DeprecatedDiagnosticCode
+    @test deprecated.new_codes == [JETLSCore.CALL_NO_METHOD_CODE,
+        JETLSCore.CALL_AMBIGUOUS_METHOD_CODE, JETLSCore.CALL_KEYWORD_UNSUPPORTED_CODE]
+    @test JETLSCore.deprecated_config_message(deprecated) ==
+        "Diagnostic code `inference/method-error` in `diagnostic.patterns` is deprecated; " *
+        "its diagnostics are now reported as `call/no-method`, `call/ambiguous-method`, and " *
+        "`call/keyword/unsupported`."
+    @test JETLSCore.deprecated_config_fix(doc, deprecated) === nothing
+    @test JETLSCore.fix_deprecated_configs(text) === nothing
 end
 
 function nested_config(path::Vector{String}, @nospecialize(value))
@@ -201,9 +216,9 @@ end
             occursin("Invalid value at `$(join(path, "."))`", err.msg)
         @test config_parse_error(nested_config(path, new_value)) === nothing
     end
-    for (old_code, new_code) in JETLSCore.DEPRECATED_DIAGNOSTIC_CODES
+    for (old_code, new_codes) in JETLSCore.DEPRECATED_DIAGNOSTIC_CODES
         @test old_code ∉ JETLSCore.ALL_DIAGNOSTIC_CODES
-        @test new_code ∈ JETLSCore.ALL_DIAGNOSTIC_CODES
+        @test !isempty(new_codes) && new_codes ⊆ JETLSCore.ALL_DIAGNOSTIC_CODES
     end
 end
 
@@ -260,6 +275,39 @@ const DEPRECATED_CONFIG = "[testrunner]\nexecutable = \"x\"\njulia_args = []\n"
             writereadmsg(DidCloseTextDocumentNotification(;
                 params = DidCloseTextDocumentParams(;
                     textDocument = TextDocumentIdentifier(; uri = config_uri))); read = 0)
+        end
+    end
+end
+
+@testset "no fix-all action for a single fixable setting" begin
+    mktempdir() do dir
+        config_uri = filepath2uri(joinpath(dir, ".JETLSConfig.toml"))
+        capabilities = ClientCapabilities(;
+            workspace = WorkspaceClientCapabilities(;
+                workspaceEdit = WorkspaceEditClientCapabilities(; documentChanges = true)))
+        text = diagnostic_pattern("inference/method-error", "code", "literal") * "\n" *
+            diagnostic_pattern("lowering/unused-argument", "code", "literal")
+        withserver(; rootUri = filepath2uri(dir), capabilities) do (;
+                writereadmsg, id_counter)
+            (; raw_res) = writereadmsg(make_DidOpenTextDocumentNotification(
+                config_uri, text; languageId = "toml", version = 1))
+            @test raw_res isa PublishDiagnosticsNotification
+            diagnostics = raw_res.params.diagnostics
+            @test length(diagnostics) == 2
+
+            (; raw_res) = writereadmsg(CodeActionRequest(;
+                id = id_counter[] += 1,
+                params = CodeActionParams(;
+                    textDocument = TextDocumentIdentifier(; uri = config_uri),
+                    range = Range(;
+                        start = Position(; line = 0, character = 0),
+                        var"end" = Position(; line = 11, character = 0)),
+                    context = CodeActionContext(; diagnostics))))
+            action = only(raw_res.result)
+            @test action.title == "Replace `\"lowering/unused-argument\"` with `\"binding/unused/argument\"`"
+            @test only(action.diagnostics).message ==
+                JETLSCore.deprecated_diagnostic_code_message(
+                    "lowering/unused-argument", [JETLSCore.BINDING_UNUSED_ARGUMENT_CODE])
         end
     end
 end

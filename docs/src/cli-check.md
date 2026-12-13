@@ -241,7 +241,7 @@ Example configuration to suppress certain diagnostics in CI:
 ```toml
 # Ignore unused arguments in test files
 [[diagnostic.patterns]]
-pattern = "lowering/unused-argument"
+pattern = "binding/unused/argument"
 match_by = "code"
 match_type = "literal"
 severity = "off"

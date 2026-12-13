@@ -849,7 +849,7 @@ A few representative examples:
       <td>Prefix unused variable with <code>_</code></td>
       <td>
 ```
-[`lowering/unused-argument`](@ref diagnostic/reference/lowering/unused-argument)
+[`binding/unused/argument`](@ref diagnostic/reference/binding/unused/argument)
 ```@raw html
       </td>
       <td>
@@ -869,7 +869,7 @@ A few representative examples:
       <td>Insert <code>global</code> / <code>local</code> declaration</td>
       <td>
 ```
-[`lowering/ambiguous-soft-scope`](@ref diagnostic/reference/lowering/ambiguous-soft-scope)
+[`binding/ambiguous-soft-scope`](@ref diagnostic/reference/binding/ambiguous-soft-scope)
 ```@raw html
       </td>
       <td>
@@ -889,7 +889,7 @@ A few representative examples:
       <td>Sort import names</td>
       <td>
 ```
-[`lowering/unsorted-import-names`](@ref diagnostic/reference/lowering/unsorted-import-names)
+[`import/unsorted-names`](@ref diagnostic/reference/import/unsorted-names)
 ```@raw html
       </td>
       <td>

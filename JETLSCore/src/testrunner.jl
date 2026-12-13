@@ -442,8 +442,8 @@ function testrunner_result_to_diagnostics(
             severity = DiagnosticSeverity.Error,
             message = testrunner_diagnostic_message(diag; markdown_rendering),
             source = DIAGNOSTIC_SOURCE_EXTRA,
-            code = TESTRUNNER_TEST_FAILURE_CODE,
-            codeDescription = diagnostic_code_description(TESTRUNNER_TEST_FAILURE_CODE),
+            code = TEST_FAILURE_CODE,
+            codeDescription = diagnostic_code_description(TEST_FAILURE_CODE),
             relatedInformation)
         push!(get!(Vector{Diagnostic}, uri2diagnostics, uri), diagnostic)
     end

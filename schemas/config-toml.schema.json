@@ -66,7 +66,7 @@
             "additionalProperties": false,
             "properties": {
               "match_by": {
-                "description": "What to match against: `code` matches against diagnostic codes (e.g., `lowering/unused-argument`), `message` matches against the first line of the diagnostic message. Diagnostic messages may change in any JETLS release, so prefer `code` where possible.",
+                "description": "What to match against: `code` matches against diagnostic codes (e.g., `binding/unused/argument`), `message` matches against the first line of the diagnostic message. Diagnostic messages may change in any JETLS release, so prefer `code` where possible.",
                 "enum": [
                   "code",
                   "message"
@@ -95,7 +95,7 @@
                     "type": "string"
                   }
                 ],
-                "description": "The pattern to match. For code matching, use diagnostic codes like `lowering/unused-argument`. For message matching, use text patterns like `Macro name .* not found`. This value is also used as the key when merging configurations from different sources."
+                "description": "The pattern to match. For code matching, use diagnostic codes like `binding/unused/argument`. For message matching, use text patterns like `Macro name .* not found`. This value is also used as the key when merging configurations from different sources."
               },
               "severity": {
                 "description": "Severity level to apply. String values are case-insensitive: `error`/1 for critical issues, `warning`/`warn`/2 for potential problems, `information`/`info`/3 for informational messages, `hint`/4 for suggestions, `off`/0 to disable the diagnostic.",
@@ -256,7 +256,7 @@
               },
               "on_include": {
                 "default": "stop",
-                "description": "What full analysis does when it reaches an `include` of a matched file. `\"stop\"` (the default) stops the whole analysis unit there and reports `toplevel/analysis-stopped`. `\"skip\"` skips the `include` and continues the analysis without the definitions of the matched file, reporting `toplevel/analysis-skipped`. Use `\"skip\"` only when the code after the `include` does not depend on the matched file. See [`analysis_overrides`](https://aviatesk.github.io/JETLS.jl/release/launching/#init-options/analysis_overrides).",
+                "description": "What full analysis does when it reaches an `include` of a matched file. `\"stop\"` (the default) stops the whole analysis unit there and reports `code-loading/stopped`. `\"skip\"` skips the `include` and continues the analysis without the definitions of the matched file, reporting `code-loading/skipped`. Use `\"skip\"` only when the code after the `include` does not depend on the matched file. See [`analysis_overrides`](https://aviatesk.github.io/JETLS.jl/release/launching/#init-options/analysis_overrides).",
                 "enum": [
                   "stop",
                   "skip"

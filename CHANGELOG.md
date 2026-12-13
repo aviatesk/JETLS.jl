@@ -53,6 +53,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 >
 > Note: Path glob patterns use `/` as the separator on all platforms, including Windows; backslashes are not supported as separators.
 
+### Breaking
+
+- Diagnostic codes are now named after the problem they report rather than the analysis that reports it, and grouped by domain, such as `binding/*`, `call/*`, `control/*`, and `code-loading/*`; see the [diagnostic reference](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference) for the new codes.
+  The analysis that reported a diagnostic is still told by its [source](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/source) (`JETLS/live`, `JETLS/save`, or `JETLS/extra`).
+  For example, an undefined global variable is now reported as `binding/undef/global` both as you edit (formerly `lowering/undef-global-var`) and when you save (formerly `inference/undef-global-var`), and an unused argument as `binding/unused/argument` (formerly `lowering/unused-argument`).
+  See [Legacy codes](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/code/legacy) for how the old codes map to the new ones.
+  - [Diagnostic patterns](https://aviatesk.github.io/JETLS.jl/release/configuration/#config/diagnostic/patterns) that match the old codes keep applying for now to the diagnostics they used to match.
+    So `lowering/undef-global-var` still applies only to the `binding/undef/global` diagnostics reported as you edit, while a pattern of `binding/undef/global` applies to both.
+    A pattern that matches an old code literally is reported as [`config/deprecated-value`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/config/deprecated-value), with a quick fix that replaces it with the new code.
+    Since some new codes combine several old codes, the replaced pattern may apply to more diagnostics than before.
+  - `inference/method-error` is split into [`call/no-method`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/call/no-method), [`call/ambiguous-method`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/call/ambiguous-method), and [`call/keyword/unsupported`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/call/keyword/unsupported). Patterns that match it keep applying to all three. A pattern that matches it literally is still reported as `config/deprecated-value`, but without the quick fix, since there is no single new code to replace it with.
+  - A regex pattern that matches any of the new codes is matched against the new codes only, so a regex pattern that excludes old codes, such as `^(?!toplevel/analysis-skipped$).*`, now applies to the diagnostics of those codes as well, since their new codes are not excluded. Update such patterns to the new codes, e.g. `^(?!code-loading/skipped$).*`.
+
 ## 2026-12-12
 
 - Commit: [`3157c3f`](https://github.com/aviatesk/JETLS.jl/commit/3157c3f)

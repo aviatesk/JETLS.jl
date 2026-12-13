@@ -165,10 +165,21 @@ function calculate_match_specificity(
     return specificity
 end
 
-function diagnostic_code_match_specificity(pattern::Union{Regex,String}, code::String)
+function diagnostic_code_match_specificity(
+        pattern::Union{Regex,String}, code::String, source::Union{Nothing,String}
+    )
     specificity = calculate_match_specificity(pattern, code, #=is_message_match=#false)
-    for alias in get(DIAGNOSTIC_CODE_ALIASES, code, String[])
-        specificity = max(specificity, calculate_match_specificity(pattern, alias, #=is_message_match=#false))
+    (specificity == 0 && source !== nothing) || return specificity
+    for alias in get(DIAGNOSTIC_CODE_ALIASES, (source, code), String[])
+        specificity = calculate_match_specificity(pattern, alias, #=is_message_match=#false)
+        specificity == 0 && continue
+        # A regex that matches the current codes is written for them, so it is not matched
+        # against the legacy codes: e.g. `^(?!code-loading/skipped$).*` must not apply to
+        # `code-loading/skipped` through `toplevel/analysis-skipped`
+        if pattern isa Regex && any(c::String -> occursin(pattern, c), RENAMED_DIAGNOSTIC_CODES)
+            return zero(specificity)
+        end
+        return specificity
     end
     return specificity
 end
@@ -214,7 +225,7 @@ function _apply_diagnostic_config(
             target = get_message_summary(diagnostic)
             calculate_match_specificity(pattern_config.pattern, target, is_message_match)
         else
-            diagnostic_code_match_specificity(pattern_config.pattern, code)
+            diagnostic_code_match_specificity(pattern_config.pattern, code, diagnostic.source)
         end
         if specificity != 0 && specificity >= best_specificity
             best_specificity = specificity
@@ -453,15 +464,15 @@ function jet_toplevel_error_report_to_diagnostic(
     if report isa JET.MissingConcretizationErrorReport
         data = missing_concretization_data(report)
         message = missing_concretization_message(report, data, postprocessor; markdown_rendering, displaysize)
-        code = TOPLEVEL_MISSING_CONCRETIZATION_CODE
+        code = CODE_LOADING_MISSING_CONCRETIZATION_CODE
     else
         data = nothing
         message = toplevel_report_message(postprocessor; markdown_rendering, displaysize) do io
             with_base_render_lock(Base.invoke_in_world, world, JET.print_report, io, report)
         end
-        code = report isa AnalysisStoppedReport ? TOPLEVEL_ANALYSIS_STOPPED_CODE :
+        code = report isa AnalysisStoppedReport ? CODE_LOADING_STOPPED_CODE :
             report isa JET.ConcretizationTimeoutErrorReport ?
-            TOPLEVEL_CONCRETIZATION_TIMEOUT_CODE : TOPLEVEL_ERROR_CODE
+            CODE_LOADING_CONCRETIZATION_TIMEOUT_CODE : CODE_LOADING_ERROR_CODE
     end
     return Diagnostic(;
         message,
@@ -492,8 +503,8 @@ function jet_toplevel_warning_report_to_diagnostic(
         severity = DiagnosticSeverity.Warning,
         message,
         source = DIAGNOSTIC_SOURCE_SAVE,
-        code = TOPLEVEL_UNSUPPORTED_FEATURE_CODE,
-        codeDescription = diagnostic_code_description(TOPLEVEL_UNSUPPORTED_FEATURE_CODE))
+        code = CODE_LOADING_UNSUPPORTED_FEATURE_CODE,
+        codeDescription = diagnostic_code_description(CODE_LOADING_UNSUPPORTED_FEATURE_CODE))
 end
 
 function package_extension_analysis_skipped_diagnostic(;
@@ -568,8 +579,8 @@ _analysis_skipped_diagnostic(message::String, severity::DiagnosticSeverity.Ty) =
     severity,
     message,
     source = DIAGNOSTIC_SOURCE_SAVE,
-    code = TOPLEVEL_ANALYSIS_SKIPPED_CODE,
-    codeDescription = diagnostic_code_description(TOPLEVEL_ANALYSIS_SKIPPED_CODE))
+    code = CODE_LOADING_SKIPPED_CODE,
+    codeDescription = diagnostic_code_description(CODE_LOADING_SKIPPED_CODE))
 
 # `nothing` when JET could not derive a pattern for the assignment: any pattern guessed
 # here would be one that never matches, so no quick fix is offered
@@ -689,30 +700,34 @@ end
 function inference_error_report_code(@nospecialize report::JET.InferenceErrorReport)
     if report isa UndefVarErrorReport
         if report.var isa GlobalRef
-            return INFERENCE_UNDEF_GLOBAL_VAR_CODE
+            return BINDING_UNDEF_GLOBAL_CODE
         else
-            return INFERENCE_UNDEF_STATIC_PARAM_CODE
+            return BINDING_UNDEF_STATIC_PARAM_CODE
         end
     elseif report isa FieldErrorReport
-        return INFERENCE_FIELD_ERROR_CODE
+        return FIELD_READ_MISSING_CODE
     elseif report isa BoundsErrorReport
-        return INFERENCE_BOUNDS_ERROR_CODE
-    elseif report isa MethodErrorReport
-        return INFERENCE_METHOD_ERROR_CODE
+        return INDEX_READ_BOUNDS_CODE
+    elseif report isa NoMethodMatchReport
+        return CALL_NO_METHOD_CODE
+    elseif report isa AmbiguousMethodReport
+        return CALL_AMBIGUOUS_METHOD_CODE
+    elseif report isa UnsupportedKeywordArgReport
+        return CALL_KEYWORD_UNSUPPORTED_CODE
     elseif report isa UndefKeywordErrorReport
-        return INFERENCE_UNDEF_KEYWORD_CODE
+        return CALL_KEYWORD_MISSING_CODE
     elseif report isa TypeAssertErrorReport
-        return INFERENCE_TYPE_ERROR_TYPE_ASSERT_CODE
+        return TYPE_ASSERTION_FAILURE_CODE
     elseif report isa KeywordTypeErrorReport
-        return INFERENCE_TYPE_ERROR_KEYWORD_CODE
+        return CALL_KEYWORD_TYPE_MISMATCH_CODE
     elseif report isa InvokeTypeErrorReport
-        return INFERENCE_TYPE_ERROR_INVOKE_CODE
+        return CALL_INVALID_INVOKE_CODE
     elseif report isa NonBooleanCondErrorReport
-        return INFERENCE_TYPE_ERROR_NON_BOOL_COND_CODE
+        return CONTROL_NON_BOOL_COND_CODE
     elseif report isa FailingTestReport
-        return INFERENCE_FAILING_TEST_CODE
+        return TEST_ALWAYS_FAILING_CODE
     elseif report isa DeprecatedCallReport
-        return INFERENCE_DEPRECATED_CALL_CODE
+        return DEPRECATION_METHOD_CODE
     end
     error(lazy"No diagnostic code is defined for report: $report")
 end
@@ -779,8 +794,8 @@ function toplevel_warning_report_to_diagnostic_impl(report::MethodOverwriteRepor
         severity = DiagnosticSeverity.Warning,
         message,
         source = DIAGNOSTIC_SOURCE_SAVE,
-        code = TOPLEVEL_METHOD_OVERWRITE_CODE,
-        codeDescription = diagnostic_code_description(TOPLEVEL_METHOD_OVERWRITE_CODE),
+        code = DEFINITION_METHOD_OVERWRITE_CODE,
+        codeDescription = diagnostic_code_description(DEFINITION_METHOD_OVERWRITE_CODE),
         relatedInformation)
 end
 
@@ -829,8 +844,8 @@ function toplevel_warning_report_to_diagnostic_impl(report::AbstractFieldReport,
         severity = DiagnosticSeverity.Hint,
         message,
         source = DIAGNOSTIC_SOURCE_SAVE,
-        code = TOPLEVEL_ABSTRACT_FIELD_CODE,
-        codeDescription = diagnostic_code_description(TOPLEVEL_ABSTRACT_FIELD_CODE),
+        code = DEFINITION_ABSTRACT_FIELD_CODE,
+        codeDescription = diagnostic_code_description(DEFINITION_ABSTRACT_FIELD_CODE),
         data = abstract_ref_field_data(report, fi))
 end
 
@@ -852,8 +867,8 @@ function toplevel_warning_report_to_diagnostic_impl(report::IncludeSkippedReport
         message,
         range = line_range(report.line),
         severity = DiagnosticSeverity.Information,
-        code = TOPLEVEL_ANALYSIS_SKIPPED_CODE,
-        codeDescription = diagnostic_code_description(TOPLEVEL_ANALYSIS_SKIPPED_CODE),
+        code = CODE_LOADING_SKIPPED_CODE,
+        codeDescription = diagnostic_code_description(CODE_LOADING_SKIPPED_CODE),
         source = DIAGNOSTIC_SOURCE_SAVE,
         relatedInformation = excluded_file_related_information(report.excluded_file))
 end
@@ -932,7 +947,7 @@ function emit_macro_diagnostics!(
         provs = BS.flattened_provenance(d.node)
         call_site = first(provs)
         in_file = JS.filename(d.node) == JS.filename(call_site)
-        if d.code == LOWERING_INACTIVE_CODE
+        if d.code == CONTROL_INACTIVE_CODE
             # Nodes from old-style macro expansions only carry the line of the preceding
             # `LineNumberNode`, which may well be in the active branch, while anchoring
             # at the macro call would gray out active code.
@@ -953,7 +968,7 @@ function emit_macro_diagnostics!(
             source = DIAGNOSTIC_SOURCE_LIVE,
             code = d.code,
             codeDescription = diagnostic_code_description(d.code),
-            tags = d.code == LOWERING_INACTIVE_CODE ?
+            tags = d.code == CONTROL_INACTIVE_CODE ?
                 DiagnosticTag.Ty[DiagnosticTag.Unnecessary] : nothing,
             relatedInformation))
     end
@@ -1310,9 +1325,9 @@ function analyze_unconstrained_static_parameters!(
                 severity = DiagnosticSeverity.Warning,
                 message = "Method definition declares type variable `$bn` but does not use it in the type of any function parameter",
                 source = DIAGNOSTIC_SOURCE_LIVE,
-                code = LOWERING_UNCONSTRAINED_STATIC_PARAMETER_CODE,
+                code = BINDING_STATIC_PARAM_UNCONSTRAINED_CODE,
                 codeDescription = diagnostic_code_description(
-                    LOWERING_UNCONSTRAINED_STATIC_PARAMETER_CODE)))
+                    BINDING_STATIC_PARAM_UNCONSTRAINED_CODE)))
         end
     end
     return diagnostics
@@ -1365,7 +1380,7 @@ function analyze_unused_bindings!(
         end
         if is_argument
             message = "Unused argument `$bn`"
-            code = LOWERING_UNUSED_ARGUMENT_CODE
+            code = BINDING_UNUSED_ARGUMENT_CODE
             data = UnusedArgumentData(prov_loc in kwarg_locations)
         else
             assignment = assignment_expression_for_prov(st0, prov)
@@ -1373,7 +1388,7 @@ function analyze_unused_bindings!(
             is_typed = binfo.type !== nothing
             message = unused_local_binding_message(
                 bn, explicit_return_kind(assignment, tail_kind, is_typed))
-            code = LOWERING_UNUSED_LOCAL_CODE
+            code = BINDING_UNUSED_LOCAL_CODE
             rename_ranges, renamable = unused_binding_rename_ranges(st0, occurrences, fi, range)
             data = compute_unused_variable_data(st0, prov, assignment, fi, bn, tail_kind;
                 is_typed, is_only_write = length(rename_ranges) == 1,
@@ -1428,9 +1443,9 @@ function analyze_unused_assignments!(
                 message = unused_assignment_message(
                     bn, explicit_return_kind(assignment, tail_kind, is_typed)),
                 source = DIAGNOSTIC_SOURCE_LIVE,
-                code = LOWERING_UNUSED_ASSIGNMENT_CODE,
+                code = BINDING_UNUSED_ASSIGNMENT_CODE,
                 codeDescription = diagnostic_code_description(
-                    LOWERING_UNUSED_ASSIGNMENT_CODE),
+                    BINDING_UNUSED_ASSIGNMENT_CODE),
                 tags = DiagnosticTag.Ty[DiagnosticTag.Unnecessary],
                 data = compute_unused_variable_data(
                     st0, prov, assignment, fi, bn, tail_kind; is_typed)))
@@ -1441,13 +1456,13 @@ end
 const DefUsedNamesCacheData = Base.PersistentDict{UInt,Dict{Module,DefUsedNames}}
 const DefUsedNamesCache = LWContainer{DefUsedNamesCacheData, LWStats}
 
-# This analysis reports `lowering/undef-global-var` on a change basis, utilizing an already
-# analyzed analysis context. Full-analysis also reports similar diagnostics as
-# `inference/undef-global-var`. These two diagnostics have the following differences:
-# - `inference/undef-global-var` (full-analysis): Triggered on a save basis. Since it's not
+# This analysis reports `binding/undef/global` on a change basis, utilizing an already
+# analyzed analysis context. Full-analysis also reports similar diagnostics with the same
+# code. These two kinds of diagnostics have the following differences:
+# - Full-analysis (`JETLS/save`): Triggered on a save basis. Since it's not
 #   integrated with JuliaLowering, position information can only be reported on a line basis.
 #   On the other hand, it can also report cases like `Base.undefvar` and generally is more correct.
-# - `lowering/undef-global-var` (lowering analysis): Triggered on a change basis, so feedback is
+# - Lowering analysis (`JETLS/live`): Triggered on a change basis, so feedback is
 #   faster. Since it's based on JuliaLowering, position information is accurate. However, it
 #   cannot analyze cases like `Base.undefvar`, so it basically detects a subset of what
 #   full-analysis reports.
@@ -1474,7 +1489,7 @@ function collect_undef_global_candidates!(
         bmod = @something binfo.mod continue
         bn = binfo.name
         is_undefined_global(bmod, bn, world, analyzer) || continue
-        # As in `inference/undef-global-var`, whose report on the same use is hidden when the
+        # As in full analysis, whose report on the same use is hidden when the
         # messages match, an imported name is reported as the binding it is imported from,
         # e.g. `Base.typo` after `using Base: typo`
         owner = leaf_binding(convert(Core.Binding, GlobalRef(bmod, Symbol(bn))), world).first.globalref
@@ -1490,7 +1505,7 @@ function collect_undef_global_candidates!(
             key = LoweringDiagnosticKey(range, bk, bn)
             key in reported ? continue : push!(reported, key)
             push!(candidates, UndefGlobalCandidate(
-                LOWERING_UNDEF_GLOBAL_VAR_CODE, bmod, bn, owner, range, message, nothing))
+                BINDING_UNDEF_GLOBAL_CODE, bmod, bn, owner, range, message, nothing))
         end
     end
 end
@@ -1510,9 +1525,9 @@ function is_undefined_global(
     return true
 end
 
-# This analysis reports `lowering/undef-export` for the names that `export`/`public`
+# This analysis reports `binding/undef/export` for the names that `export`/`public`
 # statements list but `context_module` doesn't define. Lowering doesn't leave bindings for
-# these names, so they are taken from `st0`. As with `lowering/undef-global-var`, the
+# these names, so they are taken from `st0`. As with `binding/undef/global`, the
 # candidates are dropped later when the analysis unit defines them elsewhere. A statement
 # nested in another expression, e.g. in a branch of `if` or `@static if` or in a macro
 # argument, may not run, so its names are reported only when full analysis has run it,
@@ -1548,7 +1563,7 @@ function collect_undef_export_candidates!(
             data = delete_range === nothing ? nothing :
                 DeleteRangeData(kind === :export ? :undef_export : :undef_public, delete_range)
             push!(candidates, UndefGlobalCandidate(
-                LOWERING_UNDEF_EXPORT_CODE, context_module, name,
+                BINDING_UNDEF_EXPORT_CODE, context_module, name,
                 GlobalRef(context_module, Symbol(name)), jsobj_to_range(name_st, fi), message,
                 data))
         end
@@ -1632,10 +1647,10 @@ function name_byte_range(fi::FileInfo, name_st::SyntaxTree)
     return fb:lb
 end
 
-# This analysis reports `lowering/undef-import` for the names that `import`/`using`
+# This analysis reports `binding/undef/import` for the names that `import`/`using`
 # statements import from a module where they are undeclared, i.e. where Julia warns when
 # it runs such a statement. The uses of the name throw an `UndefVarError`, which
-# `lowering/undef-global-var` reports. As with `lowering/undef-export`, the candidates are
+# `binding/undef/global` reports. As with `binding/undef/export`, the candidates are
 # dropped later when the analysis unit defines the names, and a statement nested in another
 # expression is reported only when full analysis has run it, i.e. made the name an explicit
 # import of the binding.
@@ -1662,7 +1677,7 @@ function collect_undef_import_candidates!(
             delete_range = list_item_delete_range(fi, st0′, import_item_byte_ranges(fi, st0′), i, nested)
             data = delete_range === nothing ? nothing : DeleteRangeData(:undef_import, delete_range)
             push!(candidates, UndefGlobalCandidate(
-                LOWERING_UNDEF_IMPORT_CODE, mod, name, owner, jsobj_to_range(name_st, fi),
+                BINDING_UNDEF_IMPORT_CODE, mod, name, owner, jsobj_to_range(name_st, fi),
                 message, data))
         end
         return traversal_no_recurse
@@ -1764,11 +1779,11 @@ function emit_undef_global_diagnostics!(
     end
 end
 
-# This analysis reports `lowering/deprecated-binding` for accesses to bindings deprecated by
+# This analysis reports `deprecation/binding` for accesses to bindings deprecated by
 # `Base.deprecate` (e.g. through `@deprecate_binding`), both by name and as `Mod.name`.
 # As with Julia's deprecation warning, a binding accessed through an explicit import is
 # reported at the import instead, by `analyze_deprecated_bindings0!`. The analysis also
-# reports `lowering/deprecated-function` for uses of functions whose methods are all
+# reports `deprecation/method` for uses of functions whose methods are all
 # deprecated by `@deprecate`, at the uses even through an explicit import, since Julia warns
 # when they are called.
 function analyze_deprecated_bindings!(
@@ -1804,10 +1819,10 @@ function deprecated_use(
     deprecated = find_deprecated_global!(cache, mod, name, world)
     if deprecated !== nothing
         message = deprecated_binding_message(deprecated, world, postprocessor)
-        return LOWERING_DEPRECATED_BINDING_CODE, message
+        return DEPRECATION_BINDING_CODE, message
     end
     message = @something find_deprecated_function!(cache, mod, name, world) return nothing
-    return LOWERING_DEPRECATED_FUNCTION_CODE, postprocessor(message)
+    return DEPRECATION_METHOD_CODE, postprocessor(message)
 end
 
 function is_deprecated_global!(
@@ -2151,7 +2166,7 @@ function report_deprecated_global!(
     message = deprecated_binding_message(deprecated, world, postprocessor)
     range = jsobj_to_range(name_st, fi)
     return push!(diagnostics,
-        deprecation_diagnostic(range, LOWERING_DEPRECATED_BINDING_CODE, message))
+        deprecation_diagnostic(range, DEPRECATION_BINDING_CODE, message))
 end
 
 # The partition of a constant implicitly imported through `using` holds only the constant,
@@ -2214,7 +2229,7 @@ deprecation_diagnostic(range::Range, code::String, message::String) = Diagnostic
     codeDescription = diagnostic_code_description(code),
     tags = DiagnosticTag.Ty[DiagnosticTag.Deprecated])
 
-# This analysis reports `lowering/undef-local-var` on a change basis, based on
+# This analysis reports `binding/undef/local` on a change basis, based on
 # `analyze_all_lambdas`, which analyzes local binding definedness with the event
 # based binding assignment reachability analysis.
 # Severity levels (encoded in each entry of `UndefInfo.undef_uses`):
@@ -2259,9 +2274,9 @@ function analyze_undefined_local_bindings!(
                     "Variable `$(binfo.name)` is used before it is defined" :
                     "Variable `$(binfo.name)` may be used before it is defined",
                 source = DIAGNOSTIC_SOURCE_LIVE,
-                code = LOWERING_UNDEF_LOCAL_VAR_CODE,
+                code = BINDING_UNDEF_LOCAL_CODE,
                 codeDescription = diagnostic_code_description(
-                    LOWERING_UNDEF_LOCAL_VAR_CODE),
+                    BINDING_UNDEF_LOCAL_CODE),
                 relatedInformation = related))
         end
     end
@@ -2522,7 +2537,7 @@ function analyze_captured_boxes!(
         range = jsobj_to_range(last(provs), fi)
         key = LoweringDiagnosticKey(range, :boxed, bn)
         key in reported ? continue : push!(reported, key)
-        code = LOWERING_CAPTURED_BOXED_VARIABLE_CODE
+        code = BINDING_CAPTURED_BOX_CODE
         relatedInformation = captured_box_related_information(
             st3, binfo, ctx4, binding_occurrences, range, uri, fi)
         push!(diagnostics, Diagnostic(;
@@ -2636,8 +2651,8 @@ function analyze_ambiguous_soft_scope!(
                       "warning or `global $bn` to assign to the existing " *
                       "global variable.",
             source = DIAGNOSTIC_SOURCE_LIVE,
-            code = LOWERING_AMBIGUOUS_SOFT_SCOPE_CODE,
-            codeDescription = diagnostic_code_description(LOWERING_AMBIGUOUS_SOFT_SCOPE_CODE),
+            code = BINDING_AMBIGUOUS_SOFT_SCOPE_CODE,
+            codeDescription = diagnostic_code_description(BINDING_AMBIGUOUS_SOFT_SCOPE_CODE),
             data = AmbiguousSoftScopeData(bn, indent)))
     end
 end
@@ -2664,8 +2679,8 @@ function analyze_unsorted_imports!(
                 severity = DiagnosticSeverity.Hint,
                 message = "Names are not sorted alphabetically",
                 source = DIAGNOSTIC_SOURCE_LIVE,
-                code = LOWERING_UNSORTED_IMPORT_NAMES_CODE,
-                codeDescription = diagnostic_code_description(LOWERING_UNSORTED_IMPORT_NAMES_CODE),
+                code = IMPORT_UNSORTED_NAMES_CODE,
+                codeDescription = diagnostic_code_description(IMPORT_UNSORTED_NAMES_CODE),
                 data = UnsortedImportData(new_text)))
         end
         return traversal_no_recurse
@@ -2830,8 +2845,8 @@ function check_orphaned_docstrings!(
             severity = DiagnosticSeverity.Information,
             message = "Docstring is not attached to any definition: $reason",
             source = DIAGNOSTIC_SOURCE_LIVE,
-            code = LOWERING_ORPHANED_DOCSTRING_CODE,
-            codeDescription = diagnostic_code_description(LOWERING_ORPHANED_DOCSTRING_CODE),
+            code = DOCSTRING_ORPHANED_CODE,
+            codeDescription = diagnostic_code_description(DOCSTRING_ORPHANED_CODE),
             data = attach_edits === nothing ? nothing : OrphanedDocstringData(attach_edits)))
     end
     return diagnostics
@@ -2910,8 +2925,8 @@ function check_undocumented_struct_fields!(
         message = "Field docstrings of `$struct_name` are discarded because " *
                   "`$struct_name` has no docstring",
         source = DIAGNOSTIC_SOURCE_LIVE,
-        code = LOWERING_ORPHANED_DOCSTRING_CODE,
-        codeDescription = diagnostic_code_description(LOWERING_ORPHANED_DOCSTRING_CODE),
+        code = DOCSTRING_ORPHANED_CODE,
+        codeDescription = diagnostic_code_description(DOCSTRING_ORPHANED_CODE),
         relatedInformation))
     return diagnostics
 end
@@ -3043,8 +3058,8 @@ unreachable_code_diagnostic(range::Range, delete_range::Range) = Diagnostic(;
     severity = DiagnosticSeverity.Information,
     message = "Unreachable code",
     source = DIAGNOSTIC_SOURCE_LIVE,
-    code = LOWERING_UNREACHABLE_CODE,
-    codeDescription = diagnostic_code_description(LOWERING_UNREACHABLE_CODE),
+    code = CONTROL_UNREACHABLE_CODE,
+    codeDescription = diagnostic_code_description(CONTROL_UNREACHABLE_CODE),
     tags = DiagnosticTag.Ty[DiagnosticTag.Unnecessary],
     data = DeleteRangeData(:unreachable_code, delete_range))
 
@@ -3098,8 +3113,8 @@ function check_lambda_gotos!(
             severity = DiagnosticSeverity.Information,
             message = "Unused label `$name`",
             source = DIAGNOSTIC_SOURCE_LIVE,
-            code = LOWERING_UNUSED_LABEL_CODE,
-            codeDescription = diagnostic_code_description(LOWERING_UNUSED_LABEL_CODE),
+            code = CONTROL_UNUSED_LABEL_CODE,
+            codeDescription = diagnostic_code_description(CONTROL_UNUSED_LABEL_CODE),
             tags = DiagnosticTag.Ty[DiagnosticTag.Unnecessary],
             data = DeleteRangeData(:unused_label, delete_range)))
     end
@@ -3422,7 +3437,7 @@ function per_stmt_diagnostics!(
 end
 
 # Names of identifiers appearing in `@static` branches dropped at expansion time — the
-# regions reported as `lowering/inactive-code` via the macro-diagnostic sink. A local
+# regions reported as `control/inactive` via the macro-diagnostic sink. A local
 # binding or argument whose only use lives in such a dropped branch is absent from the
 # lowered tree and would otherwise be misreported as unused. The unused-binding /
 # unused-assignment analyses skip any binding whose name is in this set. Suppressing by
@@ -3436,10 +3451,10 @@ end
 # dropped `elseif`'s condition), so walking the inactive nodes misses no vanished use.
 let empty_names = Set{String}()
     global function collect_inactive_branch_names(macro_diags::Vector{MacroDiagnostic})
-        any(d->d.code == LOWERING_INACTIVE_CODE, macro_diags) || return empty_names
+        any(d->d.code == CONTROL_INACTIVE_CODE, macro_diags) || return empty_names
         names = Set{String}()
         for d in macro_diags
-            d.code == LOWERING_INACTIVE_CODE || continue
+            d.code == CONTROL_INACTIVE_CODE || continue
             traverse(d.node) do s
                 if JS.head(s) === :identifier
                     nv = get_name_val(s)
@@ -3583,8 +3598,8 @@ function analyze_unused_imports!(
                     severity = DiagnosticSeverity.Information,
                     message = "Unused import `$name`",
                     source = DIAGNOSTIC_SOURCE_LIVE,
-                    code = LOWERING_UNUSED_IMPORT_CODE,
-                    codeDescription = diagnostic_code_description(LOWERING_UNUSED_IMPORT_CODE),
+                    code = IMPORT_UNUSED_CODE,
+                    codeDescription = diagnostic_code_description(IMPORT_UNUSED_CODE),
                     tags = DiagnosticTag.Ty[DiagnosticTag.Unnecessary],
                     data = info.delete_range === nothing ? nothing :
                         DeleteRangeData(:unused_import, info.delete_range)))
@@ -3845,24 +3860,24 @@ function toplevel_lowering_diagnostics!(
     return diagnostics
 end
 
-# `lowering/undef-global-var` reports what `inference/undef-global-var` reports at exact
-# ranges, so `get_full_diagnostics` hides the latter when the live diagnostics of the file
-# had the same message as the full analysis completed, unless, under the configuration, the
-# former is off or less severe than the latter. Unlike the current live diagnostics, these
-# messages keep hiding diagnostics fixed before the next save, and also serve clients that
-# pull live diagnostics.
+# The live `binding/undef/global` diagnostics report what those of full analysis report at
+# exact ranges, so `get_full_diagnostics` hides the latter when the live diagnostics of the
+# file had the same message as the full analysis completed, unless the configuration, which
+# can tell them apart by their legacy codes, turns the former off or makes it less severe
+# than the latter. Unlike the current live diagnostics, these messages keep hiding
+# diagnostics fixed before the next save, and also serve clients that pull live diagnostics.
 function update_lowering_undef_globals!(server::Server, analysis_result::AnalysisResult)
     state = server.state
     def_used_names_cache = DefUsedNamesCache()
     updates = Pair{URI,Set{String}}[]
     for (uri, diagnostics) in analysis_result.uri2diagnostics
         messages = Set{String}()
-        if any(d -> d.code == INFERENCE_UNDEF_GLOBAL_VAR_CODE, diagnostics)
+        if any(d -> d.code == BINDING_UNDEF_GLOBAL_CODE, diagnostics)
             fi = @something (is_synchronized(state, uri) ? get_file_info(state, uri) :
                 get_unsynced_file_info!(state, uri)) continue
             for diagnostic in compute_live_diagnostics!(def_used_names_cache, server, uri,
                     fi, #=snapshot=#nothing, DUMMY_CANCEL_FLAG)
-                diagnostic.code == LOWERING_UNDEF_GLOBAL_VAR_CODE || continue
+                diagnostic.code == BINDING_UNDEF_GLOBAL_CODE || continue
                 push!(messages, get_raw_message(diagnostic))
             end
         end
@@ -3891,8 +3906,8 @@ function append_full_diagnostics!(
     messages === nothing && return append!(diagnostics, full_diagnostics)
     root_path = isdefined(state, :root_path) ? state.root_path : nothing
     for diagnostic in full_diagnostics
-        if diagnostic.code == INFERENCE_UNDEF_GLOBAL_VAR_CODE && get_raw_message(diagnostic) in messages
-            lowering_diagnostic = Diagnostic(diagnostic; code = LOWERING_UNDEF_GLOBAL_VAR_CODE)
+        if diagnostic.code == BINDING_UNDEF_GLOBAL_CODE && get_raw_message(diagnostic) in messages
+            lowering_diagnostic = Diagnostic(diagnostic; source = DIAGNOSTIC_SOURCE_LIVE)
             lowering_severity = configured_severity(lowering_diagnostic, state.config_manager, uri, root_path)
             inference_severity = configured_severity(diagnostic, state.config_manager, uri, root_path)
             if (lowering_severity !== nothing &&

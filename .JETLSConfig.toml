@@ -16,12 +16,12 @@ severity = "warn"
 path = "*/src/**/*.jl"
 
 [[diagnostic.patterns]]
-pattern = "lowering/inactive-code"
+pattern = "control/inactive"
 match_by = "code"
 match_type = "literal"
 severity = "hint"
 [[diagnostic.patterns]]
-pattern = "toplevel/analysis-skipped"
+pattern = "code-loading/skipped"
 match_by = "code"
 match_type = "literal"
 severity = "hint"
@@ -50,7 +50,7 @@ path = "JETLSCore/src/app/cli-serve.jl"
 # `Config` holds parser functions. `MarkdownSource` maps the elements and their content
 # vectors to source locations with `IdDict{Any}`s.
 [[diagnostic.patterns]]
-pattern = "toplevel/abstract-field"
+pattern = "definition/abstract-field"
 match_by = "code"
 match_type = "literal"
 severity = "hint"
@@ -60,7 +60,7 @@ path = "MarkdownSource/src/**/*.jl"
 # them. The parser forked from `Base.TOML` tracks the tables it builds by identity in
 # `IdSet`s, and `Document` holds the parsed tables as they are.
 [[diagnostic.patterns]]
-pattern = "toplevel/abstract-field"
+pattern = "definition/abstract-field"
 match_by = "code"
 match_type = "literal"
 severity = "hint"
@@ -68,15 +68,15 @@ path = "TOMLSource/src/**/*.jl"
 
 # Fixture files that TestRunner's tests run with `runtest`. They intentionally contain
 # failing tests, exceptions, and syntax errors, so silence their diagnostics, except for
-# `toplevel/analysis-skipped` that shows they are excluded from full analysis below.
+# `code-loading/skipped` that shows they are excluded from full analysis below.
 [[diagnostic.patterns]]
-pattern = "^(?!toplevel/analysis-skipped$).*"
+pattern = "^(?!code-loading/skipped$).*"
 match_by = "code"
 match_type = "regex"
 severity = "off"
 path = "TestRunner/test/testfile*.jl"
 [[diagnostic.patterns]]
-pattern = "^(?!toplevel/analysis-skipped$).*"
+pattern = "^(?!code-loading/skipped$).*"
 match_by = "code"
 match_type = "regex"
 severity = "off"
