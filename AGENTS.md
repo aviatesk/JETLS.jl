@@ -68,6 +68,12 @@ so they use underscores.
   but committed code should specify expected argument types unless generic
   behavior is intentional. When unsure, prefer the more restrictive signature.
 
+  This does not apply to anonymous functions and `do` blocks that are called
+  where they are passed, e.g. `any(d -> d.code == code, diagnostics)`: JETLS
+  infers their argument types at the call. Declare the argument types of an
+  anonymous function that is stored or returned instead, since JETLS does not
+  analyze such a closure otherwise, or when the types make the code clearer.
+
 - For function calls with keyword arguments, use an explicit `;` for clarity.
   For example, code like this:
   ```julia
