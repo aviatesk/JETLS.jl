@@ -668,6 +668,7 @@ const CALL_KEYWORD_UNSUPPORTED_CODE = "call/keyword/unsupported"
 const CALL_KEYWORD_TYPE_MISMATCH_CODE = "call/keyword/type-mismatch"
 const TYPE_ASSERTION_FAILURE_CODE = "type-assertion/failure"
 const FIELD_READ_MISSING_CODE = "field/read/missing"
+const FIELD_WRITE_MISSING_CODE = "field/write/missing"
 const INDEX_READ_BOUNDS_CODE = "index/read/bounds"
 const DOCSTRING_ORPHANED_CODE = "docstring/orphaned"
 const DEPRECATION_BINDING_CODE = "deprecation/binding"
@@ -716,6 +717,7 @@ const ALL_DIAGNOSTIC_CODES = Set{String}(String[
     CALL_KEYWORD_TYPE_MISMATCH_CODE,
     TYPE_ASSERTION_FAILURE_CODE,
     FIELD_READ_MISSING_CODE,
+    FIELD_WRITE_MISSING_CODE,
     INDEX_READ_BOUNDS_CODE,
     DOCSTRING_ORPHANED_CODE,
     DEPRECATION_BINDING_CODE,
@@ -761,7 +763,7 @@ const LEGACY_DIAGNOSTIC_CODES = Dict{String,Dict{String,Vector{String}}}(
         "toplevel/abstract-field" => [DEFINITION_ABSTRACT_FIELD_CODE],
         "inference/undef-global-var" => [BINDING_UNDEF_GLOBAL_CODE],
         "inference/undef-static-param" => [BINDING_UNDEF_STATIC_PARAM_CODE],
-        "inference/field-error" => [FIELD_READ_MISSING_CODE],
+        "inference/field-error" => [FIELD_READ_MISSING_CODE, FIELD_WRITE_MISSING_CODE],
         "inference/bounds-error" => [INDEX_READ_BOUNDS_CODE],
         "inference/method-error" => [
             CALL_NO_METHOD_CODE, CALL_AMBIGUOUS_METHOD_CODE, CALL_KEYWORD_UNSUPPORTED_CODE],

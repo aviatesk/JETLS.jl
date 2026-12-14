@@ -85,7 +85,8 @@ and source:
 | [`call/keyword/unsupported`](@ref diagnostic/reference/call/keyword/unsupported)                         | `Warning`             | `JETLS/save`               | Keyword arguments the method does not accept                 |
 | [`call/keyword/type-mismatch`](@ref diagnostic/reference/call/keyword/type-mismatch)                     | `Warning`             | `JETLS/save`               | Keyword argument value type mismatch                         |
 | [`type-assertion/failure`](@ref diagnostic/reference/type-assertion/failure)                             | `Warning`             | `JETLS/save`               | Type assertion failures                                      |
-| [`field/read/missing`](@ref diagnostic/reference/field/read/missing)                                     | `Warning`             | `JETLS/save`               | Access to non-existent struct fields                         |
+| [`field/read/missing`](@ref diagnostic/reference/field/read/missing)                                     | `Warning`             | `JETLS/save`               | Reads of non-existent struct fields                          |
+| [`field/write/missing`](@ref diagnostic/reference/field/write/missing)                                   | `Warning`             | `JETLS/save`               | Writes to non-existent struct fields                         |
 | [`index/read/bounds`](@ref diagnostic/reference/index/read/bounds)                                       | `Warning`             | `JETLS/save`               | Out-of-bounds field access by index                          |
 | [`deprecation/binding`](@ref diagnostic/reference/deprecation/binding)                                   | `Information`         | `JETLS/live`               | Accesses to deprecated global bindings                       |
 | [`deprecation/method`](@ref diagnostic/reference/deprecation/method)                                     | `Information`         | `JETLS/live`, `JETLS/save` | Uses of functions or methods deprecated with `@deprecate`    |
@@ -2054,8 +2055,8 @@ Field diagnostics report field accesses that would fail at runtime with a
 
 **Default severity**: `Warning`
 
-Access to non-existent struct fields. This diagnostic is reported when code
-attempts to access a field that doesn't exist on a struct type.
+Reads of non-existent struct fields. This diagnostic is reported when code
+attempts to read a field that doesn't exist on a struct type.
 
 Example:
 
@@ -2068,6 +2069,103 @@ function field_error()
     return x.propert
 end
 ```
+
+!!! note "Fields of mutable structs are not narrowed"
+    When an object may be of several types, such as `x::Union{Nothing,T}`, a
+    field read `x.f` is checked for each of them, and is reported for the
+    `Nothing` case. Type inference does not narrow the type of a non-`const`
+    field of a mutable struct when the field is read again, so after a check
+    such as `node.next !== nothing`, a later `node.next.value` is still
+    reported:
+
+    ```@diagnostics; codes = ["field/read/missing"]
+    mutable struct Node
+        value::Int
+        prev::Union{Nothing,Node}
+        next::Union{Nothing,Node}
+    end
+    function next_value(node::Node)
+        if node.next !== nothing
+            return node.next.value
+        end
+        return nothing
+    end
+    ```
+
+    Bind the field to a local variable to narrow it:
+
+    ```@diagnostics; absent_codes = ["field/read/missing"]
+    mutable struct Node
+        value::Int
+        prev::Union{Nothing,Node}
+        next::Union{Nothing,Node}
+    end
+    function next_value(node::Node)
+        next = node.next
+        if next !== nothing
+            return next.value
+        end
+        return nothing
+    end
+    ```
+
+#### [Missing field write (`field/write/missing`)](@id diagnostic/reference/field/write/missing)
+
+**Default severity**: `Warning`
+
+Writes to non-existent struct fields. This diagnostic is reported when code
+attempts to assign to a field that doesn't exist on a struct type.
+
+Example:
+
+```@diagnostics; codes = ["field/write/missing"]
+mutable struct Counter
+    count::Int
+end
+function reset!(c::Counter)
+    c.cout = 0
+    return c
+end
+```
+
+!!! note "Fields of mutable structs are not narrowed"
+    When an object may be of several types, such as `x::Union{Nothing,T}`, a
+    field write `x.f = v` is checked for each of them, and is reported for the
+    `Nothing` case. Type inference does not narrow the type of a non-`const`
+    field of a mutable struct when the field is read again, so after a check
+    such as `node.next !== nothing`, a later `node.next.prev = nothing` is still
+    reported:
+
+    ```@diagnostics; codes = ["field/write/missing"]
+    mutable struct Node
+        value::Int
+        prev::Union{Nothing,Node}
+        next::Union{Nothing,Node}
+    end
+    function unlink_next!(node::Node)
+        if node.next !== nothing
+            node.next.prev = nothing
+        end
+        return node
+    end
+    ```
+
+    Bind the field to a local variable to narrow it:
+
+    ```@diagnostics; absent_codes = ["field/write/missing"]
+    mutable struct Node
+        value::Int
+        prev::Union{Nothing,Node}
+        next::Union{Nothing,Node}
+    end
+    function unlink_next!(node::Node)
+        next = node.next
+        if next !== nothing
+            next.prev = nothing
+        end
+        return node
+    end
+    ```
 
 ### [Index diagnostic (`index/*`)](@id diagnostic/reference/index)
 
@@ -2562,7 +2660,7 @@ future release.
 | `inference/undef-keyword`                                          | [`call/keyword/missing`](@ref diagnostic/reference/call/keyword/missing)                                                                                                                                                      |
 | `inference/type-error/keyword`                                     | [`call/keyword/type-mismatch`](@ref diagnostic/reference/call/keyword/type-mismatch)                                                                                                                                          |
 | `inference/type-error/type-assert`                                 | [`type-assertion/failure`](@ref diagnostic/reference/type-assertion/failure)                                                                                                                                                  |
-| `inference/field-error`                                            | [`field/read/missing`](@ref diagnostic/reference/field/read/missing)                                                                                                                                                          |
+| `inference/field-error`                                            | [`field/read/missing`](@ref diagnostic/reference/field/read/missing) or [`field/write/missing`](@ref diagnostic/reference/field/write/missing)                                                                                |
 | `inference/bounds-error`                                           | [`index/read/bounds`](@ref diagnostic/reference/index/read/bounds)                                                                                                                                                            |
 | `inference/failing-test`                                           | [`test/always-failing`](@ref diagnostic/reference/test/always-failing)                                                                                                                                                        |
 | `testrunner/test-failure`                                          | [`test/failure`](@ref diagnostic/reference/test/failure)                                                                                                                                                                      |
