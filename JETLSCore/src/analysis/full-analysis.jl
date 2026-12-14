@@ -1340,7 +1340,7 @@ end
 # A keyword-forwarding method like `f(; kws...) = g(; kws...)` has the user-facing
 # signature `Tuple{typeof(f)}`, at which inference specializes `kws` to the *empty* set.
 # The forwarded call then looks like it omits `g`'s required keywords, producing spurious
-# `inference/undef-keyword` reports even though the keyword comes from `f`'s own caller.
+# `call/keyword/missing` reports even though the keyword comes from `f`'s own caller.
 # Analyze the keyword sorter `Core.kwcall(::NamedTuple, ::typeof(f), ...)` instead, so `kws`
 # is an abstract `NamedTuple` ("any keywords") — the keyword analogue of how a positional
 # `args::T...` stays `Vararg{T}` rather than collapsing to zero arguments.

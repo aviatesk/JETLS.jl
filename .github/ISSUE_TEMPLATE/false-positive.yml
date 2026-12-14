@@ -15,9 +15,9 @@ body:
     attributes:
       label: Diagnostic code
       description: |
-        The code shown with the diagnostic, e.g. `lowering/unused-import` or `inference/undef-global-var`.
+        The code shown with the diagnostic, e.g. `import/unused` or `binding/undef/global`.
         See the [diagnostic reference](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference) for the list of codes.
-      placeholder: "lowering/unused-import"
+      placeholder: "import/unused"
     validations:
       required: true
 

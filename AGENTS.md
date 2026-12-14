@@ -182,9 +182,10 @@ templates, so pass them with `--label`.
 - Area: one or more of the feature labels (`diagnostic`, `completion`,
   `hover`, `inlay-hint`, `references`, `semantic-tokens`, `formatting`,
   `testrunner`, `notebook`, `cli`), `installation`, and `environment`.
-  For diagnostics, add the analysis layer that the code prefix indicates:
-  `lowering-analysis` for `lowering/*`, `full-analysis` for `inference/*` and
-  `toplevel/*`, and both when the cause spans the two.
+  For diagnostics, add the analysis layer that reports the diagnostic code,
+  as the [diagnostic reference](./docs/src/diagnostic.md) lists it:
+  `lowering-analysis` for lowering analysis, `full-analysis` for full analysis,
+  and both when the cause spans the two.
 - Fix location: add `JET`, `JuliaSyntax`, `JuliaLowering`,
   `JuliaInterpreter`, `Julia:runtime`, `Julia:compiler`, or `clients` only
   when the fix is known to require changes there, and `upstream` for other

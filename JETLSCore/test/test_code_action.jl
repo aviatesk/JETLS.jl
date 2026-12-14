@@ -808,7 +808,7 @@ end
 function get_sort_imports_code_actions(text::AbstractString)
     uri = LOWERING_DIAGNOSTICS_URI
     diagnostics = get_lowering_diagnostics(text;
-        code = JETLSCore.LOWERING_UNSORTED_IMPORT_NAMES_CODE)
+        code = JETLSCore.IMPORT_UNSORTED_NAMES_CODE)
     code_actions = Union{CodeAction,Command}[]
     JETLSCore.sort_imports_code_actions!(code_actions, uri, diagnostics)
     return code_actions, uri
@@ -873,14 +873,14 @@ end
         @test length(code_actions) == 1
         action = only(code_actions)
         @test length(action.diagnostics) == 1
-        @test action.diagnostics[1].code == JETLSCore.LOWERING_UNSORTED_IMPORT_NAMES_CODE
+        @test action.diagnostics[1].code == JETLSCore.IMPORT_UNSORTED_NAMES_CODE
     end
 end
 
 function get_unused_import_code_actions(marked_text::AbstractString)
     text, positions = JETLSCore.get_text_and_positions(marked_text)
     uri = LOWERING_DIAGNOSTICS_URI
-    diagnostics = get_lowering_diagnostics(text; code = JETLSCore.LOWERING_UNUSED_IMPORT_CODE)
+    diagnostics = get_lowering_diagnostics(text; code = JETLSCore.IMPORT_UNUSED_CODE)
     code_actions = Union{CodeAction,Command}[]
     JETLSCore.delete_range_code_actions!(code_actions, uri, diagnostics)
     return code_actions, uri, positions
@@ -992,7 +992,7 @@ end
     for text in ("using Base: sin, # Trigonometric functions\n    cos\nsin(1.0)",
                  "@eval using Base: cos",
                  "@eval import Base.cos")
-        diagnostic = only(get_lowering_diagnostics(text; code = JETLSCore.LOWERING_UNUSED_IMPORT_CODE))
+        diagnostic = only(get_lowering_diagnostics(text; code = JETLSCore.IMPORT_UNUSED_CODE))
         @test diagnostic.data === nothing
     end
 end
@@ -1000,7 +1000,7 @@ end
 function get_undef_export_code_actions(marked_text::AbstractString)
     text, positions = JETLSCore.get_text_and_positions(marked_text)
     uri = LOWERING_DIAGNOSTICS_URI
-    diagnostics = get_lowering_diagnostics(text; code = JETLSCore.LOWERING_UNDEF_EXPORT_CODE)
+    diagnostics = get_lowering_diagnostics(text; code = JETLSCore.BINDING_UNDEF_EXPORT_CODE)
     code_actions = Union{CodeAction,Command}[]
     JETLSCore.delete_range_code_actions!(code_actions, uri, diagnostics)
     return code_actions, uri, positions
@@ -1088,7 +1088,7 @@ end
     # No quick fix when it would delete a comment
     for text in ("export sin, # Trigonometric functions\n    undef_a",
                  "export\n    # Deprecated\n    undef_a")
-        diagnostic = only(get_lowering_diagnostics(text; code = JETLSCore.LOWERING_UNDEF_EXPORT_CODE))
+        diagnostic = only(get_lowering_diagnostics(text; code = JETLSCore.BINDING_UNDEF_EXPORT_CODE))
         @test diagnostic.data === nothing
     end
 end
@@ -1096,7 +1096,7 @@ end
 function get_undef_import_code_actions(marked_text::AbstractString)
     text, positions = JETLSCore.get_text_and_positions(marked_text)
     uri = LOWERING_DIAGNOSTICS_URI
-    diagnostics = get_lowering_diagnostics(text; code = JETLSCore.LOWERING_UNDEF_IMPORT_CODE)
+    diagnostics = get_lowering_diagnostics(text; code = JETLSCore.BINDING_UNDEF_IMPORT_CODE)
     code_actions = Union{CodeAction,Command}[]
     JETLSCore.delete_range_code_actions!(code_actions, uri, diagnostics)
     return code_actions, uri, positions
@@ -1172,7 +1172,7 @@ end
         @test edit.range == Range(; start=positions[1], var"end"=positions[2])
     end
     let diagnostic = only(get_lowering_diagnostics("import Base.sin, Base.:(undef_a)";
-            code = JETLSCore.LOWERING_UNDEF_IMPORT_CODE))
+            code = JETLSCore.BINDING_UNDEF_IMPORT_CODE))
         @test diagnostic.data === nothing
     end
 end
@@ -1181,7 +1181,7 @@ function get_unreachable_code_actions(marked_text::AbstractString)
     text, positions = JETLSCore.get_text_and_positions(marked_text)
     uri = LOWERING_DIAGNOSTICS_URI
     diagnostics = get_lowering_diagnostics(text;
-        code = JETLSCore.LOWERING_UNREACHABLE_CODE)
+        code = JETLSCore.CONTROL_UNREACHABLE_CODE)
     code_actions = Union{CodeAction,Command}[]
     JETLSCore.delete_range_code_actions!(code_actions, uri, diagnostics)
     return code_actions, uri, positions
@@ -1294,7 +1294,7 @@ function get_unused_label_code_actions(marked_text::AbstractString)
     text, positions = JETLSCore.get_text_and_positions(marked_text)
     uri = LOWERING_DIAGNOSTICS_URI
     diagnostics = get_lowering_diagnostics(text;
-        code = JETLSCore.LOWERING_UNUSED_LABEL_CODE)
+        code = JETLSCore.CONTROL_UNUSED_LABEL_CODE)
     code_actions = Union{CodeAction,Command}[]
     JETLSCore.delete_range_code_actions!(code_actions, uri, diagnostics)
     return code_actions, uri, positions
@@ -1313,7 +1313,7 @@ end
         @test action.title == "Remove unused label"
         @test action.isPreferred == true
         @test length(action.diagnostics) == 1
-        @test action.diagnostics[1].code == JETLSCore.LOWERING_UNUSED_LABEL_CODE
+        @test action.diagnostics[1].code == JETLSCore.CONTROL_UNUSED_LABEL_CODE
         edit = only(action.edit.changes[uri])
         @test edit.newText == ""
         @test edit.range.start == positions[1]
@@ -1339,7 +1339,7 @@ function get_ambiguous_soft_scope_code_actions(marked_text::AbstractString)
     text, positions = JETLSCore.get_text_and_positions(marked_text)
     uri = LOWERING_DIAGNOSTICS_URI
     diagnostics = get_lowering_diagnostics(text;
-        code = JETLSCore.LOWERING_AMBIGUOUS_SOFT_SCOPE_CODE,
+        code = JETLSCore.BINDING_AMBIGUOUS_SOFT_SCOPE_CODE,
         context_module = soft_scope_module)
     code_actions = Union{CodeAction,Command}[]
     JETLSCore.ambiguous_soft_scope_code_actions!(code_actions, uri, diagnostics)
@@ -1518,7 +1518,7 @@ end
         severity = DiagnosticSeverity.Hint,
         message = "`AAA` has abstract field `x::Ref{Int64}`",
         source = JETLSCore.DIAGNOSTIC_SOURCE_SAVE,
-        code = JETLSCore.TOPLEVEL_ABSTRACT_FIELD_CODE,
+        code = JETLSCore.DEFINITION_ABSTRACT_FIELD_CODE,
         data = AbstractRefFieldData(ref_name_range))
     uri = filepath2uri(joinpath(@__DIR__, "abstract-ref-field.jl"))
     code_actions = Union{CodeAction,Command}[]
@@ -1540,7 +1540,7 @@ function missing_concretization_diagnostic(assignment_file::String)
         severity = DiagnosticSeverity.Error,
         message = "`USE_PULSE` is not concretized",
         source = JETLSCore.DIAGNOSTIC_SOURCE_SAVE,
-        code = JETLSCore.TOPLEVEL_MISSING_CONCRETIZATION_CODE,
+        code = JETLSCore.CODE_LOADING_MISSING_CONCRETIZATION_CODE,
         data = MissingConcretizationData("USE_PULSE", "USE_PULSE = x_", assignment_file))
 end
 

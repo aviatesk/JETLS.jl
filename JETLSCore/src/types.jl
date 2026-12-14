@@ -632,109 +632,169 @@ const DIAGNOSTIC_SOURCE_EXTRA = "JETLS/extra"
 
 const SYNTAX_PARSE_ERROR_CODE = "syntax/parse-error"
 const SYNTAX_PARSE_WARNING_CODE = "syntax/parse-warning"
-const LOWERING_UNUSED_ARGUMENT_CODE = "lowering/unused-argument"
-const LOWERING_UNUSED_LOCAL_CODE = "lowering/unused-local"
-const LOWERING_UNUSED_ASSIGNMENT_CODE = "lowering/unused-assignment"
 const LOWERING_ERROR_CODE = "lowering/error"
 const LOWERING_MACRO_EXPANSION_ERROR_CODE = "lowering/macro-expansion-error"
 const LOWERING_INTERNAL_ERROR_CODE = "lowering/internal-error"
-const LOWERING_UNDEF_GLOBAL_VAR_CODE = "lowering/undef-global-var"
-const LOWERING_UNDEF_LOCAL_VAR_CODE = "lowering/undef-local-var"
-const LOWERING_UNDEF_EXPORT_CODE = "lowering/undef-export"
-const LOWERING_UNDEF_IMPORT_CODE = "lowering/undef-import"
-const LOWERING_UNCONSTRAINED_STATIC_PARAMETER_CODE = "lowering/unconstrained-static-parameter"
-const LOWERING_CAPTURED_BOXED_VARIABLE_CODE = "lowering/captured-boxed-variable"
-const LOWERING_UNSORTED_IMPORT_NAMES_CODE = "lowering/unsorted-import-names"
-const LOWERING_UNUSED_IMPORT_CODE = "lowering/unused-import"
-const LOWERING_UNUSED_LABEL_CODE = "lowering/unused-label"
-const LOWERING_UNREACHABLE_CODE = "lowering/unreachable-code"
-const LOWERING_INACTIVE_CODE = "lowering/inactive-code"
-const LOWERING_AMBIGUOUS_SOFT_SCOPE_CODE = "lowering/ambiguous-soft-scope"
-const LOWERING_ORPHANED_DOCSTRING_CODE = "lowering/orphaned-docstring"
-const LOWERING_DEPRECATED_BINDING_CODE = "lowering/deprecated-binding"
-const LOWERING_DEPRECATED_FUNCTION_CODE = "lowering/deprecated-function"
-const TOPLEVEL_ERROR_CODE = "toplevel/error"
-const TOPLEVEL_MISSING_CONCRETIZATION_CODE = "toplevel/missing-concretization"
-const TOPLEVEL_CONCRETIZATION_TIMEOUT_CODE = "toplevel/concretization-timeout"
-const TOPLEVEL_METHOD_OVERWRITE_CODE = "toplevel/method-overwrite"
-const TOPLEVEL_ABSTRACT_FIELD_CODE = "toplevel/abstract-field"
-const TOPLEVEL_UNSUPPORTED_FEATURE_CODE = "toplevel/unsupported-feature"
-const TOPLEVEL_ANALYSIS_SKIPPED_CODE = "toplevel/analysis-skipped"
-const TOPLEVEL_ANALYSIS_STOPPED_CODE = "toplevel/analysis-stopped"
-const INFERENCE_UNDEF_GLOBAL_VAR_CODE = "inference/undef-global-var"
-const INFERENCE_UNDEF_STATIC_PARAM_CODE = "inference/undef-static-param" # currently not reported
-const INFERENCE_FIELD_ERROR_CODE = "inference/field-error"
-const INFERENCE_BOUNDS_ERROR_CODE = "inference/bounds-error"
-const INFERENCE_METHOD_ERROR_CODE = "inference/method-error"
-const INFERENCE_UNDEF_KEYWORD_CODE = "inference/undef-keyword"
-const INFERENCE_TYPE_ERROR_NON_BOOL_COND_CODE = "inference/type-error/non-bool-cond"
-const INFERENCE_TYPE_ERROR_TYPE_ASSERT_CODE = "inference/type-error/type-assert"
-const INFERENCE_TYPE_ERROR_KEYWORD_CODE = "inference/type-error/keyword"
-const INFERENCE_TYPE_ERROR_INVOKE_CODE = "inference/type-error/invoke"
-const INFERENCE_FAILING_TEST_CODE = "inference/failing-test"
-const INFERENCE_DEPRECATED_CALL_CODE = "inference/deprecated-call"
-const DEPRECATED_INFERENCE_NON_BOOLEAN_COND_CODE = "inference/non-boolean-cond"
-const TESTRUNNER_TEST_FAILURE_CODE = "testrunner/test-failure"
+const CODE_LOADING_ERROR_CODE = "code-loading/error"
+const CODE_LOADING_MISSING_CONCRETIZATION_CODE = "code-loading/missing-concretization"
+const CODE_LOADING_CONCRETIZATION_TIMEOUT_CODE = "code-loading/concretization-timeout"
+const CODE_LOADING_UNSUPPORTED_FEATURE_CODE = "code-loading/unsupported-feature"
+const CODE_LOADING_SKIPPED_CODE = "code-loading/skipped"
+const CODE_LOADING_STOPPED_CODE = "code-loading/stopped"
+const DEFINITION_METHOD_OVERWRITE_CODE = "definition/method-overwrite"
+const DEFINITION_ABSTRACT_FIELD_CODE = "definition/abstract-field"
+const BINDING_UNDEF_GLOBAL_CODE = "binding/undef/global"
+const BINDING_UNDEF_LOCAL_CODE = "binding/undef/local"
+const BINDING_UNDEF_STATIC_PARAM_CODE = "binding/undef/static-param" # currently not reported
+const BINDING_UNDEF_EXPORT_CODE = "binding/undef/export"
+const BINDING_UNDEF_IMPORT_CODE = "binding/undef/import"
+const BINDING_UNUSED_ARGUMENT_CODE = "binding/unused/argument"
+const BINDING_UNUSED_LOCAL_CODE = "binding/unused/local"
+const BINDING_UNUSED_ASSIGNMENT_CODE = "binding/unused/assignment"
+const BINDING_STATIC_PARAM_UNCONSTRAINED_CODE = "binding/static-param/unconstrained"
+const BINDING_CAPTURED_BOX_CODE = "binding/captured-box"
+const BINDING_AMBIGUOUS_SOFT_SCOPE_CODE = "binding/ambiguous-soft-scope"
+const IMPORT_UNUSED_CODE = "import/unused"
+const IMPORT_UNSORTED_NAMES_CODE = "import/unsorted-names"
+const CONTROL_UNREACHABLE_CODE = "control/unreachable"
+const CONTROL_INACTIVE_CODE = "control/inactive"
+const CONTROL_UNUSED_LABEL_CODE = "control/unused-label"
+const CONTROL_NON_BOOL_COND_CODE = "control/non-bool-cond"
+const CALL_NO_METHOD_CODE = "call/no-method"
+const CALL_AMBIGUOUS_METHOD_CODE = "call/ambiguous-method"
+const CALL_INVALID_INVOKE_CODE = "call/invalid-invoke"
+const CALL_KEYWORD_MISSING_CODE = "call/keyword/missing"
+const CALL_KEYWORD_UNSUPPORTED_CODE = "call/keyword/unsupported"
+const CALL_KEYWORD_TYPE_MISMATCH_CODE = "call/keyword/type-mismatch"
+const TYPE_ASSERTION_FAILURE_CODE = "type-assertion/failure"
+const FIELD_READ_MISSING_CODE = "field/read/missing"
+const INDEX_READ_BOUNDS_CODE = "index/read/bounds"
+const DOCSTRING_ORPHANED_CODE = "docstring/orphaned"
+const DEPRECATION_BINDING_CODE = "deprecation/binding"
+const DEPRECATION_METHOD_CODE = "deprecation/method"
+const TEST_FAILURE_CODE = "test/failure"
+const TEST_ALWAYS_FAILING_CODE = "test/always-failing"
 const CONFIG_DEPRECATED_KEY_CODE = "config/deprecated-key"
 const CONFIG_DEPRECATED_VALUE_CODE = "config/deprecated-value"
 
 const ALL_DIAGNOSTIC_CODES = Set{String}(String[
     SYNTAX_PARSE_ERROR_CODE,
     SYNTAX_PARSE_WARNING_CODE,
-    LOWERING_UNUSED_ARGUMENT_CODE,
-    LOWERING_UNUSED_LOCAL_CODE,
-    LOWERING_UNUSED_ASSIGNMENT_CODE,
     LOWERING_ERROR_CODE,
     LOWERING_MACRO_EXPANSION_ERROR_CODE,
     LOWERING_INTERNAL_ERROR_CODE,
-    LOWERING_UNDEF_GLOBAL_VAR_CODE,
-    LOWERING_UNDEF_LOCAL_VAR_CODE,
-    LOWERING_UNDEF_EXPORT_CODE,
-    LOWERING_UNDEF_IMPORT_CODE,
-    LOWERING_UNCONSTRAINED_STATIC_PARAMETER_CODE,
-    LOWERING_CAPTURED_BOXED_VARIABLE_CODE,
-    LOWERING_UNSORTED_IMPORT_NAMES_CODE,
-    LOWERING_UNUSED_IMPORT_CODE,
-    LOWERING_UNUSED_LABEL_CODE,
-    LOWERING_UNREACHABLE_CODE,
-    LOWERING_INACTIVE_CODE,
-    LOWERING_AMBIGUOUS_SOFT_SCOPE_CODE,
-    LOWERING_ORPHANED_DOCSTRING_CODE,
-    LOWERING_DEPRECATED_BINDING_CODE,
-    LOWERING_DEPRECATED_FUNCTION_CODE,
-    TOPLEVEL_ERROR_CODE,
-    TOPLEVEL_MISSING_CONCRETIZATION_CODE,
-    TOPLEVEL_CONCRETIZATION_TIMEOUT_CODE,
-    TOPLEVEL_METHOD_OVERWRITE_CODE,
-    TOPLEVEL_ABSTRACT_FIELD_CODE,
-    TOPLEVEL_UNSUPPORTED_FEATURE_CODE,
-    TOPLEVEL_ANALYSIS_SKIPPED_CODE,
-    TOPLEVEL_ANALYSIS_STOPPED_CODE,
-    INFERENCE_UNDEF_GLOBAL_VAR_CODE,
-    INFERENCE_UNDEF_STATIC_PARAM_CODE,
-    INFERENCE_FIELD_ERROR_CODE,
-    INFERENCE_BOUNDS_ERROR_CODE,
-    INFERENCE_METHOD_ERROR_CODE,
-    INFERENCE_UNDEF_KEYWORD_CODE,
-    INFERENCE_TYPE_ERROR_NON_BOOL_COND_CODE,
-    INFERENCE_TYPE_ERROR_TYPE_ASSERT_CODE,
-    INFERENCE_TYPE_ERROR_KEYWORD_CODE,
-    INFERENCE_TYPE_ERROR_INVOKE_CODE,
-    INFERENCE_FAILING_TEST_CODE,
-    INFERENCE_DEPRECATED_CALL_CODE,
-    TESTRUNNER_TEST_FAILURE_CODE,
+    CODE_LOADING_ERROR_CODE,
+    CODE_LOADING_MISSING_CONCRETIZATION_CODE,
+    CODE_LOADING_CONCRETIZATION_TIMEOUT_CODE,
+    CODE_LOADING_UNSUPPORTED_FEATURE_CODE,
+    CODE_LOADING_SKIPPED_CODE,
+    CODE_LOADING_STOPPED_CODE,
+    DEFINITION_METHOD_OVERWRITE_CODE,
+    DEFINITION_ABSTRACT_FIELD_CODE,
+    BINDING_UNDEF_GLOBAL_CODE,
+    BINDING_UNDEF_LOCAL_CODE,
+    BINDING_UNDEF_STATIC_PARAM_CODE,
+    BINDING_UNDEF_EXPORT_CODE,
+    BINDING_UNDEF_IMPORT_CODE,
+    BINDING_UNUSED_ARGUMENT_CODE,
+    BINDING_UNUSED_LOCAL_CODE,
+    BINDING_UNUSED_ASSIGNMENT_CODE,
+    BINDING_STATIC_PARAM_UNCONSTRAINED_CODE,
+    BINDING_CAPTURED_BOX_CODE,
+    BINDING_AMBIGUOUS_SOFT_SCOPE_CODE,
+    IMPORT_UNUSED_CODE,
+    IMPORT_UNSORTED_NAMES_CODE,
+    CONTROL_UNREACHABLE_CODE,
+    CONTROL_INACTIVE_CODE,
+    CONTROL_UNUSED_LABEL_CODE,
+    CONTROL_NON_BOOL_COND_CODE,
+    CALL_NO_METHOD_CODE,
+    CALL_AMBIGUOUS_METHOD_CODE,
+    CALL_INVALID_INVOKE_CODE,
+    CALL_KEYWORD_MISSING_CODE,
+    CALL_KEYWORD_UNSUPPORTED_CODE,
+    CALL_KEYWORD_TYPE_MISMATCH_CODE,
+    TYPE_ASSERTION_FAILURE_CODE,
+    FIELD_READ_MISSING_CODE,
+    INDEX_READ_BOUNDS_CODE,
+    DOCSTRING_ORPHANED_CODE,
+    DEPRECATION_BINDING_CODE,
+    DEPRECATION_METHOD_CODE,
+    TEST_FAILURE_CODE,
+    TEST_ALWAYS_FAILING_CODE,
     CONFIG_DEPRECATED_KEY_CODE,
     CONFIG_DEPRECATED_VALUE_CODE,
 ])
 
-const DIAGNOSTIC_CODE_ALIASES = Dict{String,Vector{String}}(
-    INFERENCE_TYPE_ERROR_NON_BOOL_COND_CODE => String[
-        DEPRECATED_INFERENCE_NON_BOOLEAN_COND_CODE,
-    ],
+# Codes that diagnostics had before codes were named after the problem rather than the
+# analysis that reports it, by the source of the diagnostics that had them. A pattern that
+# matches a legacy code applies only to the diagnostics of its new codes from that source.
+const LEGACY_DIAGNOSTIC_CODES = Dict{String,Dict{String,Vector{String}}}(
+    DIAGNOSTIC_SOURCE_LIVE => Dict{String,Vector{String}}(
+        "lowering/undef-global-var" => [BINDING_UNDEF_GLOBAL_CODE],
+        "lowering/undef-local-var" => [BINDING_UNDEF_LOCAL_CODE],
+        "lowering/undef-export" => [BINDING_UNDEF_EXPORT_CODE],
+        "lowering/undef-import" => [BINDING_UNDEF_IMPORT_CODE],
+        "lowering/unused-argument" => [BINDING_UNUSED_ARGUMENT_CODE],
+        "lowering/unused-local" => [BINDING_UNUSED_LOCAL_CODE],
+        "lowering/unused-assignment" => [BINDING_UNUSED_ASSIGNMENT_CODE],
+        "lowering/unconstrained-static-parameter" => [BINDING_STATIC_PARAM_UNCONSTRAINED_CODE],
+        "lowering/captured-boxed-variable" => [BINDING_CAPTURED_BOX_CODE],
+        "lowering/ambiguous-soft-scope" => [BINDING_AMBIGUOUS_SOFT_SCOPE_CODE],
+        "lowering/unused-import" => [IMPORT_UNUSED_CODE],
+        "lowering/unsorted-import-names" => [IMPORT_UNSORTED_NAMES_CODE],
+        "lowering/unreachable-code" => [CONTROL_UNREACHABLE_CODE],
+        "lowering/inactive-code" => [CONTROL_INACTIVE_CODE],
+        "lowering/unused-label" => [CONTROL_UNUSED_LABEL_CODE],
+        "lowering/orphaned-docstring" => [DOCSTRING_ORPHANED_CODE],
+        "lowering/deprecated-binding" => [DEPRECATION_BINDING_CODE],
+        "lowering/deprecated-function" => [DEPRECATION_METHOD_CODE],
+    ),
+    DIAGNOSTIC_SOURCE_SAVE => Dict{String,Vector{String}}(
+        "toplevel/error" => [CODE_LOADING_ERROR_CODE],
+        "toplevel/missing-concretization" => [CODE_LOADING_MISSING_CONCRETIZATION_CODE],
+        "toplevel/concretization-timeout" => [CODE_LOADING_CONCRETIZATION_TIMEOUT_CODE],
+        "toplevel/unsupported-feature" => [CODE_LOADING_UNSUPPORTED_FEATURE_CODE],
+        "toplevel/analysis-skipped" => [CODE_LOADING_SKIPPED_CODE],
+        "toplevel/analysis-stopped" => [CODE_LOADING_STOPPED_CODE],
+        "toplevel/method-overwrite" => [DEFINITION_METHOD_OVERWRITE_CODE],
+        "toplevel/abstract-field" => [DEFINITION_ABSTRACT_FIELD_CODE],
+        "inference/undef-global-var" => [BINDING_UNDEF_GLOBAL_CODE],
+        "inference/undef-static-param" => [BINDING_UNDEF_STATIC_PARAM_CODE],
+        "inference/field-error" => [FIELD_READ_MISSING_CODE],
+        "inference/bounds-error" => [INDEX_READ_BOUNDS_CODE],
+        "inference/method-error" => [
+            CALL_NO_METHOD_CODE, CALL_AMBIGUOUS_METHOD_CODE, CALL_KEYWORD_UNSUPPORTED_CODE],
+        "inference/undef-keyword" => [CALL_KEYWORD_MISSING_CODE],
+        "inference/type-error/non-bool-cond" => [CONTROL_NON_BOOL_COND_CODE],
+        "inference/non-boolean-cond" => [CONTROL_NON_BOOL_COND_CODE],
+        "inference/type-error/type-assert" => [TYPE_ASSERTION_FAILURE_CODE],
+        "inference/type-error/keyword" => [CALL_KEYWORD_TYPE_MISMATCH_CODE],
+        "inference/type-error/invoke" => [CALL_INVALID_INVOKE_CODE],
+        "inference/failing-test" => [TEST_ALWAYS_FAILING_CODE],
+        "inference/deprecated-call" => [DEPRECATION_METHOD_CODE],
+    ),
+    DIAGNOSTIC_SOURCE_EXTRA => Dict{String,Vector{String}}(
+        "testrunner/test-failure" => [TEST_FAILURE_CODE],
+    ),
 )
 
-const DEPRECATED_DIAGNOSTIC_CODES = Dict{String,String}(
-    alias => code for (code, aliases) in DIAGNOSTIC_CODE_ALIASES for alias in aliases)
+# `(source, code) => legacy codes`
+const DIAGNOSTIC_CODE_ALIASES = let aliases = Dict{Tuple{String,String},Vector{String}}()
+    for (source, legacy_codes) in LEGACY_DIAGNOSTIC_CODES
+        for (legacy_code, codes) in legacy_codes, code in codes
+            push!(get!(Vector{String}, aliases, (source, code)), legacy_code)
+        end
+    end
+    aliases
+end
+
+const DEPRECATED_DIAGNOSTIC_CODES = Dict{String,Vector{String}}(
+    legacy_code => codes
+    for legacy_codes in values(LEGACY_DIAGNOSTIC_CODES) for (legacy_code, codes) in legacy_codes)
+
+const RENAMED_DIAGNOSTIC_CODES = Set{String}(
+    code for codes in values(DEPRECATED_DIAGNOSTIC_CODES) for code in codes)
 
 struct DiagnosticPattern <: ConfigSection
     pattern::Union{Regex,String}

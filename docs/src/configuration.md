@@ -93,7 +93,8 @@ never touched.
   environment without running `Pkg.resolve()` or `Pkg.instantiate()` itself.
   Choosing "Skip" while the environment still needs instantiation analyzes the
   code against it as is, in which case package-loading failures show up as
-  [`toplevel` diagnostics](@ref diagnostic/reference/toplevel).
+  [`code-loading/error`](@ref diagnostic/reference/code-loading/error)
+  diagnostics.
 - `"always"` runs `Pkg.resolve()` (only when the manifest is missing or out of
   date) and `Pkg.instantiate()` without asking. This can download packages and
   artifacts, run build scripts, precompile dependencies, and modify
@@ -124,7 +125,7 @@ auto_instantiate = "always"  # Instantiate without asking
 During [script analysis](@ref analysis/full/modes/script), JETLS
 analyzes top-level code without evaluating every expression.
 If it needs the value of a global binding to define a later
-type or method, JETLS may report `toplevel/missing-concretization`.
+type or method, JETLS may report `code-loading/missing-concretization`.
 
 By contrast, when analyzing package source code under `src/`, JETLS uses the
 catch-all concretization pattern `:(x_)` and evaluates all top-level code.
@@ -132,7 +133,7 @@ Additional concretization patterns are therefore needed only for script analysis
 
 For example, suppose `scripts/random-type.jl` contains:
 
-```@diagnostics; file = "scripts/random-type.jl", codes = ["toplevel/missing-concretization"]
+```@diagnostics; file = "scripts/random-type.jl", codes = ["code-loading/missing-concretization"]
 RandomType = rand((Bool, Int))
 
 struct Container
@@ -199,7 +200,7 @@ are accepted; `0`, negative values, booleans, numeric `NaN`/`Inf`, and strings
 other than `"inf"` are rejected.
 
 When the limit is exceeded, JETLS reports
-[`toplevel/concretization-timeout`](@ref diagnostic/reference/toplevel/concretization-timeout)
+[`code-loading/concretization-timeout`](@ref diagnostic/reference/code-loading/concretization-timeout)
 and stops the full analysis without analyzing that statement or any code after
 it.
 Timing starts after statement selection and interpreter frame setup. Time spent
@@ -316,8 +317,8 @@ all_files = false  # Disable diagnostics for unopened files
 - **Default**: `true`
 
 When enabled, unused variable diagnostics
-([`lowering/unused-argument`](@ref diagnostic/reference/lowering/unused-argument) and
-[`lowering/unused-local`](@ref diagnostic/reference/lowering/unused-local)) are suppressed
+([`binding/unused/argument`](@ref diagnostic/reference/binding/unused/argument) and
+[`binding/unused/local`](@ref diagnostic/reference/binding/unused/local)) are suppressed
 for names starting with `_` (underscore). This follows the common convention
 in many programming languages where `_`-prefixed names indicate intentionally
 unused variables.
@@ -350,11 +351,11 @@ path = "src/**/*.jl"       # string (optional): restrict to specific files
 ```
 
 - `pattern` (**Type**: string): The pattern to match. For code matching, use diagnostic
-  codes like `"lowering/unused-argument"`. For message matching, use text
+  codes like `"binding/unused/argument"`. For message matching, use text
   patterns like `"Macro name .* not found"`. This value is also used as the key
   when [merging configurations](@ref config/merge) from different sources.
 - `match_by` (**Type**: string): What to match against
-  - `"code"`: Match against [diagnostic code](@ref diagnostic/code) (e.g., `"lowering/unused-argument"`)
+  - `"code"`: Match against [diagnostic code](@ref diagnostic/code) (e.g., `"binding/unused/argument"`)
   - `"message"`: Match against the first line of the diagnostic message. The
     rest of the message, such as the candidate methods listed for a method
     error, is not matched. See the warning below before using this.
@@ -414,9 +415,9 @@ precedence.
 Example showing priority:
 
 ```toml
-# Lower priority: matches all lowering diagnostics
+# Lower priority: matches all unused binding diagnostics
 [[diagnostic.patterns]]
-pattern = "lowering/.*"
+pattern = "binding/unused/.*"
 match_by = "code"
 match_type = "regex"
 severity = "error"
@@ -430,7 +431,7 @@ severity = "off"
 
 # Highest priority among code patterns: exact code match
 [[diagnostic.patterns]]
-pattern = "lowering/unused-argument"
+pattern = "binding/unused/argument"
 match_by = "code"
 match_type = "literal"
 severity = "hint"
@@ -448,28 +449,28 @@ enabled = true
 
 # Pattern matching against diagnostic code
 [[diagnostic.patterns]]
-pattern = "lowering/.*"
+pattern = "binding/.*"
 match_by = "code"
 match_type = "regex"
 severity = "warning"
 
-# Disable inference diagnostic entirely
+# Disable call diagnostics entirely
 [[diagnostic.patterns]]
-pattern = "inference/.*"
+pattern = "call/.*"
 match_by = "code"
 match_type = "regex"
 severity = "off"
 
-# Show unused arguments as hints (overrides category setting)
+# Show unused arguments as hints (overrides the `binding/.*` setting)
 [[diagnostic.patterns]]
-pattern = "lowering/unused-argument"
+pattern = "binding/unused/argument"
 match_by = "code"
 match_type = "literal"
 severity = "hint"
 
 # Completely disable unused local variable diagnostics using integer value
 [[diagnostic.patterns]]
-pattern = "lowering/unused-local"
+pattern = "binding/unused/local"
 match_by = "code"
 match_type = "literal"
 severity = 0
@@ -490,7 +491,7 @@ severity = "off"
 
 # File path-based filtering: downgrade unused arguments in test files
 [[diagnostic.patterns]]
-pattern = "lowering/unused-argument"
+pattern = "binding/unused/argument"
 match_by = "code"
 match_type = "literal"
 severity = "hint"
@@ -718,7 +719,7 @@ debounce = 2.0
 
 # Suppress unused argument warnings
 [[diagnostic.patterns]]
-pattern = "lowering/unused-argument"
+pattern = "binding/unused/argument"
 match_by = "code"
 match_type = "literal"
 severity = "off"
@@ -757,9 +758,9 @@ section:
     // Change the severity of specific diagnostics
     "diagnostic": {
       "patterns": [
-        // Suppress toplevel/inference warnings in test folder
+        // Suppress call diagnostics in test folder
         {
-          "pattern": "(toplevel|inference)/.*",
+          "pattern": "call/.*",
           "match_by": "code",
           "match_type": "regex",
           "severity": "off",
@@ -803,9 +804,9 @@ section:
         // Change the severity of specific diagnostics
         "diagnostic": {
           "patterns": [
-            // Suppress toplevel/inference warnings in test folder
+            // Suppress call diagnostics in test folder
             {
-              "pattern": "(toplevel|inference)/.*",
+              "pattern": "call/.*",
               "match_by": "code",
               "match_type": "regex",
               "severity": "off",
@@ -847,9 +848,9 @@ vim.lsp.config("jetls", {
       -- Change the severity of specific diagnostics
       diagnostic = {
         patterns = {
-          -- Suppress toplevel/inference warnings in test folder
+          -- Suppress call diagnostics in test folder
           {
-            pattern = "(toplevel|inference)/.*",
+            pattern = "call/.*",
             match_by = "code",
             match_type = "regex",
             severity = "off",

@@ -2366,9 +2366,9 @@ end
 # DeprecatedCallReport
 # --------------------
 
-# Unlike `lowering/deprecated-*`, the diagnostic of this report is not tagged with
-# `DiagnosticTag.Deprecated`, since inference diagnostics span the whole line of the call,
-# which clients would render struck through.
+# Unlike the `deprecation/*` diagnostics of lowering analysis, the diagnostic of this
+# report is not tagged with `DiagnosticTag.Deprecated`, since inference diagnostics span
+# the whole line of the call, which clients would render struck through.
 @jetreport struct DeprecatedCallReport <: JETLSErrorReport
     message::String
 end
@@ -2406,9 +2406,9 @@ function report_deprecated_call!(
     # method, and the calls in them are not the uses of deprecated methods
     def = sv.linfo.def
     def isa Method && deprecated_method_message(def, world) !== nothing && return false
-    # `lowering/deprecated-function` reports the uses of a function whose methods are all
-    # deprecated, but only where the function is written as a global name, not e.g. where a
-    # function returned by another call is called
+    # Lowering analysis reports `deprecation/method` for the uses of a function whose
+    # methods are all deprecated, but only where the function is written as a global name,
+    # not e.g. where a function returned by another call is called
     if func === Core.kwcall && length(arginfo.argtypes) ≥ 3
         func = CC.singleton_type(arginfo.argtypes[3])
     end
@@ -2421,8 +2421,8 @@ function report_deprecated_call!(
 end
 
 # Whether the current statement of `sv` writes `func` as a global name, e.g. `f` or `Mod.f`,
-# whose uses `lowering/deprecated-function` reports, as the function to call or as an
-# argument of e.g. `Core.kwcall`
+# whose uses lowering analysis reports as `deprecation/method`, as the function to call or
+# as an argument of e.g. `Core.kwcall`
 function writes_global_name(sv::CC.InferenceState, @nospecialize(func), world::UInt)
     stmt = sv.src.code[sv.currpc]
     Meta.isexpr(stmt, :(=)) && (stmt = stmt.args[2])

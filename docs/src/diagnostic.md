@@ -1,8 +1,8 @@
 # [Diagnostic](@id diagnostic)
 
-JETLS reports various diagnostic messages (errors, warnings, hints) to help you
-catch potential issues in your Julia code. Each diagnostic has a unique code
-that identifies its category and type.
+JETLS reports diagnostics (errors, warnings, information, and hints) to help
+you catch potential issues in your Julia code. Each diagnostic has a unique
+code that names the problem it reports.
 
 This document describes all available diagnostic codes, their meanings, default
 severity levels, and how to configure them to match your project's needs.
@@ -11,25 +11,84 @@ severity levels, and how to configure them to match your project's needs.
 
 JETLS reports diagnostics using hierarchical, slash-separated codes, following
 the [LSP specification](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.18/specification/#diagnostic).
-A code is a slash-separated path, `category/.../kind`, where:
+A code is a slash-separated path that names the problem found in your code:
 
-- the first segment is a category (`syntax`, `lowering`, …), naming the
-  [analysis stage](@ref diagnostic/stage) that produces the diagnostic;
+- the first segment is a domain (`binding`, `call`, `field`, …) naming what
+  part of the code the diagnostic is about;
 - the last segment is the specific kind;
-- optional intermediate segments group related diagnostics.
+- some codes have an intermediate segment that groups related diagnostics,
+  such as `undef` for the undefined names in `binding/undef/global` and
+  `binding/undef/local`.
 
-For example `syntax/parse-error`, or `inference/type-error/keyword` when nested.
+For example, an undefined global variable is reported as
+`binding/undef/global`, and a call with no matching method as
+`call/no-method`.
+
+A code does not tell which analysis stage found the problem; the
+[source](@ref diagnostic/source) of a diagnostic tells when it was found. A few
+codes are reported by more than one stage: for example,
+[`binding/undef/global`](@ref diagnostic/reference/binding/undef/global) is
+reported both by lowering as you edit and by type inference when you save. The
+`syntax/*`, `lowering/*`, and `code-loading/*` domains are named after a stage,
+since their diagnostics report that the stage itself fails or is limited.
+
 This hierarchy allows fine-grained control over which diagnostics to show and
 at what [severity level](@ref diagnostic/severity) through
-[configuration](@ref config/diagnostic), from a whole category down to an
-individual code.
+[configuration](@ref config/diagnostic), from a whole domain down to an
+individual code. For example, a `binding/unused/.*` pattern adjusts all the
+diagnostics of unused bindings, and `call/keyword/.*` all the diagnostics of
+keyword arguments.
 
-All available diagnostic codes are listed below:
+All available diagnostic codes are listed below with their default severity
+and source:
 
-```@contents
-Pages = ["diagnostic.md"]
-Depth = 3:5
-```
+| Code                                                                                                     | Default severity      | Source                     | Description                                                  |
+| -------------------------------------------------------------------------------------------------------- | --------------------- | -------------------------- | ------------------------------------------------------------ |
+| [`syntax/parse-error`](@ref diagnostic/reference/syntax/parse-error)                                     | `Error`               | `JETLS/live`               | Syntax parsing errors detected by JuliaSyntax.jl             |
+| [`syntax/parse-warning`](@ref diagnostic/reference/syntax/parse-warning)                                 | `Warning`             | `JETLS/live`               | Syntax warnings detected by JuliaSyntax.jl                   |
+| [`lowering/error`](@ref diagnostic/reference/lowering/error)                                             | `Error`               | `JETLS/live`               | General lowering errors                                      |
+| [`lowering/macro-expansion-error`](@ref diagnostic/reference/lowering/macro-expansion-error)             | `Error/Warning`       | `JETLS/live`               | Issues detected during macro expansion                       |
+| [`lowering/internal-error`](@ref diagnostic/reference/lowering/internal-error)                           | `Information`         | `JETLS/live`               | Internal lowering errors, possibly from invalid code         |
+| [`code-loading/error`](@ref diagnostic/reference/code-loading/error)                                     | `Error`               | `JETLS/save`               | Errors during code loading                                   |
+| [`code-loading/missing-concretization`](@ref diagnostic/reference/code-loading/missing-concretization)   | `Error`               | `JETLS/save`               | Top-level code needs a non-concretized binding value         |
+| [`code-loading/concretization-timeout`](@ref diagnostic/reference/code-loading/concretization-timeout)   | `Error`               | `JETLS/save`               | Concrete execution of top-level code exceeded its time limit |
+| [`code-loading/unsupported-feature`](@ref diagnostic/reference/code-loading/unsupported-feature)         | `Warning`             | `JETLS/save`               | Unsupported code analyzed with an approximation              |
+| [`code-loading/skipped`](@ref diagnostic/reference/code-loading/skipped)                                 | `Warning/Information` | `JETLS/save`               | Files skipped by full analysis                               |
+| [`code-loading/stopped`](@ref diagnostic/reference/code-loading/stopped)                                 | `Warning`             | `JETLS/save`               | Analysis units stopped at an excluded file                   |
+| [`definition/method-overwrite`](@ref diagnostic/reference/definition/method-overwrite)                   | `Warning`             | `JETLS/save`               | Method definitions that overwrite previous ones              |
+| [`definition/abstract-field`](@ref diagnostic/reference/definition/abstract-field)                       | `Hint`                | `JETLS/save`               | Struct fields with abstract types                            |
+| [`binding/undef/global`](@ref diagnostic/reference/binding/undef/global)                                 | `Warning`             | `JETLS/live`, `JETLS/save` | References to undefined global variables                     |
+| [`binding/undef/local`](@ref diagnostic/reference/binding/undef/local)                                   | `Warning/Information` | `JETLS/live`               | References to undefined local variables                      |
+| [`binding/undef/export`](@ref diagnostic/reference/binding/undef/export)                                 | `Warning`             | `JETLS/live`               | Undefined names in `export` or `public` statements           |
+| [`binding/undef/import`](@ref diagnostic/reference/binding/undef/import)                                 | `Warning`             | `JETLS/live`               | Undefined names in `import` or `using` statements            |
+| [`binding/ambiguous-soft-scope`](@ref diagnostic/reference/binding/ambiguous-soft-scope)                 | `Warning`             | `JETLS/live`               | Assignment in soft scope shadows a global variable           |
+| [`binding/captured-box`](@ref diagnostic/reference/binding/captured-box)                                 | `Information`         | `JETLS/live`               | Variables captured by closures that require boxing           |
+| [`binding/static-param/unconstrained`](@ref diagnostic/reference/binding/static-param/unconstrained)     | `Warning`             | `JETLS/live`               | Static parameters not used in function parameter types       |
+| [`binding/unused/argument`](@ref diagnostic/reference/binding/unused/argument)                           | `Information`         | `JETLS/live`               | Function arguments that are never used                       |
+| [`binding/unused/local`](@ref diagnostic/reference/binding/unused/local)                                 | `Information`         | `JETLS/live`               | Local variables that are never used                          |
+| [`binding/unused/assignment`](@ref diagnostic/reference/binding/unused/assignment)                       | `Information`         | `JETLS/live`               | Assignments whose values are never read                      |
+| [`import/unused`](@ref diagnostic/reference/import/unused)                                               | `Information`         | `JETLS/live`               | Imported names that are never used                           |
+| [`import/unsorted-names`](@ref diagnostic/reference/import/unsorted-names)                               | `Hint`                | `JETLS/live`               | Import/export names not sorted alphabetically                |
+| [`docstring/orphaned`](@ref diagnostic/reference/docstring/orphaned)                                     | `Information`         | `JETLS/live`               | Docstrings not attached to any definition                    |
+| [`control/unreachable`](@ref diagnostic/reference/control/unreachable)                                   | `Information`         | `JETLS/live`               | Code after a block terminator that is never reached          |
+| [`control/inactive`](@ref diagnostic/reference/control/inactive)                                         | `Hint`                | `JETLS/live`               | Code excluded by `@static` in the current environment        |
+| [`control/unused-label`](@ref diagnostic/reference/control/unused-label)                                 | `Information`         | `JETLS/live`               | Labels that no `@goto` jumps to                              |
+| [`control/non-bool-cond`](@ref diagnostic/reference/control/non-bool-cond)                               | `Warning`             | `JETLS/save`               | Non-boolean value used in boolean context                    |
+| [`call/no-method`](@ref diagnostic/reference/call/no-method)                                             | `Warning`             | `JETLS/save`               | No matching method found for function calls                  |
+| [`call/ambiguous-method`](@ref diagnostic/reference/call/ambiguous-method)                               | `Warning`             | `JETLS/save`               | Calls with several applicable methods and no unique match    |
+| [`call/invalid-invoke`](@ref diagnostic/reference/call/invalid-invoke)                                   | `Warning`             | `JETLS/save`               | Invalid signature or argument types for `invoke`             |
+| [`call/keyword/missing`](@ref diagnostic/reference/call/keyword/missing)                                 | `Warning`             | `JETLS/save`               | Missing required keyword argument                            |
+| [`call/keyword/unsupported`](@ref diagnostic/reference/call/keyword/unsupported)                         | `Warning`             | `JETLS/save`               | Keyword arguments the method does not accept                 |
+| [`call/keyword/type-mismatch`](@ref diagnostic/reference/call/keyword/type-mismatch)                     | `Warning`             | `JETLS/save`               | Keyword argument value type mismatch                         |
+| [`type-assertion/failure`](@ref diagnostic/reference/type-assertion/failure)                             | `Warning`             | `JETLS/save`               | Type assertion failures                                      |
+| [`field/read/missing`](@ref diagnostic/reference/field/read/missing)                                     | `Warning`             | `JETLS/save`               | Access to non-existent struct fields                         |
+| [`index/read/bounds`](@ref diagnostic/reference/index/read/bounds)                                       | `Warning`             | `JETLS/save`               | Out-of-bounds field access by index                          |
+| [`deprecation/binding`](@ref diagnostic/reference/deprecation/binding)                                   | `Information`         | `JETLS/live`               | Accesses to deprecated global bindings                       |
+| [`deprecation/method`](@ref diagnostic/reference/deprecation/method)                                     | `Information`         | `JETLS/live`, `JETLS/save` | Uses of functions or methods deprecated with `@deprecate`    |
+| [`test/failure`](@ref diagnostic/reference/test/failure)                                                 | `Error`               | `JETLS/extra`              | Test failures from TestRunner integration                    |
+| [`test/always-failing`](@ref diagnostic/reference/test/always-failing)                                   | `Warning`             | `JETLS/save`               | `@test` or `@test_throws` that always fails                  |
+| [`config/deprecated-key`](@ref diagnostic/reference/config/deprecated-key)                               | `Warning`             | `JETLS/extra`              | Deprecated keys in `.JETLSConfig.toml`                       |
+| [`config/deprecated-value`](@ref diagnostic/reference/config/deprecated-value)                           | `Warning`             | `JETLS/extra`              | Deprecated values in `.JETLSConfig.toml`                     |
 
 ## [Severity levels](@id diagnostic/severity)
 
@@ -58,228 +117,189 @@ text or an ellipsis (`...`).[^vscode_severity]
     In VS Code, `Hint` diagnostics are not listed in the Problems Panel.
 
 You can change the severity of any diagnostic by
-[configuring `diagnostic` section](@ref diagnostic/configuring).
+[configuring diagnostics](@ref diagnostic/configuring).
 Additionally, JETLS supports disabling diagnostics entirely using the special
 severity value `"off"` (or `0`).
 
-## [Sources](@id diagnostic/source)
+## [Sources and analysis stages](@id diagnostic/source)
 
-JETLS uses different diagnostic channels to balance analysis accuracy with
-response latency. Lightweight checks run as you edit for immediate feedback,
+JETLS analyzes your code in several stages to balance analysis accuracy with
+response latency: lightweight checks run as you edit for immediate feedback,
 while deeper analysis runs when you open or save a file to avoid excessive
-resource consumption.
-
-Each diagnostic has a `source` field that identifies which diagnostic channel
-it comes from. This section explains what each source means, helping you
-understand when diagnostics update.
-Additionally, some editors also allow filtering diagnostics by source.
-
-!!! info
-    This section contains references to LSP protocol details. You don't need
-    to understand these details to use JETLS effectively - the key takeaway
-    is simply that different diagnostics update at different times (as you
-    edit, when you open or save a file, or when you run tests via
-    [TestRunner integration](@ref testrunner)).
+resource consumption. Each diagnostic has a `source` field that tells which
+group of stages reported it, and thus when it updates. Some editors also allow
+filtering diagnostics by source.
 
 JETLS uses three diagnostic sources:
 
-- **`JETLS/live`**: Diagnostics pushed via
-  [`textDocument/publishDiagnostics`](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.18/specification/#textDocument_publishDiagnostics)
-  as you edit, providing real-time feedback without requiring a file save.
-  Open files are republished whenever their contents change, and unopened
-  files (when [`diagnostic.all_files`](@ref config/diagnostic/all_files) is
-  enabled) whenever their diagnostics may have changed, such as after an edit
-  in a related file. Clients whose integration sets the
-  [`pull_diagnostics`](@ref init-options/pull_diagnostics) initialization
-  option (such as the VSCode extension) receive the diagnostics of open files
-  through `textDocument/diagnostic` instead. Includes syntax errors and
-  lowering-based analysis (`syntax/*`, `lowering/*`).
-- **`JETLS/save`**: Diagnostics published by JETLS after [full analysis](@ref analysis/full),
-  which runs when you open or save a file (see [When full analysis runs](@ref analysis/full/timing)),
-  via the push model channel [`textDocument/publishDiagnostics`](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.18/specification/#textDocument_publishDiagnostics).
-  These run full analysis including type inference and require loading your
-  code. Includes top-level errors and inference-based analysis
-  (`toplevel/*`, `inference/*`).
-- **`JETLS/extra`**: Diagnostics from sources other than the analysis of your
-  code: the TestRunner integration (`testrunner/*`) and the checks of the
-  configuration file (`config/*`). Published via [`textDocument/publishDiagnostics`](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.18/specification/#textDocument_publishDiagnostics).
+- **`JETLS/live`**: The diagnostics of [live analysis](@ref analysis/live),
+  that is, [parsing](@ref diagnostic/stage/parsing) and
+  [lowering](@ref diagnostic/stage/lowering), which update as you edit without
+  requiring a file save. Open files are updated whenever their contents
+  change, and unopened files (when
+  [`diagnostic.all_files`](@ref config/diagnostic/all_files) is enabled)
+  whenever their diagnostics may have changed, such as after an edit in a
+  related file.
+- **`JETLS/save`**: The diagnostics of [full analysis](@ref analysis/full),
+  that is, [code loading](@ref diagnostic/stage/code-loading) and
+  [type inference](@ref diagnostic/stage/inference), which run when you open or
+  save a file (see [When full analysis runs](@ref analysis/full/timing)) and
+  require loading your code.
+- **`JETLS/extra`**: The diagnostics of the stages other than the analysis of
+  your code: [configuration checks](@ref diagnostic/stage/config) and
+  [test execution](@ref diagnostic/stage/test-execution).
 
-## [Analysis stages](@id diagnostic/stage)
+Live analysis and full analysis are two cooperating layers rather than a single
+linear pipeline. Code-loading errors limit type inference and may leave live
+analysis without a complete module context; context-independent live checks
+remain available. See [Analysis](@ref analysis) for how the layers work
+together.
 
-JETLS produces diagnostics at different stages of analysis. Each stage owns a
-code [category](@ref diagnostic/code) (the first segment of its codes) and
-determines what is analyzed, which tool powers it, and through which
-[source](@ref diagnostic/source) its diagnostics are delivered:
+The following table summarizes the stages:
 
-| Category                                               | Stage          | Powered by                               | Source        | Depends on                                      |
-| ------------------------------------------------------ | -------------- | ---------------------------------------- | ------------- | ----------------------------------------------- |
-| [`syntax/*`](@ref diagnostic/reference/syntax)         | Parsing        | JuliaSyntax.jl                           | `JETLS/live`  | —                                               |
-| [`lowering/*`](@ref diagnostic/reference/lowering)     | Lowering       | JuliaLowering.jl                         | `JETLS/live`  | parsing, code loading[^code_loading_dependency] |
-| [`toplevel/*`](@ref diagnostic/reference/toplevel)     | Code loading   | JuliaInterpreter.jl, LoweredCodeUtils.jl | `JETLS/save`  | parsing                                         |
-| [`inference/*`](@ref diagnostic/reference/inference)   | Type inference | JET.jl                                   | `JETLS/save`  | code loading                                    |
-| [`config/*`](@ref diagnostic/reference/config)         | Configuration  | JETLS                                    | `JETLS/extra` | —                                               |
-| [`testrunner/*`](@ref diagnostic/reference/testrunner) | Test execution | TestRunner.jl                            | `JETLS/extra` | manual run                                      |
+| Stage                                                  | Powered by                               | Source        | Runs                        | Depends on                                                                                                             |
+| ------------------------------------------------------ | ---------------------------------------- | ------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| [Parsing](@ref diagnostic/stage/parsing)               | JuliaSyntax.jl                           | `JETLS/live`  | as you edit                 | —                                                                                                                      |
+| [Lowering](@ref diagnostic/stage/lowering)             | JuliaLowering.jl                         | `JETLS/live`  | as you edit                 | [parsing](@ref diagnostic/stage/parsing), [code loading](@ref diagnostic/stage/code-loading)[^code_loading_dependency] |
+| [Code loading](@ref diagnostic/stage/code-loading)     | JuliaInterpreter.jl, LoweredCodeUtils.jl | `JETLS/save`  | on open and save            | [parsing](@ref diagnostic/stage/parsing)                                                                               |
+| [Type inference](@ref diagnostic/stage/inference)      | JET.jl                                   | `JETLS/save`  | on open and save            | [code loading](@ref diagnostic/stage/code-loading)                                                                     |
+| [Configuration checks](@ref diagnostic/stage/config)   | JETLS                                    | `JETLS/extra` | on startup and file changes | —                                                                                                                      |
+| [Test execution](@ref diagnostic/stage/test-execution) | TestRunner.jl                            | `JETLS/extra` | when you run tests          | —                                                                                                                      |
 
-The first four stages belong to two cooperating layers, not a single linear
-pipeline. Parsing and lowering make up [live analysis](@ref analysis/live),
-and code loading and type inference make up [full analysis](@ref analysis/full).
-Code-loading errors limit type inference and may leave live analysis without
-a complete module context; context-independent live checks remain available.
-See [Analysis](@ref analysis) for how the layers work together.
+Parsing and lowering report byte-precise source ranges, and configuration
+checks report at the keys they concern. Type inference reports byte-precise
+source ranges on Julia 1.14 and later, and line granularity on earlier versions
+and for most code within macro calls. Code loading and test execution report at
+line granularity.
 
-Test execution is separate and runs only when you trigger it. Configuration
-checks are separate as well and only concern the configuration file.
+The rest of this section describes each stage: what it analyzes, what it
+depends on, and which diagnostics it reports.
 
-Parsing and lowering (the live stages) report byte-precise source ranges, and
-configuration checks report at the keys they concern. Type inference reports
-byte-precise source ranges on Julia 1.14 and later, apart from most code within
-macro calls, and line granularity otherwise. Code loading and test execution
-report at line granularity.
-
-###### [Parsing (`syntax/*`)](@id diagnostic/stage/syntax)
+### [Parsing](@id diagnostic/stage/parsing)
 
 [JuliaSyntax.jl](https://github.com/JuliaLang/julia/tree/master/JuliaSyntax)
 parses your source text into syntax trees. It runs on every edit without
-executing your code, so `syntax/*` diagnostics are delivered through the
-`JETLS/live` source and update as you type. Because every later stage builds on
-the parse result, unparsable code yields only `syntax/*` diagnostics. Syntax
-warnings, by contrast, do not prevent the later stages from analyzing the code.
-See [`syntax/*`](@ref diagnostic/reference/syntax) for the diagnostic codes.
+executing your code. Because every later stage builds on the parse result,
+unparsable code yields only parse errors. Syntax warnings, by contrast, do not
+prevent the later stages from analyzing the code.
 
-###### [Lowering (`lowering/*`)](@id diagnostic/stage/lowering)
+This stage reports the [`syntax/*`](@ref diagnostic/reference/syntax)
+diagnostics.
+
+### [Lowering](@id diagnostic/stage/lowering)
 
 [JuliaLowering.jl](https://github.com/JuliaLang/julia/tree/master/JuliaLowering)
 lowers the parsed syntax tree into the intermediate representation JETLS
-analyzes. `lowering/*` diagnostics are delivered through the `JETLS/live`
-source and update as you edit.
+analyzes.
 Lowering relies on binding and scope information, not types, so it flags
 undefined or unused variables, unreachable code, and the like — but not
 type-level problems, which require [type inference](@ref diagnostic/stage/inference).
 Macro expansion can execute macro code. Most checks are self-contained, but
 macro expansion and global-name resolution need a module context, so they
 additionally depend on
-[code loading](@ref diagnostic/stage/toplevel)[^code_loading_dependency].
-See [`lowering/*`](@ref diagnostic/reference/lowering) for the diagnostic codes.
+[code loading](@ref diagnostic/stage/code-loading)[^code_loading_dependency].
+
+This stage reports the [`lowering/*`](@ref diagnostic/reference/lowering),
+[`binding/*`](@ref diagnostic/reference/binding),
+[`import/*`](@ref diagnostic/reference/import),
+[`docstring/*`](@ref diagnostic/reference/docstring), and
+[`deprecation/*`](@ref diagnostic/reference/deprecation) diagnostics, and the
+[`control/*`](@ref diagnostic/reference/control) diagnostics other than
+[`control/non-bool-cond`](@ref diagnostic/reference/control/non-bool-cond).
+Type inference reports
+[`binding/undef/global`](@ref diagnostic/reference/binding/undef/global) and
+[`deprecation/method`](@ref diagnostic/reference/deprecation/method) as well.
 
 [^code_loading_dependency]:
     The [`lowering/macro-expansion-error`](@ref diagnostic/reference/lowering/macro-expansion-error),
-    [`lowering/undef-global-var`](@ref diagnostic/reference/lowering/undef-global-var),
-    [`lowering/undef-export`](@ref diagnostic/reference/lowering/undef-export),
-    [`lowering/undef-import`](@ref diagnostic/reference/lowering/undef-import),
-    [`lowering/deprecated-binding`](@ref diagnostic/reference/lowering/deprecated-binding), and
-    [`lowering/deprecated-function`](@ref diagnostic/reference/lowering/deprecated-function)
+    [`binding/undef/global`](@ref diagnostic/reference/binding/undef/global),
+    [`binding/undef/export`](@ref diagnostic/reference/binding/undef/export),
+    [`binding/undef/import`](@ref diagnostic/reference/binding/undef/import),
+    [`deprecation/binding`](@ref diagnostic/reference/deprecation/binding), and
+    [`deprecation/method`](@ref diagnostic/reference/deprecation/method)
     checks are reported only after a full analysis has established that context,
     which JETLS refreshes diagnostics to pick up. See [Live analysis](@ref analysis/live)
     for details, and [Files without full analysis](@ref analysis/live/fallback)
     for files that full analysis does not cover.
 
-###### [Code loading (`toplevel/*`)](@id diagnostic/stage/toplevel)
+### [Code loading](@id diagnostic/stage/code-loading)
 
 [JuliaInterpreter.jl](https://github.com/JuliaDebug/JuliaInterpreter.jl) and
 [LoweredCodeUtils.jl](https://github.com/JuliaDebug/LoweredCodeUtils.jl) load
 your code as the first step of [full analysis](@ref analysis/full).
-`toplevel/*` diagnostics are delivered through the `JETLS/save` source.
-Loading stops at the first [top-level error](@ref diagnostic/reference/toplevel/error),
-and code after it is not analyzed. See [`toplevel/*`](@ref diagnostic/reference/toplevel)
-for the diagnostic codes.
+Loading stops at the first [top-level error](@ref diagnostic/reference/code-loading/error),
+and code after it is not analyzed.
 
-###### [Type inference (`inference/*`)](@id diagnostic/stage/inference)
+This stage reports the [`code-loading/*`](@ref diagnostic/reference/code-loading)
+and [`definition/*`](@ref diagnostic/reference/definition) diagnostics.
+
+### [Type inference](@id diagnostic/stage/inference)
 
 [JET.jl](https://github.com/aviatesk/JET.jl) runs type inference over your
 loaded code as the second step of [full analysis](@ref analysis/full).
-`inference/*` diagnostics are delivered through the `JETLS/save` source.
-Inference only covers code that loaded successfully: after a `toplevel/error`
+Inference only covers code that loaded successfully: after a
+[`code-loading/error`](@ref diagnostic/reference/code-loading/error)
 (e.g. a missing dependency), JETLS skips inference of method bodies entirely and
-reports `inference/*` diagnostics only for top-level code before the error. See
-[How loaded code is inferred](@ref analysis/full/inference) for the code that
-inference reaches, and [`inference/*`](@ref diagnostic/reference/inference) for
-the diagnostic codes.
+reports the diagnostics of this stage only for top-level code before the error.
+See [How loaded code is inferred](@ref analysis/full/inference) for the code that
+inference reaches.
 
-###### [Configuration (`config/*`)](@id diagnostic/stage/config)
+Most diagnostics of this stage correspond to errors that your code would raise
+at runtime, which JET detects before the code runs. This stage reports the
+[`call/*`](@ref diagnostic/reference/call),
+[`type-assertion/*`](@ref diagnostic/reference/type-assertion),
+[`field/*`](@ref diagnostic/reference/field), and
+[`index/*`](@ref diagnostic/reference/index) diagnostics,
+[`control/non-bool-cond`](@ref diagnostic/reference/control/non-bool-cond),
+[`test/always-failing`](@ref diagnostic/reference/test/always-failing), and,
+along with lowering,
+[`binding/undef/global`](@ref diagnostic/reference/binding/undef/global) and
+[`deprecation/method`](@ref diagnostic/reference/deprecation/method).
+
+### [Configuration checks](@id diagnostic/stage/config)
 
 JETLS checks the [`.JETLSConfig.toml`](@ref config) file at the workspace root,
-reporting issues through the `JETLS/extra` source at the keys they concern.
-They are reported when the server starts, update as you edit the file while it
-is open in the editor, and when the file changes on disk otherwise.
+reporting issues at the keys they concern.
+They are reported when the server starts, and are updated as you edit the file
+while it is open in the editor, or when the file changes on disk otherwise.
 Not all clients synchronize TOML files with JETLS, though. With such a client,
 JETLS sees the file as unopened, so its diagnostics update only when the file
 changes on disk, such as when you save it.
 Whenever JETLS sees the file as unopened, its diagnostics are reported only if
 [`diagnostic.all_files`](@ref config/diagnostic/all_files) is enabled.
-See [`config/*`](@ref diagnostic/reference/config) for the diagnostic codes.
 
-###### [Test execution (`testrunner/*`)](@id diagnostic/stage/testrunner)
+This stage reports the [`config/*`](@ref diagnostic/reference/config)
+diagnostics.
+
+### [Test execution](@id diagnostic/stage/test-execution)
 
 [TestRunner.jl](https://github.com/aviatesk/JETLS.jl/tree/master/TestRunner) runs your tests via
-the [TestRunner integration](@ref testrunner), reporting failures through the
-`JETLS/extra` source. Unlike the other categories, these run only when you
-trigger them manually, not automatically on edit or save. See
-[`testrunner/*`](@ref diagnostic/reference/testrunner) for the diagnostic codes.
+the [TestRunner integration](@ref testrunner), reporting failures. Unlike the
+other stages, it runs only when you trigger it manually, not automatically on
+edit or save.
+
+This stage reports [`test/failure`](@ref diagnostic/reference/test/failure).
 
 ## [Reference](@id diagnostic/reference)
 
-This section provides detailed explanations for each diagnostic code. For every
-diagnostic, you'll find:
+This section provides detailed explanations for each diagnostic code, grouped
+by domain. Each domain starts by naming the
+[analysis stages](@ref diagnostic/source) that report its diagnostics, which
+determine their source. For every diagnostic, you'll find:
 
+- Its default severity level
 - A description of what the diagnostic detects
-- Its default severity level and source
 - Code examples demonstrating when the diagnostic is reported, displayed with
   the diagnostics that JETLS reports for them where possible; hover over a
   diagnostic to see its full message, related information, and quick fixes
 
-Here is a summary table of the diagnostics explained in this section:
-
-| Code                                                                                                           | Default Severity      | Source        | Description                                            |
-| -------------------------------------------------------------------------------------------------------------- | --------------------- | ------------- | ------------------------------------------------------ |
-| [`syntax/parse-error`](@ref diagnostic/reference/syntax/parse-error)                                           | `Error`               | `JETLS/live`  | Syntax parsing errors detected by JuliaSyntax.jl       |
-| [`syntax/parse-warning`](@ref diagnostic/reference/syntax/parse-warning)                                       | `Warning`             | `JETLS/live`  | Syntax warnings detected by JuliaSyntax.jl             |
-| [`lowering/error`](@ref diagnostic/reference/lowering/error)                                                   | `Error`               | `JETLS/live`  | General lowering errors                                |
-| [`lowering/macro-expansion-error`](@ref diagnostic/reference/lowering/macro-expansion-error)                   | `Error/Warning`       | `JETLS/live`  | Issues detected during macro expansion                 |
-| [`lowering/internal-error`](@ref diagnostic/reference/lowering/internal-error)                                 | `Information`         | `JETLS/live`  | Internal lowering errors, possibly from invalid code   |
-| [`lowering/undef-global-var`](@ref diagnostic/reference/lowering/undef-global-var)                             | `Warning`             | `JETLS/live`  | References to undefined global variables               |
-| [`lowering/undef-export`](@ref diagnostic/reference/lowering/undef-export)                                     | `Warning`             | `JETLS/live`  | Undefined names in `export` or `public` statements     |
-| [`lowering/undef-import`](@ref diagnostic/reference/lowering/undef-import)                                     | `Warning`             | `JETLS/live`  | Undefined names in `import` or `using` statements      |
-| [`lowering/undef-local-var`](@ref diagnostic/reference/lowering/undef-local-var)                               | `Warning/Information` | `JETLS/live`  | References to undefined local variables                |
-| [`lowering/ambiguous-soft-scope`](@ref diagnostic/reference/lowering/ambiguous-soft-scope)                     | `Warning`             | `JETLS/live`  | Assignment in soft scope shadows a global variable     |
-| [`lowering/deprecated-binding`](@ref diagnostic/reference/lowering/deprecated-binding)                         | `Information`         | `JETLS/live`  | Accesses to deprecated global bindings                 |
-| [`lowering/deprecated-function`](@ref diagnostic/reference/lowering/deprecated-function)                       | `Information`         | `JETLS/live`  | Uses of functions whose methods are all deprecated     |
-| [`lowering/captured-boxed-variable`](@ref diagnostic/reference/lowering/captured-boxed-variable)               | `Information`         | `JETLS/live`  | Variables captured by closures that require boxing     |
-| [`lowering/unconstrained-static-parameter`](@ref diagnostic/reference/lowering/unconstrained-static-parameter) | `Warning`             | `JETLS/live`  | Static parameters not used in function parameter types |
-| [`lowering/orphaned-docstring`](@ref diagnostic/reference/lowering/orphaned-docstring)                         | `Information`         | `JETLS/live`  | Docstrings not attached to any definition              |
-| [`lowering/unused-argument`](@ref diagnostic/reference/lowering/unused-argument)                               | `Information`         | `JETLS/live`  | Function arguments that are never used                 |
-| [`lowering/unused-local`](@ref diagnostic/reference/lowering/unused-local)                                     | `Information`         | `JETLS/live`  | Local variables that are never used                    |
-| [`lowering/unused-assignment`](@ref diagnostic/reference/lowering/unused-assignment)                           | `Information`         | `JETLS/live`  | Assignments whose values are never read                |
-| [`lowering/unused-import`](@ref diagnostic/reference/lowering/unused-import)                                   | `Information`         | `JETLS/live`  | Imported names that are never used                     |
-| [`lowering/unreachable-code`](@ref diagnostic/reference/lowering/unreachable-code)                             | `Information`         | `JETLS/live`  | Code after a block terminator that is never reached    |
-| [`lowering/inactive-code`](@ref diagnostic/reference/lowering/inactive-code)                                   | `Hint`                | `JETLS/live`  | Code excluded by `@static` in the current environment  |
-| [`lowering/unsorted-import-names`](@ref diagnostic/reference/lowering/unsorted-import-names)                   | `Hint`                | `JETLS/live`  | Import/export names not sorted alphabetically          |
-| [`toplevel/error`](@ref diagnostic/reference/toplevel/error)                                                   | `Error`               | `JETLS/save`  | Errors during code loading                             |
-| [`toplevel/missing-concretization`](@ref diagnostic/reference/toplevel/missing-concretization)                 | `Error`               | `JETLS/save`  | Top-level code needs a non-concretized binding value   |
-| [`toplevel/concretization-timeout`](@ref diagnostic/reference/toplevel/concretization-timeout)                 | `Error`               | `JETLS/save`  | Concrete execution of top-level code exceeded its time limit |
-| [`toplevel/method-overwrite`](@ref diagnostic/reference/toplevel/method-overwrite)                             | `Warning`             | `JETLS/save`  | Method definitions that overwrite previous ones        |
-| [`toplevel/abstract-field`](@ref diagnostic/reference/toplevel/abstract-field)                                 | `Hint`                | `JETLS/save`  | Struct fields with abstract types                      |
-| [`toplevel/unsupported-feature`](@ref diagnostic/reference/toplevel/unsupported-feature)                       | `Warning`             | `JETLS/save`  | Unsupported code analyzed with an approximation        |
-| [`toplevel/analysis-skipped`](@ref diagnostic/reference/toplevel/analysis-skipped)                             | `Warning/Information` | `JETLS/save`  | Files skipped by full analysis                         |
-| [`toplevel/analysis-stopped`](@ref diagnostic/reference/toplevel/analysis-stopped)                             | `Warning`             | `JETLS/save`  | Analysis units stopped at an excluded file             |
-| [`inference/undef-global-var`](@ref diagnostic/reference/inference/undef-global-var)                           | `Warning`             | `JETLS/save`  | References to undefined global variables               |
-| [`inference/field-error`](@ref diagnostic/reference/inference/field-error)                                     | `Warning`             | `JETLS/save`  | Access to non-existent struct fields                   |
-| [`inference/bounds-error`](@ref diagnostic/reference/inference/bounds-error)                                   | `Warning`             | `JETLS/save`  | Out-of-bounds field access by index                    |
-| [`inference/method-error`](@ref diagnostic/reference/inference/method-error)                                   | `Warning`             | `JETLS/save`  | No matching method found for function calls            |
-| [`inference/undef-keyword`](@ref diagnostic/reference/inference/undef-keyword)                                 | `Warning`             | `JETLS/save`  | Missing required keyword argument                      |
-| [`inference/type-error/keyword`](@ref diagnostic/reference/inference/type-error/keyword)                       | `Warning`             | `JETLS/save`  | Keyword argument value type mismatch                   |
-| [`inference/type-error/invoke`](@ref diagnostic/reference/inference/type-error/invoke)                         | `Warning`             | `JETLS/save`  | Invalid signature or argument types for `invoke`       |
-| [`inference/type-error/type-assert`](@ref diagnostic/reference/inference/type-error/type-assert)               | `Warning`             | `JETLS/save`  | Type assertion failures                                |
-| [`inference/type-error/non-bool-cond`](@ref diagnostic/reference/inference/type-error/non-bool-cond)           | `Warning`             | `JETLS/save`  | Non-boolean value used in boolean context              |
-| [`inference/failing-test`](@ref diagnostic/reference/inference/failing-test)                                   | `Warning`             | `JETLS/save`  | `@test` or `@test_throws` that always fails            |
-| [`inference/deprecated-call`](@ref diagnostic/reference/inference/deprecated-call)                             | `Information`         | `JETLS/save`  | Calls to methods deprecated with `@deprecate`          |
-| [`testrunner/test-failure`](@ref diagnostic/reference/testrunner/test-failure)                                 | `Error`               | `JETLS/extra` | Test failures from TestRunner integration              |
-| [`config/deprecated-key`](@ref diagnostic/reference/config/deprecated-key)                                     | `Warning`             | `JETLS/extra` | Deprecated keys in `.JETLSConfig.toml`                 |
-| [`config/deprecated-value`](@ref diagnostic/reference/config/deprecated-value)                                 | `Warning`             | `JETLS/extra` | Deprecated values in `.JETLSConfig.toml`               |
+The table in [Codes](@ref diagnostic/code) summarizes the default severity and
+source of every diagnostic.
 
 ### [Syntax diagnostic (`syntax/*`)](@id diagnostic/reference/syntax)
 
-Syntax diagnostics come from JuliaSyntax.jl's parser and are reported with
-byte-precise ranges (see [Parsing](@ref diagnostic/stage/syntax)).
+Syntax diagnostics come from JuliaSyntax.jl's parser (see
+[Parsing](@ref diagnostic/stage/parsing)).
 
 #### [Syntax parse error (`syntax/parse-error`)](@id diagnostic/reference/syntax/parse-error)
 
@@ -314,8 +334,8 @@ import Base: (sin)
 
 ### [Lowering diagnostic (`lowering/*`)](@id diagnostic/reference/lowering)
 
-Lowering diagnostics come from JETLS's lowering-phase analysis and are reported
-with byte-precise ranges (see [Lowering](@ref diagnostic/stage/lowering)).
+Lowering diagnostics report code that lowering cannot process (see
+[Lowering](@ref diagnostic/stage/lowering)).
 
 #### [Lowering error (`lowering/error`)](@id diagnostic/reference/lowering/error)
 
@@ -390,8 +410,8 @@ Lowering a top-level statement failed with an internal error of
 JuliaLowering.jl or JETLS, rather than with an error describing a problem in
 the code. JETLS then cannot report most lowering diagnostics for the
 statement, such as
-[`lowering/undef-local-var`](@ref diagnostic/reference/lowering/undef-local-var)
-and [`lowering/unused-local`](@ref diagnostic/reference/lowering/unused-local),
+[`binding/undef/local`](@ref diagnostic/reference/binding/undef/local)
+and [`binding/unused/local`](@ref diagnostic/reference/binding/unused/local),
 and this diagnostic tells you why they are missing.
 
 Such an error is often caused by invalid code that JuliaLowering.jl does not
@@ -415,29 +435,637 @@ with the full error if available, after checking that it has not been reported
 yet. The full error includes the file path and the code around the error, so
 remove anything you cannot share publicly.
 
-#### [Undefined global variable (`lowering/undef-global-var`)](@id diagnostic/reference/lowering/undef-global-var)
+### [Code loading diagnostic (`code-loading/*`)](@id diagnostic/reference/code-loading)
+
+Code loading diagnostics report errors and limitations in how
+[full analysis](@ref analysis/full) loads your code (see
+[Code loading](@ref diagnostic/stage/code-loading)).
+
+#### [Top-level error (`code-loading/error`)](@id diagnostic/reference/code-loading/error)
+
+**Default severity**: `Error`
+
+A general wrapper for errors that occur while JETLS loads and evaluates
+top-level code for analysis. This code identifies the phase in which the error
+occurred—top-level code loading—rather than a specific kind of error. The
+diagnostic message describes the underlying error.
+
+Common examples include:
+
+- Package-loading failures caused by missing, uninstantiated, or unresolved
+  dependencies (the most frequent cause)
+- Type definition failures
+- References to undefined names at the top level
+- Code that cannot be lowered or whose macros fail to expand
+- Other errors during module evaluation
+
+Examples:
+
+```@diagnostics; codes = ["code-loading/error"]
+struct ToplevelError
+    x::Unexisting
+end
+```
+
+```@diagnostics; codes = ["code-loading/error"]
+using UnexistingPkg
+```
+
+JETLS stops loading your code as soon as it encounters a top-level error, so
+code after the error is not analyzed, and the diagnostics of
+[type inference](@ref diagnostic/stage/inference) for method bodies will not be
+available until the error is resolved. Fixing the error may reveal another one
+later in the code.
+
+!!! tip "Check the package environment"
+    A common case is an error indicating that a specific dependency cannot be
+    loaded from the analyzed package's environment. This can happen when the
+    environment has not been instantiated, or when `Project.toml` has changed
+    but `Manifest.toml` has not been resolved. Run `Pkg.instantiate()` for an
+    uninstantiated environment, or `Pkg.resolve()` when the manifest is out of
+    date. Finally, verify that the package can be loaded successfully in a Julia
+    REPL.
+
+#### [Missing concretization (`code-loading/missing-concretization`)](@id diagnostic/reference/code-loading/missing-concretization)
+
+**Default severity**: `Error`
+
+A specialized top-level error reported when JET needs the actual value of a
+top-level binding while loading code for analysis, but the binding was not
+concretized. This often happens when a global binding is used to define a type
+or method and JET cannot determine the binding's concrete value during analysis.
+As with [`code-loading/error`](@ref diagnostic/reference/code-loading/error), JETLS
+does not analyze the statement that needs the value or any code after it.
+This diagnostic is specific to [script analysis](@ref analysis/full/modes/script).
+Package analysis uses the catch-all concretization pattern `:(x_)` and
+evaluates all top-level code.
+
+For example, suppose `scripts/random-type.jl` contains:
+
+```@diagnostics; file = "scripts/random-type.jl", codes = ["code-loading/missing-concretization"]
+RandomType = rand((Bool, Int))
+
+struct Container
+    value::RandomType
+end
+```
+
+JETLS needs the actual value of `RandomType` to analyze the definition of
+`Container`. Adding `const` can fix this diagnostic in some cases. However,
+JETLS can treat the value of a `const` binding as concrete only when its
+right-hand side can be inferred as a single concrete value. In this example,
+JETLS cannot infer a single concrete result for `rand((Bool, Int))`, so use the
+[`full_analysis.concretization_patterns`](@ref config/full_analysis/concretization_patterns)
+configuration to allow JETLS to evaluate the assignment during full analysis.
+
+!!! tip "Code action available"
+    Use the "Create `.JETLSConfig.toml` concretization pattern for
+    `RandomType`" code action. If the configuration file already exists, the
+    action starts with "Add" instead. It creates or updates the configuration
+    with this entry:
+
+    ```toml
+    [[full_analysis.concretization_patterns]]
+    pattern = "RandomType = x_"
+    path = "scripts/random-type.jl"
+    ```
+
+    The generated `path` identifies the source file containing the assignment.
+    This may differ from the file containing the diagnostic when the binding is
+    defined in an included file. Scoping the pattern this way prevents it from
+    affecting unrelated files. Here, `x_` matches any right-hand-side
+    expression. See
+    [`full_analysis.concretization_patterns`](@ref config/full_analysis/concretization_patterns)
+    for details, including how patterns are matched and executed.
+
+!!! note "`UndefVarError` can be caused by missing concretization"
+    `code-loading/missing-concretization` is reported when JET can track a required
+    binding and determine that its concrete value is unavailable. An unevaluated
+    top-level call may instead create or import bindings indirectly, for example
+    through `@eval`. If JET cannot track those effects back to the call, it may
+    only observe that the binding is undefined and report
+    [`code-loading/error`](@ref diagnostic/reference/code-loading/error) with
+    `UndefVarError`.
+
+    For example, suppose `scripts/load-types.jl` contains:
+
+    ```@diagnostics; file = "scripts/load-types.jl", codes = ["code-loading/error"]
+    const type_name = :SomeType
+    load_types() = @eval using SomeModule: $type_name
+    load_types()
+
+    struct Container
+        value::SomeType
+    end
+    ```
+
+    Normal Julia execution calls `load_types()` and imports `SomeType`. During
+    script analysis, however, the call is not evaluated unless selected for
+    concretization. Because the binding would be imported indirectly through
+    `@eval`, JET cannot associate the undefined `SomeType` with the unevaluated
+    call and reports the generic `code-loading/error` instead.
+
+    In this case, manually add the pattern to `.JETLSConfig.toml`:
+
+    ```toml
+    [[full_analysis.concretization_patterns]]
+    pattern = "load_types()"
+    path = "scripts/load-types.jl"
+    ```
+
+#### [Concretization timeout (`code-loading/concretization-timeout`)](@id diagnostic/reference/code-loading/concretization-timeout)
+
+**Default severity**: `Error`
+
+Reported when concretely executing a single top-level statement exceeds the
+configured time limit (10 seconds by default). JETLS stops execution there and,
+as with [`code-loading/error`](@ref diagnostic/reference/code-loading/error), does not
+analyze that statement or any code after it. The diagnostic includes a stack
+trace when available.
+This is distinct from
+[`code-loading/missing-concretization`](@ref diagnostic/reference/code-loading/missing-concretization):
+the code was being executed, rather than a required binding value being
+unavailable.
+
+JETLS executes top-level code when needed to load method or type definitions,
+handle `@eval`, or perform in-place updates of concretized values. Configured
+[concretization patterns](@ref config/full_analysis/concretization_patterns)
+also select code for execution, and package analysis executes all top-level code.
+During script analysis, JETLS interprets the executed code and the functions it
+calls using [JuliaInterpreter.jl](https://github.com/JuliaDebug/JuliaInterpreter.jl),
+so even code that finishes quickly when run normally can exceed the limit.
+
+For example, suppose `scripts/word-lookup.jl` contains:
+
+```julia
+using Downloads
+
+const WORDS_URL =
+    "https://raw.githubusercontent.com/dwyl/english-words/master/words_alpha.txt"
+
+let # JET stopped the concrete execution of this top-level statement after 10.0 seconds (`concretization_timeout`).
+    # [...]
+    # Stacktrace:
+    #   [...]
+    #  [18] readlines(filename::String)
+    #    @ Base io.jl:727
+    # (JETLS code-loading/concretization-timeout)
+    path = Downloads.download(WORDS_URL; timeout=5.0)
+    words = Set(readlines(path))
+    global is_known_word(word::AbstractString) = word in words
+end
+```
+
+`is_known_word` captures the local `words`, so JETLS must execute the whole
+`let` block to load the definition. The download completes within the limit,
+but the stack trace shows that the time went into `readlines`: the word list
+has hundreds of thousands of lines, and reading them in the interpreter takes
+longer than 10 seconds.
+
+To run the calls in this block natively, add a
+[`full_analysis.concretization_patterns`](@ref config/full_analysis/concretization_patterns)
+entry matching the `let` block to `.JETLSConfig.toml` in the workspace root:
+
+```toml
+[[full_analysis.concretization_patterns]]
+pattern = """
+let
+    path = Downloads.download(WORDS_URL; timeout=timeout_)
+    body__
+end
+"""
+path = "scripts/word-lookup.jl"
+```
+
+`timeout_` matches any timeout value and `body__` matches the remaining
+statements, so the pattern keeps matching when those change. With this entry,
+JETLS executes the entire `let` block, including the download, and cannot
+interrupt its calls. Keep network operations bounded in the program itself, as
+the `timeout` keyword does here. Package source analysis already runs calls
+natively and needs no such pattern.
+
+If the code is slow even when run natively, raise
+[`full_analysis.concretization_timeout`](@ref config/full_analysis/concretization_timeout).
+See its configuration reference for timing rules and limitations; disabling it
+with `"inf"` risks hanging analysis indefinitely.
+
+If the code does not terminate, for example a loop that defines methods with
+`@eval` on every iteration, move the definitions out of the loop so that JETLS
+analyzes the loop instead of executing it.
+
+#### [Unsupported feature (`code-loading/unsupported-feature`)](@id diagnostic/reference/code-loading/unsupported-feature)
 
 **Default severity**: `Warning`
 
-References to undefined global variables, detected during lowering analysis.
-This diagnostic provides immediate feedback as you type.
+Reported when JETLS loads code that uses a feature it does not support. JETLS
+continues the analysis with an approximation of the code, so diagnostics for
+the affected code may not match its actual behavior.
+
+Currently, this is reported for `include` calls with a `mapexpr` function:
+JETLS analyzes the included file without applying the function.
 
 Example:
 
-```@diagnostics; codes = ["lowering/undef-global-var"]
+```@diagnostics-setup; workspace = "unsupported-feature", file = "generated.jl"
+generated() = nothing
+```
+
+```@diagnostics; workspace = "unsupported-feature", file = "main.jl", codes = ["code-loading/unsupported-feature"]
+rewrite(@nospecialize ex) = identity.(Ref{Any}(ex))
+include(rewrite, "generated.jl")
+```
+
+#### [Analysis skipped (`code-loading/skipped`)](@id diagnostic/reference/code-loading/skipped)
+
+**Default severity**: `Warning` or `Information`
+
+Reported when full analysis skips a file, either at the top of the file or at
+the `include` call that would load it. The severity depends on why the file is
+skipped:
+
+- **`Warning`**: At the top of package extension files (under a package's
+  `ext` directory), since full analysis of extensions is not supported yet.
+  This causes [`jetls check`](@ref cli-check) to fail by default when such
+  files are passed to it.
+- **`Information`**: At the top of a file under a package's `src` or `test`
+  directory that no `include` from the entry file of its analysis unit
+  (`src/<name>.jl` or `test/runtests.jl`) reaches. The message names the entry
+  file. Such a file is often no longer used. JETLS reports this once an
+  analysis of the unit completes without a
+  [top-level error](@ref diagnostic/reference/code-loading/error), since an
+  analysis that stops early may not reach every file the unit `include`s.
+- **`Information`**: For files skipped because of
+  [`analysis_overrides`](@ref init-options/analysis_overrides):
+  - At the top of an excluded file. The message names the matched pattern.
+  - At the top of a file of a package or its tests whose entry file
+    (`src/<name>.jl` or `test/runtests.jl`) is excluded, since its analysis
+    unit cannot be loaded without the entry file. The message names the entry
+    file.
+  - At an `include` call of an excluded file whose override sets
+    `on_include = "skip"`. Full analysis continues with the rest of the
+    analysis unit without loading the file, so code after the `include` that
+    depends on its definitions may get false diagnostics such as
+    [`binding/undef/global`](@ref diagnostic/reference/binding/undef/global).
+    The diagnostic links to the excluded file as related information.
+
+Skipped files receive no code-loading or inference diagnostics, apart from
+this one. They also have no lowering diagnostics that require their module
+context, such as
+[`binding/undef/global`](@ref diagnostic/reference/binding/undef/global)
+and [`import/unused`](@ref diagnostic/reference/import/unused)
+(see [Files without full analysis](@ref analysis/live/fallback)).
+
+!!! warning
+    The reports for `analysis_overrides` exist to make its effect visible.
+    Like `analysis_overrides` itself, which is provided as a temporary
+    workaround, they are experimental and may be removed or changed at any
+    time.
+
+Example (`ext/MyPkgSomeDepExt.jl`):
+
+```@diagnostics-setup; workspace = "MyPkg", file = "Project.toml"
+name = "MyPkg"
+uuid = "5f3c8a2e-7b1d-4e6a-9c0f-2d8b4a6e1c37"
+```
+
+```@diagnostics-setup; workspace = "MyPkg", file = "src/MyPkg.jl"
+module MyPkg end
+```
+
+```@diagnostics; workspace = "MyPkg", file = "ext/MyPkgSomeDepExt.jl", codes = ["code-loading/skipped"]
+module MyPkgSomeDepExt
+
+using MyPkg, SomeDep
+
+end
+```
+
+Example (`test/runtests.jl`, where each test file runs its own test set and
+the later tests do not depend on `test/test_expensive.jl`), with the following
+`.JETLSConfig.toml`:
+
+```@diagnostics-file; workspace = "MyPkg", file = ".JETLSConfig.toml"
+[[initialization_options.analysis_overrides]]
+path = "test/test_expensive.jl"
+on_include = "skip"
+```
+
+```@diagnostics-setup; workspace = "MyPkg", file = "test/test_basics.jl"
+@test true
+```
+
+```@diagnostics-setup; workspace = "MyPkg", file = "test/test_expensive.jl"
+@test true
+```
+
+```@diagnostics-setup; workspace = "MyPkg", file = "test/test_utilities.jl"
+@test true
+```
+
+```@diagnostics; workspace = "MyPkg", file = "test/runtests.jl", codes = ["code-loading/skipped"]
+using Test
+
+@testset "MyPkg.jl" begin
+    @testset "basics" include("test_basics.jl")
+    @testset "expensive" include("test_expensive.jl")
+    @testset "utilities" include("test_utilities.jl")
+end
+```
+
+#### [Analysis stopped (`code-loading/stopped`)](@id diagnostic/reference/code-loading/stopped)
+
+**Default severity**: `Warning`
+
+Reported at an `include` call when full analysis reaches a file excluded by
+[`analysis_overrides`](@ref init-options/analysis_overrides) with
+`on_include = "stop"` (the default). Full analysis stops the whole analysis
+unit before loading the file, rather than skipping the include and continuing
+with missing definitions. The diagnostic links to the excluded file as related
+information.
+
+Code after that point and method bodies are not analyzed. Diagnostics from
+top-level code before it are kept, and other analysis units are unaffected.
+Hiding this warning does not resume analysis; set `on_include = "skip"` for
+the override to continue the analysis instead (see
+[`code-loading/skipped`](@ref diagnostic/reference/code-loading/skipped)).
+Since its default severity is `Warning`, it causes
+[`jetls check`](@ref cli-check) to fail by default.
+
+!!! warning
+    This diagnostic exists to make the effect of
+    [`analysis_overrides`](@ref init-options/analysis_overrides) visible.
+    Like `analysis_overrides` itself, which is provided as a temporary
+    workaround, it is experimental and may be removed or changed at any time.
+
+Example (`main.jl`), with the following `.JETLSConfig.toml`:
+
+```@diagnostics-file; workspace = "analysis-stopped", file = ".JETLSConfig.toml"
+[[initialization_options.analysis_overrides]]
+path = "generated.jl"
+```
+
+```@diagnostics; workspace = "analysis-stopped", file = "main.jl", codes = ["code-loading/stopped"]
+include("generated.jl")
+```
+
+### [Definition diagnostic (`definition/*`)](@id diagnostic/reference/definition)
+
+Definition diagnostics report problems with the methods and types that your
+code defines, found as full analysis loads your code (see
+[Code loading](@ref diagnostic/stage/code-loading)).
+
+#### [Method overwrite (`definition/method-overwrite`)](@id diagnostic/reference/definition/method-overwrite)
+
+**Default severity**: `Warning`
+
+Reported when a method with the same signature is defined multiple times within
+a package. This typically indicates an unintentional redefinition that
+overwrites the previous method.
+
+Example:
+
+```@diagnostics; codes = ["definition/method-overwrite"]
+function duplicate(x::Int)
+    return x + 1
+end
+
+function duplicate(x::Int, y::Int=2)
+    return x + y
+end
+```
+
+The diagnostic includes a link to the original definition location via
+`relatedInformation`, making it easy to navigate to the first definition.
+
+#### [Abstract field type (`definition/abstract-field`)](@id diagnostic/reference/definition/abstract-field)
+
+**Default severity**: `Hint`
+
+Reported when a struct field has an abstract type, which can cause performance
+issues due to type instability. Storing values in abstractly-typed fields
+often prevents the compiler from generating optimized code.
+Since abstract fields are often intentional, this diagnostic is reported as a
+hint by default; raise its severity with
+[pattern-based configuration](@ref config/diagnostic/patterns) to make it more
+prominent.
+
+Example:
+
+```@diagnostics; codes = ["definition/abstract-field"]
+struct MyStruct
+    xs::Vector{Integer}
+end
+
+struct AnotherStruct
+    data::AbstractVector{Int}
+end
+```
+
+To fix this, use concrete types or parameterize your struct:
+
+```@diagnostics; absent_codes = ["definition/abstract-field"]
+struct MyStruct
+    xs::Vector{Int}  # Concrete element type
+end
+
+struct AnotherStruct{T<:AbstractVector{Int}}
+    data::T  # Parameterized field allows concrete types
+end
+```
+
+!!! tip
+    If you intentionally use abstract field types (e.g., in cases where data
+    types are inherently only known at runtime[^nospecialize_tip]),
+    you can suppress this diagnostic using [pattern-based configuration](@ref config/diagnostic/patterns):
+    ```toml
+    [[diagnostic.patterns]]
+    pattern = "`MyStruct` has abstract field `.*`"
+    match_by = "message"
+    match_type = "regex"
+    severity = "off"
+    ```
+    Note that diagnostic messages may change in any JETLS release, so this
+    pattern may need updating after upgrading JETLS.
+
+[^nospecialize_tip]: For such cases, you can add `@nospecialize` to the use-site methods to allow them to handle abstract data types while avoiding excessive compilation.
+
+### [Binding diagnostic (`binding/*`)](@id diagnostic/reference/binding)
+
+Binding diagnostics report problems with the names that your code defines and
+refers to, such as undefined or unused variables.
+[Lowering](@ref diagnostic/stage/lowering) reports them as you edit, and
+[type inference](@ref diagnostic/stage/inference) reports
+[`binding/undef/global`](@ref diagnostic/reference/binding/undef/global) as
+well.
+
+#### [Undefined global variable (`binding/undef/global`)](@id diagnostic/reference/binding/undef/global)
+
+**Default severity**: `Warning`
+
+References to undefined global variables. Julia raises an `UndefVarError` at
+runtime when such a reference is evaluated.
+
+[Lowering](@ref diagnostic/stage/lowering) reports simple references to
+undefined global variables at exact ranges as you edit (source: `JETLS/live`):
+
+```@diagnostics; codes = ["binding/undef/global"]
 function undef_global_var()
     ret = sin(undefined_var)
     return ret
 end
 ```
 
-This diagnostic detects simple undefined global variable references. For more
-comprehensive detection (including qualified references like `Base.undefvar`),
-see [`inference/undef-global-var`](@ref diagnostic/reference/inference/undef-global-var)
-(source: `JETLS/save`), which is not reported for the variables that this
-diagnostic reports.
+[Type inference](@ref diagnostic/stage/inference) reports more cases when you
+save, including qualified references like `Base.undefvar` (source:
+`JETLS/save`):
 
-#### [Undefined export (`lowering/undef-export`)](@id diagnostic/reference/lowering/undef-export)
+```@diagnostics; codes = ["binding/undef/global"]
+function undef_global_var(x)
+    Base.Math.sinkernel(x)
+end
+```
+
+To avoid reporting the same problem twice, type inference does not report an
+undefined variable that lowering reports in the same file when full analysis
+completes. A [diagnostic pattern](@ref config/diagnostic/patterns) that matches
+this code applies to the diagnostics of both. To configure those of lowering
+alone, match the legacy code `lowering/undef-global-var` instead (see
+[Legacy codes](@ref diagnostic/code/legacy)): when such a pattern turns them
+off or makes them less severe than those of type inference, type inference
+reports the variables again.
+
+#### [Undefined local variable (`binding/undef/local`)](@id diagnostic/reference/binding/undef/local)
+
+**Default severity**: `Warning` or `Information`
+
+References to local variables that may be used before being defined. This
+diagnostic provides immediate feedback based on CFG-aware analysis on lowered
+code.
+
+The severity depends on the certainty of the undefined usage:
+- **`Warning`**: The variable is definitely used before any assignment (strict
+  undef - guaranteed `UndefVarError` at runtime)
+- **`Information`**: The variable may be undefined depending on control flow
+  (e.g., assigned only in one branch of an `if` statement)
+
+Examples:
+
+```@diagnostics; codes = ["binding/undef/local"]
+function strict_undef()
+    println(x)
+    x = 1
+    return x
+end
+
+function maybe_undef(cond)
+    if cond
+        y = 1
+    end
+    return y
+end
+```
+
+The diagnostic is reported at the first use location, with `relatedInformation`
+pointing to definition sites to help understand the control flow.
+
+!!! tip "Workaround: Using `@isdefined` guard"
+    When a variable is conditionally assigned, you can rewrite the program logic
+    using `@isdefined` so that the compiler can track the definedness:
+    ```@diagnostics; absent_codes = ["binding/undef/local"]
+    function guarded(cond)
+        if cond
+            y = 42
+        end
+        if @isdefined(y)
+            return sin(y)  # No diagnostic: compiler knows `y` is defined here
+        end
+    end
+    ```
+
+!!! note "Correlated condition analysis"
+    The analysis recognizes correlated conditions: if a variable is assigned
+    under a condition and later used under the same condition, no diagnostic
+    is emitted. This works with simple variables, `&&` chains, and nested
+    `if` blocks:
+    ```@diagnostics; absent_codes = ["binding/undef/local"]
+    function correlated(cond)
+        if cond
+            y = 42
+        end
+        if cond
+            return sin(y)  # No diagnostic: analysis tracks that `cond`
+                           # is the same in both branches
+        end
+    end
+    ```
+    This is limited to conditions that are simple local variables or `&&`
+    chains of local variables (e.g. `if x && z`). Compound expressions
+    like `if x > 0` are not tracked as correlated conditions:
+    ```@diagnostics; codes = ["binding/undef/local"]
+    function compound_condition(x)
+        if x > 0
+            y = sin(x)
+        end
+        if x > 0
+            return cos(y)
+        end
+    end
+    ```
+    To make such conditions correlated, assign the result of the compound
+    expression to a local variable and use it as the conditions:
+    ```@diagnostics; absent_codes = ["binding/undef/local"]
+    function compound_condition(x)
+        positive = x > 0
+        if positive
+            y = sin(x)
+        end
+        if positive
+            return cos(y)  # No diagnostic: both branches check `positive`
+        end
+    end
+    ```
+
+!!! tip "Workaround: Using `@assert @isdefined` as a hint"
+    There are cases where you know a variable is always defined at a
+    certain point, but the analysis cannot prove it. This includes
+    different conditions that are correlated at runtime (e.g. `x > 1`
+    implies `x > 0`), complex control flow, or general runtime invariants
+    that the compiler cannot figure out statically. In such cases, you can
+    use `@assert @isdefined(var) "..."` as a hint:
+    ```@diagnostics; absent_codes = ["binding/undef/local"]
+    function implied_condition(x)
+        if x > 0
+            y = sin(x)
+        end
+        if x > 1
+            @assert @isdefined(y) "compiler hint"
+            return cos(y)  # No diagnostic after the assertion
+        end
+    end
+    ```
+    This hint allows the compiler to avoid generating unnecessary
+    `UndefVarError` handling code, and also serves as documentation
+    that you've verified the variable is defined at this point.
+
+!!! tip "Noreturn functions as guards"
+    Calls to `throw`, `error`, `rethrow`, and `exit` are recognized
+    as noreturn. If an else branch calls one of these, the analysis
+    knows code after the branch can only be reached when the variable
+    is defined:
+    ```@diagnostics; absent_codes = ["binding/undef/local"]
+    function guarded(x)
+        if x > 0
+            y = x
+        else
+            error("x must be positive")
+        end
+        return sin(y)  # No diagnostic: error() guarantees y is defined
+    end
+    ```
+    See the [caveat on noreturn functions](@ref diagnostic/reference/control/unreachable)
+    in the unreachable code section for limitations.
+
+#### [Undefined export (`binding/undef/export`)](@id diagnostic/reference/binding/undef/export)
 
 **Default severity**: `Warning`
 
@@ -448,7 +1076,7 @@ such a name.
 
 Example:
 
-```@diagnostics; codes = ["lowering/undef-export"]
+```@diagnostics; codes = ["binding/undef/export"]
 module UndefExport
 export greet, greeet
 public farewell, farwell
@@ -478,19 +1106,19 @@ end
     to delete the name. If it's the only name in the statement, the entire
     statement is removed.
 
-#### [Undefined import (`lowering/undef-import`)](@id diagnostic/reference/lowering/undef-import)
+#### [Undefined import (`binding/undef/import`)](@id diagnostic/reference/binding/undef/import)
 
 **Default severity**: `Warning`
 
 Names that `import` or `using` statements import from a module that does not
 define them, which are often typos. Julia only warns when it runs such a
 statement, and code using the name throws an `UndefVarError`, which
-[`lowering/undef-global-var`](@ref diagnostic/reference/lowering/undef-global-var)
+[`binding/undef/global`](@ref diagnostic/reference/binding/undef/global)
 reports at each use.
 
 Example:
 
-```@diagnostics; codes = ["lowering/undef-import", "lowering/undef-global-var"]
+```@diagnostics; codes = ["binding/undef/import", "binding/undef/global"]
 module UndefImport
 using Base: sinn
 
@@ -503,7 +1131,7 @@ e.g. a function that a submodule imports from its parent module before the
 parent module defines it:
 
 > `defined-later.jl`
-```@diagnostics; workspace = "undef-import", file = "defined-later.jl", absent_codes = ["lowering/undef-import", "lowering/undef-global-var"]
+```@diagnostics; workspace = "undef-import", file = "defined-later.jl", absent_codes = ["binding/undef/import", "binding/undef/global"]
 module Shapes
 module Render
 using ..Shapes: area
@@ -543,138 +1171,7 @@ end
     Use the "Remove undefined import" code action to delete the name. If it's
     the only name in the statement, the entire statement is removed.
 
-#### [Undefined local variable (`lowering/undef-local-var`)](@id diagnostic/reference/lowering/undef-local-var)
-
-**Default severity**: `Warning` or `Information`
-
-References to local variables that may be used before being defined. This
-diagnostic provides immediate feedback based on CFG-aware analysis on lowered
-code.
-
-The severity depends on the certainty of the undefined usage:
-- **`Warning`**: The variable is definitely used before any assignment (strict
-  undef - guaranteed `UndefVarError` at runtime)
-- **`Information`**: The variable may be undefined depending on control flow
-  (e.g., assigned only in one branch of an `if` statement)
-
-Examples:
-
-```@diagnostics; codes = ["lowering/undef-local-var"]
-function strict_undef()
-    println(x)
-    x = 1
-    return x
-end
-
-function maybe_undef(cond)
-    if cond
-        y = 1
-    end
-    return y
-end
-```
-
-The diagnostic is reported at the first use location, with `relatedInformation`
-pointing to definition sites to help understand the control flow.
-
-!!! tip "Workaround: Using `@isdefined` guard"
-    When a variable is conditionally assigned, you can rewrite the program logic
-    using `@isdefined` so that the compiler can track the definedness:
-    ```@diagnostics; absent_codes = ["lowering/undef-local-var"]
-    function guarded(cond)
-        if cond
-            y = 42
-        end
-        if @isdefined(y)
-            return sin(y)  # No diagnostic: compiler knows `y` is defined here
-        end
-    end
-    ```
-
-!!! note "Correlated condition analysis"
-    The analysis recognizes correlated conditions: if a variable is assigned
-    under a condition and later used under the same condition, no diagnostic
-    is emitted. This works with simple variables, `&&` chains, and nested
-    `if` blocks:
-    ```@diagnostics; absent_codes = ["lowering/undef-local-var"]
-    function correlated(cond)
-        if cond
-            y = 42
-        end
-        if cond
-            return sin(y)  # No diagnostic: analysis tracks that `cond`
-                           # is the same in both branches
-        end
-    end
-    ```
-    This is limited to conditions that are simple local variables or `&&`
-    chains of local variables (e.g. `if x && z`). Compound expressions
-    like `if x > 0` are not tracked as correlated conditions:
-    ```@diagnostics; codes = ["lowering/undef-local-var"]
-    function compound_condition(x)
-        if x > 0
-            y = sin(x)
-        end
-        if x > 0
-            return cos(y)
-        end
-    end
-    ```
-    To make such conditions correlated, assign the result of the compound
-    expression to a local variable and use it as the conditions:
-    ```@diagnostics; absent_codes = ["lowering/undef-local-var"]
-    function compound_condition(x)
-        positive = x > 0
-        if positive
-            y = sin(x)
-        end
-        if positive
-            return cos(y)  # No diagnostic: both branches check `positive`
-        end
-    end
-    ```
-
-!!! tip "Workaround: Using `@assert @isdefined` as a hint"
-    There are cases where you know a variable is always defined at a
-    certain point, but the analysis cannot prove it. This includes
-    different conditions that are correlated at runtime (e.g. `x > 1`
-    implies `x > 0`), complex control flow, or general runtime invariants
-    that the compiler cannot figure out statically. In such cases, you can
-    use `@assert @isdefined(var) "..."` as a hint:
-    ```@diagnostics; absent_codes = ["lowering/undef-local-var"]
-    function implied_condition(x)
-        if x > 0
-            y = sin(x)
-        end
-        if x > 1
-            @assert @isdefined(y) "compiler hint"
-            return cos(y)  # No diagnostic after the assertion
-        end
-    end
-    ```
-    This hint allows the compiler to avoid generating unnecessary
-    `UndefVarError` handling code, and also serves as documentation
-    that you've verified the variable is defined at this point.
-
-!!! tip "Noreturn functions as guards"
-    Calls to `throw`, `error`, `rethrow`, and `exit` are recognized
-    as noreturn. If an else branch calls one of these, the analysis
-    knows code after the branch can only be reached when the variable
-    is defined:
-    ```@diagnostics; absent_codes = ["lowering/undef-local-var"]
-    function guarded(x)
-        if x > 0
-            y = x
-        else
-            error("x must be positive")
-        end
-        return sin(y)  # No diagnostic: error() guarantees y is defined
-    end
-    ```
-    See the [caveat on noreturn functions](@ref diagnostic/reference/lowering/unreachable-code)
-    in the unreachable code section for limitations.
-
-#### [Ambiguous soft scope (`lowering/ambiguous-soft-scope`)](@id diagnostic/reference/lowering/ambiguous-soft-scope)
+#### [Ambiguous soft scope (`binding/ambiguous-soft-scope`)](@id diagnostic/reference/binding/ambiguous-soft-scope)
 
 **Default severity**: `Warning`
 
@@ -694,7 +1191,7 @@ runs:
 Example ([A Common Confusion](https://docs.julialang.org/en/v1/manual/variables-and-scoping/#A-Common-Confusion-2479cb3548c466db) adapted from the Julia manual):
 
 > `ambiguous-scope.jl`
-```@diagnostics; workspace = "ambiguous-scope", file = "ambiguous-scope.jl", codes = ["lowering/ambiguous-soft-scope", "lowering/undef-local-var"]
+```@diagnostics; workspace = "ambiguous-scope", file = "ambiguous-scope.jl", codes = ["binding/ambiguous-soft-scope", "binding/undef/local"]
 # Print the numbers 1 through 5
 global i = 0
 while i < 5
@@ -710,10 +1207,10 @@ Running the example above as a file produces:
 ```@diagnostics-run; workspace = "ambiguous-scope", file = "ambiguous-scope.jl"
 ```
 
-!!! note "Why is `lowering/undef-local-var` also reported?"
+!!! note "Why is `binding/undef/local` also reported?"
     Since `i += 1` desugars to `i = i + 1`, the new local `i` is read
     before being assigned, which also triggers
-    [`lowering/undef-local-var`](@ref diagnostic/reference/lowering/undef-local-var)
+    [`binding/undef/local`](@ref diagnostic/reference/binding/undef/local)
     and causes the `UndefVarError` shown above at runtime.
 
 !!! tip "Code actions available"
@@ -725,128 +1222,7 @@ Running the example above as a file produces:
     This diagnostic is suppressed for [notebooks](@ref notebook), where soft
     scope semantics are enabled (matching REPL behavior).
 
-#### [Deprecated binding (`lowering/deprecated-binding`)](@id diagnostic/reference/lowering/deprecated-binding)
-
-**Default severity**: `Information`
-
-Reported when code accesses a global binding deprecated with
-`@deprecate_binding` or `Base.deprecate`, either by name or as
-`Module.name`. The message includes the replacement suggested by
-`@deprecate_binding`.
-
-Example, with a dependency `Shapes` that deprecates `Point` in favor of
-`Point2D`:
-
-> `Shapes/src/Shapes.jl`
-```@diagnostics-file; workspace = "deprecated-binding", file = "Shapes/src/Shapes.jl"
-module Shapes
-
-export Point2D
-
-struct Point2D
-    x::Float64
-    y::Float64
-end
-
-@deprecate_binding Point Point2D
-
-end
-```
-
-```@diagnostics-setup; workspace = "deprecated-binding", file = "Shapes/Project.toml"
-name = "Shapes"
-uuid = "8d6c1f4e-3a2b-4c5d-9e7f-1a2b3c4d5e6f"
-```
-
-```@diagnostics-setup; workspace = "deprecated-binding", file = "Project.toml"
-[deps]
-Shapes = "8d6c1f4e-3a2b-4c5d-9e7f-1a2b3c4d5e6f"
-
-[sources]
-Shapes = {path = "Shapes"}
-```
-
-> `main.jl`
-```@diagnostics; workspace = "deprecated-binding", file = "main.jl", codes = ["lowering/deprecated-binding"]
-using Shapes
-
-compute(p::Point) = sin(p.x)^2+cos(p.x)^2, sin(p.y)^2+cos(p.y)^2
-@show compute(Point(rand(), rand()))
-```
-
-As with the warning Julia prints for deprecated bindings, a deprecated binding
-imported explicitly, as with `using Module: name`, is reported at the import
-rather than at its uses:
-
-> `explicit-import.jl`
-```@diagnostics; workspace = "deprecated-binding", file = "explicit-import.jl", codes = ["lowering/deprecated-binding"]
-using Shapes: Point
-
-compute(p::Point) = sin(p.x)^2+cos(p.x)^2, sin(p.y)^2+cos(p.y)^2
-@show compute(Point(rand(), rand()))
-```
-
-Functions deprecated with `@deprecate` are reported as
-[`lowering/deprecated-function`](@ref diagnostic/reference/lowering/deprecated-function)
-instead, since `@deprecate` deprecates their methods rather than their
-bindings.
-
-#### [Deprecated function (`lowering/deprecated-function`)](@id diagnostic/reference/lowering/deprecated-function)
-
-**Default severity**: `Information`
-
-Reported when code uses a function whose methods are all deprecated with
-`@deprecate`, either by name or as `Module.name`. The message is the
-deprecation warning that Julia prints when the function is called, which
-includes the suggested replacement.
-
-Example, with a dependency `Geometry` that deprecates `distance` in favor of
-`euclidean`:
-
-> `Geometry/src/Geometry.jl`
-```@diagnostics-file; workspace = "deprecated-function", file = "Geometry/src/Geometry.jl"
-module Geometry
-
-export euclidean
-
-euclidean(p, q) = sqrt(sum(abs2, p .- q))
-
-@deprecate distance(p, q) euclidean(p, q)
-
-end
-```
-
-```@diagnostics-setup; workspace = "deprecated-function", file = "Geometry/Project.toml"
-name = "Geometry"
-uuid = "917b6c12-8dd0-4f9d-99be-7ad30043c932"
-```
-
-```@diagnostics-setup; workspace = "deprecated-function", file = "Project.toml"
-[deps]
-Geometry = "917b6c12-8dd0-4f9d-99be-7ad30043c932"
-
-[sources]
-Geometry = {path = "Geometry"}
-```
-
-> `main.jl`
-```@diagnostics; workspace = "deprecated-function", file = "main.jl", codes = ["lowering/deprecated-function"]
-using Geometry
-
-nearest(p, points) = argmin(q -> distance(p, q), points)
-```
-
-Unlike deprecated bindings, a deprecated function imported explicitly, as with
-`using Geometry: distance`, is reported at its uses rather than at the import,
-since Julia warns when a deprecated method is called.
-
-Functions with only some of their methods deprecated, such as `one`, of which
-Base deprecates `one(::CartesianIndex)`, are reported by
-[`inference/deprecated-call`](@ref diagnostic/reference/inference/deprecated-call)
-instead, since whether a call reaches a deprecated method depends on the types
-of its arguments.
-
-#### [Captured boxed variable (`lowering/captured-boxed-variable`)](@id diagnostic/reference/lowering/captured-boxed-variable)
+#### [Captured boxed variable (`binding/captured-box`)](@id diagnostic/reference/binding/captured-box)
 
 **Default severity**: `Information`
 
@@ -860,7 +1236,7 @@ compiler optimizations.[^performance_tip]
     see Julia's [Performance Tips on captured variables](https://docs.julialang.org/en/v1/manual/performance-tips/#man-performance-captured).
 
 Example:
-```@diagnostics; codes = ["lowering/captured-boxed-variable"]
+```@diagnostics; codes = ["binding/captured-box"]
 function captured_variable()
     x = 1
     f = () -> println(x)
@@ -871,7 +1247,7 @@ end
 
 The diagnostic includes `relatedInformation` showing where the variable is
 captured by closures and where else it is assigned:
-```@diagnostics; codes = ["lowering/captured-boxed-variable"]
+```@diagnostics; codes = ["binding/captured-box"]
 function multi_capture()
     x = 1
     f = () -> println(x)
@@ -883,7 +1259,7 @@ end
 
 Variables captured by closures but assigned only once before closure definition
 do not require boxing and are not reported:
-```@diagnostics; absent_codes = ["lowering/captured-boxed-variable"]
+```@diagnostics; absent_codes = ["binding/captured-box"]
 function not_boxed()
     x = 1
     f = () -> x  # OK: `x` is only assigned once
@@ -893,7 +1269,7 @@ end
 
 !!! tip "Workaround"
     When you need to capture a variable that changes, consider using a `let` block:
-    ```@diagnostics; absent_codes = ["lowering/captured-boxed-variable"]
+    ```@diagnostics; absent_codes = ["binding/captured-box"]
     function with_let()
         x = 1
         f = let x = x
@@ -904,9 +1280,9 @@ end
     end
     ```
 
-    or mutable container like `Ref` to avoid direct assignment to the captured
+    or a mutable container like `Ref` to avoid direct assignment to the captured
     variable:
-    ```@diagnostics; absent_codes = ["lowering/captured-boxed-variable"]
+    ```@diagnostics; absent_codes = ["binding/captured-box"]
     function with_mut()
         x = Ref(1)
         f = () -> x[]
@@ -926,7 +1302,7 @@ end
     generates `Core.Box` do not necessarily match the cases where JETLS reports
     captured boxes.
 
-#### [Unconstrained static parameter (`lowering/unconstrained-static-parameter`)](@id diagnostic/reference/lowering/unconstrained-static-parameter)
+#### [Unconstrained static parameter (`binding/static-param/unconstrained`)](@id diagnostic/reference/binding/static-param/unconstrained)
 
 **Default severity**: `Warning`
 
@@ -938,7 +1314,7 @@ evaluating such a method definition.
 
 Example:
 
-```@diagnostics; codes = ["lowering/unconstrained-static-parameter"]
+```@diagnostics; codes = ["binding/static-param/unconstrained"]
 f(::T) where {T,S} = S
 ```
 
@@ -947,25 +1323,269 @@ site, not whether the static parameter is referenced in the method body. A
 static parameter that appears in a function parameter type is not reported,
 even if the body does not use it:
 
-```@diagnostics; absent_codes = ["lowering/unconstrained-static-parameter"]
+```@diagnostics; absent_codes = ["binding/static-param/unconstrained"]
 f(::T) where T = nothing  # OK: `T` appears in a function parameter type
 ```
 
 Bounds on constrained type variables are also considered, but a bound reference
 only constrains type variables declared earlier in the `where` clause:
 
-```@diagnostics; codes = ["lowering/unconstrained-static-parameter"]
+```@diagnostics; codes = ["binding/static-param/unconstrained"]
 f(::T) where {S,T<:S} = S  # OK: `S` constrains the dispatched type variable `T`
 f(::T) where {T<:S,S} = S
 ```
 
-#### [Orphaned docstring (`lowering/orphaned-docstring`)](@id diagnostic/reference/lowering/orphaned-docstring)
+#### [Unused argument (`binding/unused/argument`)](@id diagnostic/reference/binding/unused/argument)
+
+**Default severity**: `Information`
+
+Function arguments that are declared but never used in the function body.
+The argument is marked with the `Unnecessary` tag.[^unnecessary_tag]
+
+By default, arguments with names starting with `_` are not reported; see
+[`allow_unused_underscore`](@ref config/diagnostic/allow_unused_underscore).
+
+Example:
+
+```@diagnostics; codes = ["binding/unused/argument"]
+function unused_argument(x, y)
+    return x + 1
+end
+```
+
+!!! tip "Code action available"
+    You can use the "Prefix with '_'" code action to quickly rename unused
+    arguments, indicating they are intentionally unused.
+
+#### [Unused local variable (`binding/unused/local`)](@id diagnostic/reference/binding/unused/local)
+
+**Default severity**: `Information`
+
+Local variables that are never used anywhere in their scope. The
+variable is marked with the `Unnecessary` tag.[^unnecessary_tag]
+
+By default, variables with names starting with `_` are not reported; see
+[`allow_unused_underscore`](@ref config/diagnostic/allow_unused_underscore).
+
+Example:
+
+```@diagnostics; codes = ["binding/unused/local"]
+function unused_local()
+    x = 10
+    return println(10)
+end
+```
+
+When an unused local is introduced by an assignment expression that is
+returned from tail position, the diagnostic explains that the local binding
+is not read. For example, the function below returns the assignment
+expression's value by Julia's implicit return rule, but the binding `s`
+itself is not read after the assignment:
+
+```@diagnostics; codes = ["binding/unused/local"]
+function wrapped(x)
+    s = "($x)"  # consider `return s` to return the binding explicitly
+end
+```
+
+!!! tip "Code action available"
+    Several code actions are available for this diagnostic:
+    - "Prefix with '_'" to indicate the variable is intentionally unused
+    - "Insert explicit return" for simple tail assignments where the
+      assigned binding should be returned explicitly
+    - "Delete assignment" to remove only the left-hand side (keeping the
+      right-hand side expression)
+    - "Delete statement" to remove the entire assignment statement
+    - "Delete binding" to remove a field of `(; x, y) = row` or a binding of
+      `let`, which are deleted instead of being prefixed with `_`
+
+#### [Unused assignment (`binding/unused/assignment`)](@id diagnostic/reference/binding/unused/assignment)
+
+**Default severity**: `Information`
+
+Assignments to local variables whose values are never read. This
+diagnostic targets individual assignments where the value is overwritten
+or the function exits before the value is read. The assignment is
+marked with the `Unnecessary` tag.[^unnecessary_tag]
+
+This diagnostic does not overlap with
+[`binding/unused/local`](@ref diagnostic/reference/binding/unused/local):
+`binding/unused/local` reports variables that are never used anywhere, while
+`binding/unused/assignment` reports specific assignments to variables that
+*are* used elsewhere. For example:
+
+```@diagnostics; codes = ["binding/unused/assignment"]
+function f(x::Bool)
+    if x
+        z = "Hi"
+        println(z)  # z is used here, so `binding/unused/local` is NOT reported
+    end
+    if x
+        z = "Hey"   # but this assignment's value is never read → `binding/unused/assignment`
+    end
+    return nothing
+end
+```
+
+Compare with a fully unused variable, which only triggers `binding/unused/local`:
+
+```@diagnostics; codes = ["binding/unused/local"]
+function g()
+    y = 42  # y is never used anywhere → `binding/unused/local`
+end
+```
+
+When the unused assignment expression is returned from tail position, the
+diagnostic explains that the value is returned implicitly. For example, the
+final assignment below returns the assignment expression's value, but the
+binding `s` itself is not read after that assignment:
+
+```@diagnostics; codes = ["binding/unused/assignment"]
+function build_string(xs)
+    s = "("
+    for x in xs
+        s *= x
+    end
+    s *= ")"
+end
+```
+
+!!! tip "Code action available"
+    Several code actions are available for this diagnostic:
+    - "Insert explicit return" for simple tail assignments where the
+      assigned binding should be returned explicitly
+    - "Delete assignment" to remove only the left-hand side (keeping the
+      right-hand side expression)
+    - "Delete statement" to remove the entire assignment statement
+    - "Delete binding" to remove a field of `(; x, y) = row`
+
+!!! note "Closure-captured variables"
+    Variables captured by closures are excluded from this analysis to
+    avoid false positives, since the CFG cannot precisely model when
+    closures are called.
+
+### [Import diagnostic (`import/*`)](@id diagnostic/reference/import)
+
+Import diagnostics report problems with the names listed in `import`, `using`,
+`export`, and `public` statements, found by
+[lowering](@ref diagnostic/stage/lowering).
+
+#### [Unused import (`import/unused`)](@id diagnostic/reference/import/unused)
+
+**Default severity**: `Information`
+
+Reported when an explicitly imported name is never used within the same module
+space. This diagnostic helps identify unnecessary imports that can be removed
+to keep your code clean. The unused name is marked with the `Unnecessary`
+tag.[^unnecessary_tag]
+
+Example:
+
+```@diagnostics; codes = ["import/unused"]
+using Base: sin, cos
+
+examplefunc() = sin(1.0)  # Only `sin` is used
+```
+
+The diagnostic is reported for explicit imports (`using M: name` or
+`import M: name`), not for bulk imports like `using M` which bring in all
+exported names.
+
+This diagnostic scans all files within the module space to detect usages, so an
+import is only reported as unused if the name is not used anywhere in your
+module.
+
+!!! tip "Code action available"
+    Use the "Remove unused import" code action to delete the unused name.
+    If it's the only name in the statement, the entire statement is removed.
+
+!!! warning "Limitation"
+    A name used in macro-generated code is detected when the macro body refers
+    to it in a quoted expression, e.g. `sin` in `:(sin($(esc(x))))`. Usages
+    that cannot be traced back to the imported binding are not detected, such
+    as a name that the macro builds from a `Symbol` value, a name in an
+    `esc`-ed quoted expression, or a name in the code passed to two-argument
+    `@eval`. For example, in the following code, `sin`, `cos`, and `tan` are
+    reported as unused even though the generated code uses them:
+    ```@diagnostics; codes = ["import/unused"]
+    using Base: cos,
+                sin,
+                tan
+
+    macro gensincall(x)
+        Expr(:call, :sin, esc(x))  # `sin` is built from a `Symbol` value
+    end
+    macro gencoscall(x)
+        esc(:(cos($x)))            # `cos` is in an `esc`-ed quoted expression
+    end
+    @eval (@__MODULE__) tan(42)    # `tan` is in two-argument `@eval`
+    ```
+
+    Workarounds include putting the bindings themselves into the generated
+    code instead of their names, e.g. by interpolating them:
+    ```@diagnostics; absent_codes = ["import/unused"]
+    using Base: cos, sin, tan
+
+    macro gensincall(x)
+        Expr(:call, sin, esc(x))   # `sin` is used here
+    end
+    macro gencoscall(x)
+        esc(:($cos($x)))           # `cos` is used here
+    end
+    @eval (@__MODULE__) $tan(42)   # `tan` is used here
+    ```
+    or passing the binding as part of the macro argument:
+    ```@diagnostics; absent_codes = ["import/unused"]
+    using Base: sin
+
+    macro gencall(ex)
+        :($(esc(ex)))
+    end
+    @gencall sin(42)  # `sin` is used here
+    ```
+
+#### [Unsorted import names (`import/unsorted-names`)](@id diagnostic/reference/import/unsorted-names)
+
+**Default severity**: `Hint`
+
+Reported when names in `import`, `using`, `export`, or `public` statements are
+not sorted alphabetically. This is a style diagnostic that helps maintain
+consistent ordering of imports and exports.
+
+Expected sort order:
+- Case-sensitive comparison (`A` < `Z` < `a` < `z`)
+- For `as` expressions like `using Foo: bar as baz`, sorted by original name
+  (`bar`), not the alias
+- Relative imports: dots are included in the sort key
+  (`..Base` < `Base` < `Core`)
+
+Example:
+
+```@diagnostics; codes = ["import/unsorted-names"]
+import Foo: c, a, b
+
+export bar, @foo
+```
+
+!!! tip "Code action available"
+    The "Sort import names" code action automatically fixes the ordering.
+    When the sorted result exceeds 92 characters (
+    [Julia's conventional maximum line length](https://docs.julialang.org/en/v1.14-dev/devdocs/contributing/formatting/#General-Formatting-Guidelines-for-Julia-code-contributions)),
+    the code action wraps to multiple lines with 4-space continuation indent.
+
+### [Docstring diagnostic (`docstring/*`)](@id diagnostic/reference/docstring)
+
+Docstring diagnostics report problems with docstrings, found by
+[lowering](@ref diagnostic/stage/lowering).
+
+#### [Orphaned docstring (`docstring/orphaned`)](@id diagnostic/reference/docstring/orphaned)
 
 **Default severity**: `Information`
 
 Reported on string literals that look like docstrings but are not attached to
 any definition, so they silently document nothing. Julia attaches a string
 literal as a docstring only when:
+
 - it appears at the top level, in a `module` body, in a `begin` block, or in a
   `struct` body (as a field docstring)
 - the documented expression starts on the next line, without blank lines or
@@ -977,7 +1597,7 @@ scope (e.g. in function bodies) are never attached.
 
 Examples:
 
-```@diagnostics; codes = ["lowering/orphaned-docstring"]
+```@diagnostics; codes = ["docstring/orphaned"]
 """
     foo()
 """
@@ -1007,7 +1627,7 @@ since Julia then discards them[^field_docstrings]. The diagnostic is reported
 on the struct name, with the discarded field docstrings listed as related
 information:
 
-```@diagnostics; codes = ["lowering/orphaned-docstring"]
+```@diagnostics; codes = ["docstring/orphaned"]
 struct Point
     "The x coordinate"
     x::Float64
@@ -1041,242 +1661,14 @@ which may have side effects (e.g. `py"..."`).
     Top-level strings are not reported in [notebooks](@ref notebook), where
     the last expression of a cell is displayed.
 
-#### [Unused argument (`lowering/unused-argument`)](@id diagnostic/reference/lowering/unused-argument)
+### [Control flow diagnostic (`control/*`)](@id diagnostic/reference/control)
 
-**Default severity**: `Information`
+Control flow diagnostics report code that is never run or that controls the
+flow in ways that do not work. [Lowering](@ref diagnostic/stage/lowering)
+reports most of them, and [type inference](@ref diagnostic/stage/inference)
+reports [`control/non-bool-cond`](@ref diagnostic/reference/control/non-bool-cond).
 
-Function arguments that are declared but never used in the function body.
-The argument is marked with the `Unnecessary` tag.[^unnecessary_tag]
-
-By default, arguments with names starting with `_` are not reported; see
-[`allow_unused_underscore`](@ref config/diagnostic/allow_unused_underscore).
-
-Example:
-
-```@diagnostics; codes = ["lowering/unused-argument"]
-function unused_argument(x, y)
-    return x + 1
-end
-```
-
-!!! tip "Code action available"
-    You can use the "Prefix with '_'" code action to quickly rename unused
-    arguments, indicating they are intentionally unused.
-
-#### [Unused local variable (`lowering/unused-local`)](@id diagnostic/reference/lowering/unused-local)
-
-**Default severity**: `Information`
-
-Local variables that are never used anywhere in their scope. The
-variable is marked with the `Unnecessary` tag.[^unnecessary_tag]
-
-By default, variables with names starting with `_` are not reported; see
-[`allow_unused_underscore`](@ref config/diagnostic/allow_unused_underscore).
-
-Example:
-
-```@diagnostics; codes = ["lowering/unused-local"]
-function unused_local()
-    x = 10
-    return println(10)
-end
-```
-
-When an unused local is introduced by an assignment expression that is
-returned from tail position, the diagnostic explains that the local binding
-is not read. For example, the function below returns the assignment
-expression's value by Julia's implicit return rule, but the binding `s`
-itself is not read after the assignment:
-
-```@diagnostics; codes = ["lowering/unused-local"]
-function wrapped(x)
-    s = "($x)"  # consider `return s` to return the binding explicitly
-end
-```
-
-!!! tip "Code action available"
-    Several code actions are available for this diagnostic:
-    - "Prefix with '_'" to indicate the variable is intentionally unused
-    - "Insert explicit return" for simple tail assignments where the
-      assigned binding should be returned explicitly
-    - "Delete assignment" to remove only the left-hand side (keeping the
-      right-hand side expression)
-    - "Delete statement" to remove the entire assignment statement
-    - "Delete binding" to remove a field of `(; x, y) = row` or a binding of
-      `let`, which are deleted instead of being prefixed with `_`
-
-#### [Unused assignment (`lowering/unused-assignment`)](@id diagnostic/reference/lowering/unused-assignment)
-
-**Default severity**: `Information`
-
-Assignments to local variables whose values are never read. This
-diagnostic targets individual assignments where the value is overwritten
-or the function exits before the value is read. The assignment is
-marked with the `Unnecessary` tag.[^unnecessary_tag]
-
-This diagnostic does not overlap with
-[`lowering/unused-local`](@ref diagnostic/reference/lowering/unused-local):
-`unused-local` reports variables that are never used anywhere, while
-`unused-assignment` reports specific assignments to variables that *are*
-used elsewhere. For example:
-
-```@diagnostics; codes = ["lowering/unused-assignment"]
-function f(x::Bool)
-    if x
-        z = "Hi"
-        println(z)  # z is used here, so `lowering/unused-local` is NOT reported
-    end
-    if x
-        z = "Hey"   # but this assignment's value is never read → `lowering/unused-assignment`
-    end
-    return nothing
-end
-```
-
-Compare with a fully unused variable, which only triggers `unused-local`:
-
-```@diagnostics; codes = ["lowering/unused-local"]
-function g()
-    y = 42  # y is never used anywhere → `lowering/unused-local`
-end
-```
-
-When the unused assignment expression is returned from tail position, the
-diagnostic explains that the value is returned implicitly. For example, the
-final assignment below returns the assignment expression's value, but the
-binding `s` itself is not read after that assignment:
-
-```@diagnostics; codes = ["lowering/unused-assignment"]
-function build_string(xs)
-    s = "("
-    for x in xs
-        s *= x
-    end
-    s *= ")"
-end
-```
-
-!!! tip "Code action available"
-    Several code actions are available for this diagnostic:
-    - "Insert explicit return" for simple tail assignments where the
-      assigned binding should be returned explicitly
-    - "Delete assignment" to remove only the left-hand side (keeping the
-      right-hand side expression)
-    - "Delete statement" to remove the entire assignment statement
-    - "Delete binding" to remove a field of `(; x, y) = row`
-
-!!! note "Closure-captured variables"
-    Variables captured by closures are excluded from this analysis to
-    avoid false positives, since the CFG cannot precisely model when
-    closures are called.
-
-#### [Unused import (`lowering/unused-import`)](@id diagnostic/reference/lowering/unused-import)
-
-**Default severity**: `Information`
-
-Reported when an explicitly imported name is never used within the same module
-space. This diagnostic helps identify unnecessary imports that can be removed
-to keep your code clean. The unused name is marked with the `Unnecessary`
-tag.[^unnecessary_tag]
-
-Example:
-
-```@diagnostics; codes = ["lowering/unused-import"]
-using Base: sin, cos
-
-examplefunc() = sin(1.0)  # Only `sin` is used
-```
-
-The diagnostic is reported for explicit imports (`using M: name` or
-`import M: name`), not for bulk imports like `using M` which bring in all
-exported names.
-
-This diagnostic scans all files within the module space to detect usages, so an
-import is only reported as unused if the name is not used anywhere in your
-module.
-
-!!! tip "Code action available"
-    Use the "Remove unused import" code action to delete the unused name.
-    If it's the only name in the statement, the entire statement is removed.
-
-!!! warning "Limitation"
-    A name used in macro-generated code is detected when the macro body refers
-    to it in a quoted expression, e.g. `sin` in `:(sin($(esc(x))))`. Usages
-    that cannot be traced back to the imported binding are not detected, such
-    as a name that the macro builds from a `Symbol` value, a name in an
-    `esc`-ed quoted expression, or a name in the code passed to two-argument
-    `@eval`. For example, in the following code, `sin`, `cos`, and `tan` are
-    reported as unused even though the generated code uses them:
-    ```@diagnostics; codes = ["lowering/unused-import"]
-    using Base: cos,
-                sin,
-                tan
-
-    macro gensincall(x)
-        Expr(:call, :sin, esc(x))  # `sin` is built from a `Symbol` value
-    end
-    macro gencoscall(x)
-        esc(:(cos($x)))            # `cos` is in an `esc`-ed quoted expression
-    end
-    @eval (@__MODULE__) tan(42)    # `tan` is in two-argument `@eval`
-    ```
-
-    Workarounds include putting the bindings themselves into the generated
-    code instead of their names, e.g. by interpolating them:
-    ```@diagnostics; absent_codes = ["lowering/unused-import"]
-    using Base: cos, sin, tan
-
-    macro gensincall(x)
-        Expr(:call, sin, esc(x))   # `sin` is used here
-    end
-    macro gencoscall(x)
-        esc(:($cos($x)))           # `cos` is used here
-    end
-    @eval (@__MODULE__) $tan(42)   # `tan` is used here
-    ```
-    or passing the binding as part of the macro argument:
-    ```@diagnostics; absent_codes = ["lowering/unused-import"]
-    using Base: sin
-
-    macro gencall(ex)
-        :($(esc(ex)))
-    end
-    @gencall sin(42)  # `sin` is used here
-    ```
-
-#### [Unused label (`lowering/unused-label`)](@id diagnostic/reference/lowering/unused-label)
-
-**Default severity**: `Information`
-
-Reported when a `@label` is declared but never referenced by any `@goto`
-in the same function body. The label is marked with the `Unnecessary`
-tag.[^unnecessary_tag]
-
-Example:
-
-```@diagnostics; codes = ["lowering/unused-label"]
-function unused_label()
-    @label spare
-    return 1
-end
-```
-
-Because `@goto` cannot cross function boundaries, a `@label` in an outer
-function is also unused even when an inner closure references the same
-name:
-
-```@diagnostics; codes = ["lowering/unused-label"]
-function outer()
-    @label here
-    inner = () -> @goto here
-    inner()
-end
-```
-
-!!! tip "Code action available"
-    Use the "Remove unused label" code action to delete the `@label` statement.
-
-#### [Unreachable code (`lowering/unreachable-code`)](@id diagnostic/reference/lowering/unreachable-code)
+#### [Unreachable code (`control/unreachable`)](@id diagnostic/reference/control/unreachable)
 
 **Default severity**: `Information`
 
@@ -1287,7 +1679,7 @@ unreachable code is marked with the `Unnecessary` tag.[^unnecessary_tag]
 
 Example:
 
-```@diagnostics; codes = ["lowering/unreachable-code"]
+```@diagnostics; codes = ["control/unreachable"]
 function after_return()
     return 1
     x = 2
@@ -1354,7 +1746,7 @@ end
     Such overloading is extremely unlikely in practice, and this possibility is
     accepted as a trade-off for better diagnostics.
 
-#### [Inactive code (`lowering/inactive-code`)](@id diagnostic/reference/lowering/inactive-code)
+#### [Inactive code (`control/inactive`)](@id diagnostic/reference/control/inactive)
 
 **Default severity**: `Hint`
 
@@ -1367,7 +1759,7 @@ the `Unnecessary` tag,[^unnecessary_tag] so editors render it grayed out.
 
 Example (analyzed on a non-Windows machine):
 
-```@diagnostics; codes = ["lowering/inactive-code"]
+```@diagnostics; codes = ["control/inactive"]
 function home_dir()
     @static if Sys.iswindows()
         ENV["USERPROFILE"]
@@ -1377,725 +1769,45 @@ function home_dir()
 end
 ```
 
-Unlike [`lowering/unreachable-code`](@ref diagnostic/reference/lowering/unreachable-code),
+Unlike [`control/unreachable`](@ref diagnostic/reference/control/unreachable),
 this does not indicate a problem: the branch is intentionally inactive here
 and may be active in other environments, so no removal action is offered.
 
-#### [Unsorted import names (`lowering/unsorted-import-names`)](@id diagnostic/reference/lowering/unsorted-import-names)
+#### [Unused label (`control/unused-label`)](@id diagnostic/reference/control/unused-label)
 
-**Default severity**: `Hint`
+**Default severity**: `Information`
 
-Reported when names in `import`, `using`, `export`, or `public` statements are
-not sorted alphabetically. This is a style diagnostic that helps maintain
-consistent ordering of imports and exports.
-
-Expected sort order:
-- Case-sensitive comparison (`A` < `Z` < `a` < `z`)
-- For `as` expressions like `using Foo: bar as baz`, sorted by original name
-  (`bar`), not the alias
-- Relative imports: dots are included in the sort key
-  (`..Base` < `Base` < `Core`)
+Reported when a `@label` is declared but never referenced by any `@goto`
+in the same function body. The label is marked with the `Unnecessary`
+tag.[^unnecessary_tag]
 
 Example:
 
-```@diagnostics; codes = ["lowering/unsorted-import-names"]
-import Foo: c, a, b
+```@diagnostics; codes = ["control/unused-label"]
+function unused_label()
+    @label spare
+    return 1
+end
+```
 
-export bar, @foo
+Because `@goto` cannot cross function boundaries, a `@label` in an outer
+function is also unused even when an inner closure references the same
+name:
+
+```@diagnostics; codes = ["control/unused-label"]
+function outer()
+    @label here
+    inner = () -> @goto here
+    inner()
+end
 ```
 
 !!! tip "Code action available"
-    The "Sort import names" code action automatically fixes the ordering.
-    When the sorted result exceeds 92 characters (
-    [Julia's conventional maximum line length](https://docs.julialang.org/en/v1.14-dev/devdocs/contributing/formatting/#General-Formatting-Guidelines-for-Julia-code-contributions)),
-    the code action wraps to multiple lines with 4-space continuation indent.
+    Use the "Remove unused label" code action to delete the `@label` statement.
 
-### [Top-level diagnostic (`toplevel/*`)](@id diagnostic/reference/toplevel)
-
-Top-level diagnostics are reported by full analysis about how it loads your
-code, at line granularity (see [Code loading](@ref diagnostic/stage/toplevel)).
-
-#### [Top-level error (`toplevel/error`)](@id diagnostic/reference/toplevel/error)
-
-**Default severity**: `Error`
-
-A general wrapper for errors that occur while JETLS loads and evaluates
-top-level code for analysis. This code identifies the phase in which the error
-occurred—top-level code loading—rather than a specific kind of error. The
-diagnostic message describes the underlying error.
-
-Common examples include:
-
-- Package-loading failures caused by missing, uninstantiated, or unresolved
-  dependencies (the most frequent cause)
-- Type definition failures
-- References to undefined names at the top level
-- Code that cannot be lowered or whose macros fail to expand
-- Other errors during module evaluation
-
-Examples:
-
-```@diagnostics; codes = ["toplevel/error"]
-struct ToplevelError
-    x::Unexisting
-end
-```
-
-```@diagnostics; codes = ["toplevel/error"]
-using UnexistingPkg
-```
-
-JETLS stops loading your code as soon as it encounters a top-level error, so
-code after the error is not analyzed, and
-[Inference diagnostic](@ref diagnostic/reference/inference) for method bodies
-will not be available until the error is resolved. Fixing the error may reveal
-another one later in the code.
-
-!!! tip "Check the package environment"
-    A common case is an error indicating that a specific dependency cannot be
-    loaded from the analyzed package's environment. This can happen when the
-    environment has not been instantiated, or when `Project.toml` has changed
-    but `Manifest.toml` has not been resolved. Run `Pkg.instantiate()` for an
-    uninstantiated environment, or `Pkg.resolve()` when the manifest is out of
-    date. Finally, verify that the package can be loaded successfully in a Julia
-    REPL.
-
-#### [Missing concretization (`toplevel/missing-concretization`)](@id diagnostic/reference/toplevel/missing-concretization)
-
-**Default severity**: `Error`
-
-A specialized top-level error reported when JET needs the actual value of a
-top-level binding while loading code for analysis, but the binding was not
-concretized. This often happens when a global binding is used to define a type
-or method and JET cannot determine the binding's concrete value during analysis.
-As with [`toplevel/error`](@ref diagnostic/reference/toplevel/error), JETLS
-does not analyze the statement that needs the value or any code after it.
-This diagnostic is specific to [script analysis](@ref analysis/full/modes/script).
-Package analysis uses the catch-all concretization pattern `:(x_)` and
-evaluates all top-level code.
-
-For example, suppose `scripts/random-type.jl` contains:
-
-```@diagnostics; file = "scripts/random-type.jl", codes = ["toplevel/missing-concretization"]
-RandomType = rand((Bool, Int))
-
-struct Container
-    value::RandomType
-end
-```
-
-JETLS needs the actual value of `RandomType` to analyze the definition of
-`Container`. Adding `const` can fix this diagnostic in some cases. However,
-JETLS can treat the value of a `const` binding as concrete only when its
-right-hand side can be inferred as a single concrete value. In this example,
-JETLS cannot infer a single concrete result for `rand((Bool, Int))`, so use the
-[`full_analysis.concretization_patterns`](@ref config/full_analysis/concretization_patterns)
-configuration to allow JETLS to evaluate the assignment during full analysis.
-
-!!! tip "Code action available"
-    Use the "Create `.JETLSConfig.toml` concretization pattern for
-    `RandomType`" code action. If the configuration file already exists, the
-    action starts with "Add" instead. It creates or updates the configuration
-    with this entry:
-
-    ```toml
-    [[full_analysis.concretization_patterns]]
-    pattern = "RandomType = x_"
-    path = "scripts/random-type.jl"
-    ```
-
-    The generated `path` identifies the source file containing the assignment.
-    This may differ from the file containing the diagnostic when the binding is
-    defined in an included file. Scoping the pattern this way prevents it from
-    affecting unrelated files. Here, `x_` matches any right-hand-side
-    expression. See
-    [`full_analysis.concretization_patterns`](@ref config/full_analysis/concretization_patterns)
-    for details, including how patterns are matched and executed.
-
-!!! note "`UndefVarError` can be caused by missing concretization"
-    `toplevel/missing-concretization` is reported when JET can track a required
-    binding and determine that its concrete value is unavailable. An unevaluated
-    top-level call may instead create or import bindings indirectly, for example
-    through `@eval`. If JET cannot track those effects back to the call, it may
-    only observe that the binding is undefined and report
-    [`toplevel/error`](@ref diagnostic/reference/toplevel/error) with
-    `UndefVarError`.
-
-    For example, suppose `scripts/load-types.jl` contains:
-
-    ```@diagnostics; file = "scripts/load-types.jl", codes = ["toplevel/error"]
-    const type_name = :SomeType
-    load_types() = @eval using SomeModule: $type_name
-    load_types()
-
-    struct Container
-        value::SomeType
-    end
-    ```
-
-    Normal Julia execution calls `load_types()` and imports `SomeType`. During
-    script analysis, however, the call is not evaluated unless selected for
-    concretization. Because the binding would be imported indirectly through
-    `@eval`, JET cannot associate the undefined `SomeType` with the unevaluated
-    call and reports the generic `toplevel/error` instead.
-
-    In this case, manually add the pattern to `.JETLSConfig.toml`:
-
-    ```toml
-    [[full_analysis.concretization_patterns]]
-    pattern = "load_types()"
-    path = "scripts/load-types.jl"
-    ```
-
-#### [Concretization timeout (`toplevel/concretization-timeout`)](@id diagnostic/reference/toplevel/concretization-timeout)
-
-**Default severity**: `Error`
-
-Reported when concretely executing a single top-level statement exceeds the
-configured time limit (10 seconds by default). JETLS stops execution there and,
-as with [`toplevel/error`](@ref diagnostic/reference/toplevel/error), does not
-analyze that statement or any code after it. The diagnostic includes a stack
-trace when available.
-This is distinct from
-[`toplevel/missing-concretization`](@ref diagnostic/reference/toplevel/missing-concretization):
-the code was being executed, rather than a required binding value being
-unavailable.
-
-JETLS executes top-level code when needed to load method or type definitions,
-handle `@eval`, or perform in-place updates of concretized values. Configured
-[concretization patterns](@ref config/full_analysis/concretization_patterns)
-also select code for execution, and package analysis executes all top-level code.
-During script analysis, JETLS interprets the executed code and the functions it
-calls using [JuliaInterpreter.jl](https://github.com/JuliaDebug/JuliaInterpreter.jl),
-so even code that finishes quickly when run normally can exceed the limit.
-
-For example, suppose `scripts/word-lookup.jl` contains:
-
-```julia
-using Downloads
-
-const WORDS_URL =
-    "https://raw.githubusercontent.com/dwyl/english-words/master/words_alpha.txt"
-
-let # JET stopped the concrete execution of this top-level statement after 10.0 seconds (`concretization_timeout`).
-    # [...]
-    # Stacktrace:
-    #   [...]
-    #  [18] readlines(filename::String)
-    #    @ Base io.jl:727
-    # (JETLS toplevel/concretization-timeout)
-    path = Downloads.download(WORDS_URL; timeout=5.0)
-    words = Set(readlines(path))
-    global is_known_word(word::AbstractString) = word in words
-end
-```
-
-`is_known_word` captures the local `words`, so JETLS must execute the whole
-`let` block to load the definition. The download completes within the limit,
-but the stack trace shows that the time went into `readlines`: the word list
-has hundreds of thousands of lines, and reading them in the interpreter takes
-longer than 10 seconds.
-
-To run the calls in this block natively, add a
-[`full_analysis.concretization_patterns`](@ref config/full_analysis/concretization_patterns)
-entry matching the `let` block to `.JETLSConfig.toml` in the workspace root:
-
-```toml
-[[full_analysis.concretization_patterns]]
-pattern = """
-let
-    path = Downloads.download(WORDS_URL; timeout=timeout_)
-    body__
-end
-"""
-path = "scripts/word-lookup.jl"
-```
-
-`timeout_` matches any timeout value and `body__` matches the remaining
-statements, so the pattern keeps matching when those change. With this entry,
-JETLS executes the entire `let` block, including the download, and cannot
-interrupt its calls. Keep network operations bounded in the program itself, as
-the `timeout` keyword does here. Package source analysis already runs calls
-natively and needs no such pattern.
-
-If the code is slow even when run natively, raise
-[`full_analysis.concretization_timeout`](@ref config/full_analysis/concretization_timeout).
-See its configuration reference for timing rules and limitations; disabling it
-with `"inf"` risks hanging analysis indefinitely.
-
-If the code does not terminate, for example a loop that defines methods with
-`@eval` on every iteration, move the definitions out of the loop so that JETLS
-analyzes the loop instead of executing it.
-
-#### [Method overwrite (`toplevel/method-overwrite`)](@id diagnostic/reference/toplevel/method-overwrite)
+#### [Non-boolean condition (`control/non-bool-cond`)](@id diagnostic/reference/control/non-bool-cond)
 
 **Default severity**: `Warning`
-
-Reported when a method with the same signature is defined multiple times within
-a package. This typically indicates an unintentional redefinition that
-overwrites the previous method.
-
-Example:
-
-```@diagnostics; codes = ["toplevel/method-overwrite"]
-function duplicate(x::Int)
-    return x + 1
-end
-
-function duplicate(x::Int, y::Int=2)
-    return x + y
-end
-```
-
-The diagnostic includes a link to the original definition location via
-`relatedInformation`, making it easy to navigate to the first definition.
-
-#### [Abstract field type (`toplevel/abstract-field`)](@id diagnostic/reference/toplevel/abstract-field)
-
-**Default severity**: `Hint`
-
-Reported when a struct field has an abstract type, which can cause performance
-issues due to type instability. Storing values in abstractly-typed fields
-often prevents the compiler from generating optimized code.
-Since abstract fields are often intentional, this diagnostic is reported as a
-hint by default; raise its severity with
-[pattern-based configuration](@ref config/diagnostic/patterns) to make it more
-prominent.
-
-Example:
-
-```@diagnostics; codes = ["toplevel/abstract-field"]
-struct MyStruct
-    xs::Vector{Integer}
-end
-
-struct AnotherStruct
-    data::AbstractVector{Int}
-end
-```
-
-To fix this, use concrete types or parameterize your struct:
-
-```@diagnostics; absent_codes = ["toplevel/abstract-field"]
-struct MyStruct
-    xs::Vector{Int}  # Concrete element type
-end
-
-struct AnotherStruct{T<:AbstractVector{Int}}
-    data::T  # Parameterized field allows concrete types
-end
-```
-
-!!! tip
-    If you intentionally use abstract field types (e.g., in cases where data
-    types are inherently only known at compile time[^nospecialize_tip]),
-    you can suppress this diagnostic using [pattern-based configuration](@ref config/diagnostic/patterns):
-    ```toml
-    [[diagnostic.patterns]]
-    pattern = "`MyStruct` has abstract field `.*`"
-    match_by = "message"
-    match_type = "regex"
-    severity = "off"
-    ```
-    Note that diagnostic messages may change in any JETLS release, so this
-    pattern may need updating after upgrading JETLS.
-
-[^nospecialize_tip]: For such cases, you can add `@nospecialize` to the use-site methods to allow them to handle abstract data types while avoiding excessive compilation.
-
-#### [Unsupported feature (`toplevel/unsupported-feature`)](@id diagnostic/reference/toplevel/unsupported-feature)
-
-**Default severity**: `Warning`
-
-Reported when JETLS loads code that uses a feature it does not support. JETLS
-continues the analysis with an approximation of the code, so diagnostics for
-the affected code may not match its actual behavior.
-
-Currently, this is reported for `include` calls with a `mapexpr` function:
-JETLS analyzes the included file without applying the function.
-
-Example:
-
-```@diagnostics-setup; workspace = "unsupported-feature", file = "generated.jl"
-generated() = nothing
-```
-
-```@diagnostics; workspace = "unsupported-feature", file = "main.jl", codes = ["toplevel/unsupported-feature"]
-rewrite(@nospecialize ex) = identity.(Ref{Any}(ex))
-include(rewrite, "generated.jl")
-```
-
-#### [Analysis skipped (`toplevel/analysis-skipped`)](@id diagnostic/reference/toplevel/analysis-skipped)
-
-**Default severity**: `Warning` or `Information`
-
-Reported when full analysis skips a file, either at the top of the file or at
-the `include` call that would load it. The severity depends on why the file is
-skipped:
-
-- **`Warning`**: At the top of package extension files (under a package's
-  `ext` directory), since full analysis of extensions is not supported yet.
-  This causes [`jetls check`](@ref cli-check) to fail by default when such
-  files are passed to it.
-- **`Information`**: At the top of a file under a package's `src` or `test`
-  directory that no `include` from the entry file of its analysis unit
-  (`src/<name>.jl` or `test/runtests.jl`) reaches. The message names the entry
-  file. Such a file is often no longer used. JETLS reports this once an
-  analysis of the unit completes without a
-  [top-level error](@ref diagnostic/reference/toplevel/error), since an
-  analysis that stops early may not reach every file the unit `include`s.
-- **`Information`**: For files skipped because of
-  [`analysis_overrides`](@ref init-options/analysis_overrides):
-  - At the top of an excluded file. The message names the matched pattern.
-  - At the top of a file of a package or its tests whose entry file
-    (`src/<name>.jl` or `test/runtests.jl`) is excluded, since its analysis
-    unit cannot be loaded without the entry file. The message names the entry
-    file.
-  - At an `include` call of an excluded file whose override sets
-    `on_include = "skip"`. Full analysis continues with the rest of the
-    analysis unit without loading the file, so code after the `include` that
-    depends on its definitions may get false diagnostics such as
-    [`lowering/undef-global-var`](@ref diagnostic/reference/lowering/undef-global-var)
-    and [`inference/undef-global-var`](@ref diagnostic/reference/inference/undef-global-var).
-    The diagnostic links to the excluded file as related information.
-
-Skipped files receive no code-loading or inference diagnostics, apart from
-this one. They also have no lowering diagnostics that require their module
-context, such as
-[`lowering/undef-global-var`](@ref diagnostic/reference/lowering/undef-global-var)
-and [`lowering/unused-import`](@ref diagnostic/reference/lowering/unused-import)
-(see [Files without full analysis](@ref analysis/live/fallback)).
-
-!!! warning
-    The reports for `analysis_overrides` exist to make its effect visible.
-    Like `analysis_overrides` itself, which is provided as a temporary
-    workaround, they are experimental and may be removed or changed at any
-    time.
-
-Example (`ext/MyPkgSomeDepExt.jl`):
-
-```@diagnostics-setup; workspace = "MyPkg", file = "Project.toml"
-name = "MyPkg"
-uuid = "5f3c8a2e-7b1d-4e6a-9c0f-2d8b4a6e1c37"
-```
-
-```@diagnostics-setup; workspace = "MyPkg", file = "src/MyPkg.jl"
-module MyPkg end
-```
-
-```@diagnostics; workspace = "MyPkg", file = "ext/MyPkgSomeDepExt.jl", codes = ["toplevel/analysis-skipped"]
-module MyPkgSomeDepExt
-
-using MyPkg, SomeDep
-
-end
-```
-
-Example (`test/runtests.jl`, where each test file runs its own test set and
-the later tests do not depend on `test/test_expensive.jl`), with the following
-`.JETLSConfig.toml`:
-
-```@diagnostics-file; workspace = "MyPkg", file = ".JETLSConfig.toml"
-[[initialization_options.analysis_overrides]]
-path = "test/test_expensive.jl"
-on_include = "skip"
-```
-
-```@diagnostics-setup; workspace = "MyPkg", file = "test/test_basics.jl"
-@test true
-```
-
-```@diagnostics-setup; workspace = "MyPkg", file = "test/test_expensive.jl"
-@test true
-```
-
-```@diagnostics-setup; workspace = "MyPkg", file = "test/test_utilities.jl"
-@test true
-```
-
-```@diagnostics; workspace = "MyPkg", file = "test/runtests.jl", codes = ["toplevel/analysis-skipped"]
-using Test
-
-@testset "MyPkg.jl" begin
-    @testset "basics" include("test_basics.jl")
-    @testset "expensive" include("test_expensive.jl")
-    @testset "utilities" include("test_utilities.jl")
-end
-```
-
-#### [Analysis stopped (`toplevel/analysis-stopped`)](@id diagnostic/reference/toplevel/analysis-stopped)
-
-**Default severity**: `Warning`
-
-Reported at an `include` call when full analysis reaches a file excluded by
-[`analysis_overrides`](@ref init-options/analysis_overrides) with
-`on_include = "stop"` (the default). Full analysis stops the whole analysis
-unit before loading the file, rather than skipping the include and continuing
-with missing definitions. The diagnostic links to the excluded file as related
-information.
-
-Code after that point and method bodies are not analyzed. Diagnostics from
-top-level code before it are kept, and other analysis units are unaffected.
-Hiding this warning does not resume analysis; set `on_include = "skip"` for
-the override to continue the analysis instead (see
-[`toplevel/analysis-skipped`](@ref diagnostic/reference/toplevel/analysis-skipped)).
-Since its default severity is `Warning`, it causes
-[`jetls check`](@ref cli-check) to fail by default.
-
-!!! warning
-    This diagnostic exists to make the effect of
-    [`analysis_overrides`](@ref init-options/analysis_overrides) visible.
-    Like `analysis_overrides` itself, which is provided as a temporary
-    workaround, it is experimental and may be removed or changed at any time.
-
-Example (`main.jl`), with the following `.JETLSConfig.toml`:
-
-```@diagnostics-file; workspace = "analysis-stopped", file = ".JETLSConfig.toml"
-[[initialization_options.analysis_overrides]]
-path = "generated.jl"
-```
-
-```@diagnostics; workspace = "analysis-stopped", file = "main.jl", codes = ["toplevel/analysis-stopped"]
-include("generated.jl")
-```
-
-### [Inference diagnostic (`inference/*`)](@id diagnostic/reference/inference)
-
-Inference diagnostics come from JET.jl's type inference during full analysis.
-On Julia 1.14 and later, they cover the code they report, apart from most code
-within macro calls, and otherwise the whole line (see
-[Type inference](@ref diagnostic/stage/inference)).
-
-Each corresponds to a concrete Julia runtime error that JET detects statically,
-before the code runs:
-
-- [`inference/undef-global-var`](@ref diagnostic/reference/inference/undef-global-var) → `UndefVarError`
-- [`inference/field-error`](@ref diagnostic/reference/inference/field-error) → `FieldError`
-- [`inference/bounds-error`](@ref diagnostic/reference/inference/bounds-error) → `BoundsError`
-- [`inference/method-error`](@ref diagnostic/reference/inference/method-error) → `MethodError` (no matching method, or an unsupported keyword argument)
-- [`inference/undef-keyword`](@ref diagnostic/reference/inference/undef-keyword) → `UndefKeywordError`
-- [`inference/type-error/*`](@ref diagnostic/reference/inference/type-error) → `TypeError` (failing type assertion, non-boolean condition, keyword-value type mismatch, or invalid `invoke` call)
-
-In addition, [`inference/failing-test`](@ref diagnostic/reference/inference/failing-test)
-reports a `@test` or `@test_throws` that always fails.
-
-#### [Undefined global variable (`inference/undef-global-var`)](@id diagnostic/reference/inference/undef-global-var)
-
-**Default severity**: `Warning`
-
-References to undefined global variables, detected through full analysis. This
-diagnostic can detect comprehensive cases including qualified references
-(e.g., `Base.undefvar`). Position information is reported on a line basis.
-
-Example:
-
-```@diagnostics; codes = ["inference/undef-global-var"]
-function undef_global_var(x)
-    Base.Math.sinkernel(x)
-end
-```
-
-For faster feedback while editing, see
-[`lowering/undef-global-var`](@ref diagnostic/reference/lowering/undef-global-var)
-(source: `JETLS/live`), which reports a subset of undefined variable cases with
-accurate position information.
-
-To avoid reporting the same problem twice, this diagnostic is not reported for
-an undefined variable that `lowering/undef-global-var` reports in the same file
-when full analysis completes. It is still reported when, under
-[pattern-based configuration](@ref config/diagnostic/patterns),
-`lowering/undef-global-var` is turned off or has a lower severity than this
-diagnostic.
-
-#### [Field error (`inference/field-error`)](@id diagnostic/reference/inference/field-error)
-
-**Default severity**: `Warning`
-
-Access to non-existent struct fields. This diagnostic is reported when code
-attempts to access a field that doesn't exist on a struct type.
-
-Example:
-
-```@diagnostics; codes = ["inference/field-error"]
-struct MyStruct
-    property::Int
-end
-function field_error()
-    x = MyStruct(42)
-    return x.propert
-end
-```
-
-#### [Bounds error (`inference/bounds-error`)](@id diagnostic/reference/inference/bounds-error)
-
-**Default severity**: `Warning`
-
-Out-of-bounds field access by index. This diagnostic is reported when code
-attempts to access a struct field using an integer index that is out of bounds,
-such as `getfield(x, i)` or tuple indexing `tpl[i]`.
-
-!!! note
-    This diagnostic is not reported for arrays, since the compiler doesn't
-    track array shape information.
-
-Example:
-
-```@diagnostics; codes = ["inference/bounds-error"]
-function bounds_error(tpl::Tuple{Int})
-    return tpl[2]
-end
-```
-
-#### [Method error (`inference/method-error`)](@id diagnostic/reference/inference/method-error)
-
-**Default severity:** `Warning`
-
-Function calls where no unique matching method can be found for the inferred
-argument types. This diagnostic detects potential `MethodError`s that would
-occur at runtime.
-
-When no method matches, the diagnostic explains that the function exists but
-has no method for the inferred combination of argument types. It also includes
-up to three closest candidates:
-
-```@diagnostics; codes = ["inference/method-error"]
-sin('4')
-```
-
-When multiple union-split signatures fail to find matches, the diagnostic will
-report all failed signatures:
-
-```@diagnostics; codes = ["inference/method-error"]
-only_int(x::Int) = 2x
-
-function union_split_method_error(x::Union{Int,String})
-    return only_int(x)
-end
-```
-
-Passing a keyword argument that the called method does not accept, which
-raises a `MethodError` at runtime, is also reported under this code:
-
-```@diagnostics; codes = ["inference/method-error"]
-kwfunc(; kw1=nothing, kw2=nothing) = (kw1, kw2)
-
-kwfunc(; kw3=42)
-```
-
-Ambiguous calls are identified separately and include the conflicting methods
-and, when available, a possible disambiguating signature:
-
-```@diagnostics; codes = ["inference/method-error"]
-ambiguous(x, y::Int) = x + y
-ambiguous(x::Int, y) = x - y
-
-ambiguous(1, 2)
-```
-
-Within a union-split call, ambiguous branches are reported separately from
-branches where no method matches.
-
-Calls with `invoke` are reported when no unique method is found for the
-signature that they specify, since `invoke` looks up the method for that
-signature instead of the argument types:
-
-```@diagnostics; codes = ["inference/method-error"]
-double(x::Int) = 2x
-
-invoke_double(x::Int) = invoke(double, Tuple{Integer}, x)
-```
-
-#### [Undefined keyword (`inference/undef-keyword`)](@id diagnostic/reference/inference/undef-keyword)
-
-**Default severity:** `Warning`
-
-Calls that omit a required keyword argument (a keyword declared without a
-default value). Julia raises an `UndefKeywordError` at runtime in this case.
-
-Examples:
-
-```@diagnostics; codes = ["inference/undef-keyword"]
-required_keyword(pos; key) = (pos, key)
-
-required_keyword(42)
-```
-
-To avoid false positives, this is only reported when the keyword is
-statically known to be missing on every path; calls that forward keywords
-dynamically (e.g. `f(; kwargs...)`) are not flagged.
-
-#### [Type error (`inference/type-error`)](@id diagnostic/reference/inference/type-error)
-
-All `inference/type-error/*` codes report a `TypeError` raised at runtime. They
-share the `inference/type-error/` prefix, so a configuration pattern like
-`inference/type-error/.*` adjusts the whole group at once.
-
-##### [Keyword argument type error (`inference/type-error/keyword`)](@id diagnostic/reference/inference/type-error/keyword)
-
-**Default severity:** `Warning`
-
-Keyword arguments passed with a value whose type does not match the keyword's
-declared type. Julia inserts a type assertion in the keyword sorter and raises
-a `TypeError` at runtime in this case.
-
-Examples:
-
-```@diagnostics; codes = ["inference/type-error/keyword"]
-typed_keyword(; key::Int=0) = key
-
-typed_keyword(; key=1.0)
-```
-
-To avoid false positives, this is only reported when the value type can never
-match the declared type; calls where the value may match for some runtime
-values are not flagged.
-
-##### [`invoke` type error (`inference/type-error/invoke`)](@id diagnostic/reference/inference/type-error/invoke)
-
-**Default severity:** `Warning`
-
-Calls with `invoke` whose signature argument is not a tuple type, or whose
-arguments do not match that signature. Julia checks these before looking up
-the method and raises a `TypeError` at runtime.
-
-Examples:
-
-```@diagnostics; codes = ["inference/type-error/invoke"]
-invoke_sin1(x::Float64) = invoke(sin, Float64, x)
-
-invoke_sin2(x::Float64) = invoke(sin, Tuple{Int}, x)
-```
-
-This is only reported when inference can prove that the call fails, e.g. not
-when an argument may match the signature for some runtime values. When the
-signature is valid but no unique method is found for it, the call is reported
-as [`inference/method-error`](@ref diagnostic/reference/inference/method-error)
-instead.
-
-##### [Type assertion error (`inference/type-error/type-assert`)](@id diagnostic/reference/inference/type-error/type-assert)
-
-**Default severity:** `Warning`
-
-Type assertions that are guaranteed to fail. Julia raises a `TypeError` at
-runtime when a value does not satisfy a type assertion like `x::T`.
-
-Example:
-
-```@diagnostics; codes = ["inference/type-error/type-assert"]
-let x = rand()
-    o = x::Int
-    o
-end
-```
-
-This diagnostic is reported when inference can prove that the asserted value's
-inferred type has no overlap with the asserted type. Type assertions that may
-succeed for some runtime values are not reported. Type assertions to
-`Union{}`, such as `getfield(x, name)::Union{}`, are not reported either, since
-they are a way to tell inference that a code path does not return.
-
-##### [Non-boolean condition (`inference/type-error/non-bool-cond`)](@id diagnostic/reference/inference/type-error/non-bool-cond)
-
-**Default severity:** `Warning`
 
 Non-boolean values used in boolean context, such as `if` or `while` conditions.
 Julia requires conditions to be strictly `Bool`; using other types will raise a
@@ -2103,7 +1815,7 @@ Julia requires conditions to be strictly `Bool`; using other types will raise a
 
 Examples:
 
-```@diagnostics; codes = ["inference/type-error/non-bool-cond"]
+```@diagnostics; codes = ["control/non-bool-cond"]
 function non_boolean_example()
     x = 1
     if x
@@ -2114,7 +1826,7 @@ end
 
 When union-split types include non-boolean branches:
 
-```@diagnostics; codes = ["inference/type-error/non-bool-cond"]
+```@diagnostics; codes = ["control/non-bool-cond"]
 function is_enabled(flags::Dict{String,Bool}, name::String)
     if get(flags, name, nothing)
         return true
@@ -2137,7 +1849,7 @@ end
     `missing` returned by functions defined outside Base, even for untyped
     arguments:
 
-    ```@diagnostics; codes = ["inference/type-error/non-bool-cond"]
+    ```@diagnostics; codes = ["control/non-bool-cond"]
     parse_flag(s::String) = s == "yes" ? true : s == "no" ? false : missing
 
     function use_flag(s)
@@ -2152,7 +1864,7 @@ end
     Base is not reported when the argument types of the call do not involve
     `Missing`, e.g. `all(parse_flag, strs)` or `all(r -> r.flag, rows)`:
 
-    ```@diagnostics; absent_codes = ["inference/type-error/non-bool-cond"]
+    ```@diagnostics; absent_codes = ["control/non-bool-cond"]
     parse_flag(s::String) = s == "yes" ? true : s == "no" ? false : missing
 
     function use_flags(strs::Vector{String})
@@ -2166,25 +1878,433 @@ end
     Such a result is treated as `Any` from then on, so other uses of it, e.g. passing
     it to a function that accepts neither `Bool` nor `Missing`, are not checked either.
 
-###### [Legacy diagnostic code (`inference/non-boolean-cond`)](@id diagnostic/reference/inference/non-boolean-cond)
+### [Call diagnostic (`call/*`)](@id diagnostic/reference/call)
 
-`inference/non-boolean-cond` is a deprecated code alias for
-`inference/type-error/non-bool-cond`. It is kept for existing documentation
-links and diagnostic pattern configurations for now, but this compatibility
-support may be removed in a future release. A diagnostic pattern that matches
-it literally is reported as
-[`config/deprecated-value`](@ref diagnostic/reference/config/deprecated-value).
+Call diagnostics report function calls that would fail at runtime with a
+`MethodError`, an `UndefKeywordError`, or a `TypeError`, found by
+[type inference](@ref diagnostic/stage/inference).
 
-#### [Failing test (`inference/failing-test`)](@id diagnostic/reference/inference/failing-test)
+#### [No matching method (`call/no-method`)](@id diagnostic/reference/call/no-method)
 
-**Default severity:** `Warning`
+**Default severity**: `Warning`
+
+Function calls where no method matches the inferred argument types. Julia
+raises a `MethodError` at runtime in this case.
+
+The diagnostic explains that the function exists but has no method for the
+inferred combination of argument types. It also includes up to three closest
+candidates:
+
+```@diagnostics; codes = ["call/no-method"]
+sin('4')
+```
+
+When multiple union-split signatures fail to find matches, the diagnostic will
+report all failed signatures:
+
+```@diagnostics; codes = ["call/no-method"]
+only_int(x::Int) = 2x
+
+function union_split_method_error(x::Union{Int,String})
+    return only_int(x)
+end
+```
+
+Calls with `invoke` are reported when no method is found for the signature that
+they specify, since `invoke` looks up the method for that signature instead of
+the argument types:
+
+```@diagnostics; codes = ["call/no-method"]
+double(x::Int) = 2x
+
+invoke_double(x::Int) = invoke(double, Tuple{Integer}, x)
+```
+
+#### [Ambiguous method (`call/ambiguous-method`)](@id diagnostic/reference/call/ambiguous-method)
+
+**Default severity**: `Warning`
+
+Function calls that several methods match without any of them being the most
+specific. Julia raises a `MethodError` at runtime in this case. The diagnostic
+includes the conflicting methods and, when available, a possible
+disambiguating signature:
+
+```@diagnostics; codes = ["call/ambiguous-method"]
+ambiguous(x, y::Int) = x + y
+ambiguous(x::Int, y) = x - y
+
+ambiguous(1, 2)
+```
+
+Within a union-split call, ambiguous branches are reported under this code,
+separately from the branches where no method matches, which are reported as
+[`call/no-method`](@ref diagnostic/reference/call/no-method).
+
+#### [Invalid `invoke` call (`call/invalid-invoke`)](@id diagnostic/reference/call/invalid-invoke)
+
+**Default severity**: `Warning`
+
+Calls with `invoke` whose signature argument is not a tuple type, or whose
+arguments do not match that signature. Julia checks these before looking up
+the method and raises a `TypeError` at runtime.
+
+Examples:
+
+```@diagnostics; codes = ["call/invalid-invoke"]
+invoke_sin1(x::Float64) = invoke(sin, Float64, x)
+
+invoke_sin2(x::Float64) = invoke(sin, Tuple{Int}, x)
+```
+
+This is only reported when inference can prove that the call fails, e.g. not
+when an argument may match the signature for some runtime values. When the
+signature is valid but no unique method is found for it, the call is reported
+as [`call/no-method`](@ref diagnostic/reference/call/no-method) or
+[`call/ambiguous-method`](@ref diagnostic/reference/call/ambiguous-method) instead.
+
+#### [Missing keyword argument (`call/keyword/missing`)](@id diagnostic/reference/call/keyword/missing)
+
+**Default severity**: `Warning`
+
+Calls that omit a required keyword argument (a keyword declared without a
+default value). Julia raises an `UndefKeywordError` at runtime in this case.
+
+Examples:
+
+```@diagnostics; codes = ["call/keyword/missing"]
+required_keyword(pos; key) = (pos, key)
+
+required_keyword(42)
+```
+
+To avoid false positives, this is only reported when the keyword is
+statically known to be missing on every path; calls that forward keywords
+dynamically (e.g. `f(; kwargs...)`) are not flagged.
+
+#### [Unsupported keyword argument (`call/keyword/unsupported`)](@id diagnostic/reference/call/keyword/unsupported)
+
+**Default severity**: `Warning`
+
+Calls that pass a keyword argument that the called method does not accept.
+Julia raises a `MethodError` at runtime in this case.
+
+```@diagnostics; codes = ["call/keyword/unsupported"]
+kwfunc(; kw1=nothing, kw2=nothing) = (kw1, kw2)
+
+kwfunc(; kw3=42)
+```
+
+#### [Keyword argument type mismatch (`call/keyword/type-mismatch`)](@id diagnostic/reference/call/keyword/type-mismatch)
+
+**Default severity**: `Warning`
+
+Keyword arguments passed with a value whose type does not match the keyword's
+declared type. Julia inserts a type assertion in the keyword sorter and raises
+a `TypeError` at runtime in this case.
+
+Examples:
+
+```@diagnostics; codes = ["call/keyword/type-mismatch"]
+typed_keyword(; key::Int=0) = key
+
+typed_keyword(; key=1.0)
+```
+
+To avoid false positives, this is only reported when the value type can never
+match the declared type; calls where the value may match for some runtime
+values are not flagged.
+
+### [Type assertion diagnostic (`type-assertion/*`)](@id diagnostic/reference/type-assertion)
+
+Type assertion diagnostics report type assertions that would fail at runtime,
+found by [type inference](@ref diagnostic/stage/inference).
+
+#### [Type assertion failure (`type-assertion/failure`)](@id diagnostic/reference/type-assertion/failure)
+
+**Default severity**: `Warning`
+
+Type assertions that are guaranteed to fail. Julia raises a `TypeError` at
+runtime when a value does not satisfy a type assertion like `x::T`.
+
+Example:
+
+```@diagnostics; codes = ["type-assertion/failure"]
+let x = rand()
+    o = x::Int
+    o
+end
+```
+
+This diagnostic is reported when inference can prove that the asserted value's
+inferred type has no overlap with the asserted type. Type assertions that may
+succeed for some runtime values are not reported. Type assertions to
+`Union{}`, such as `getfield(x, name)::Union{}`, are not reported either, since
+they are a way to tell inference that a code path does not return.
+
+### [Field diagnostic (`field/*`)](@id diagnostic/reference/field)
+
+Field diagnostics report field accesses that would fail at runtime with a
+`FieldError`, found by [type inference](@ref diagnostic/stage/inference).
+
+#### [Missing field read (`field/read/missing`)](@id diagnostic/reference/field/read/missing)
+
+**Default severity**: `Warning`
+
+Access to non-existent struct fields. This diagnostic is reported when code
+attempts to access a field that doesn't exist on a struct type.
+
+Example:
+
+```@diagnostics; codes = ["field/read/missing"]
+struct MyStruct
+    property::Int
+end
+function field_error()
+    x = MyStruct(42)
+    return x.propert
+end
+```
+
+### [Index diagnostic (`index/*`)](@id diagnostic/reference/index)
+
+Index diagnostics report indexing that would fail at runtime with a
+`BoundsError`, found by [type inference](@ref diagnostic/stage/inference).
+
+#### [Out-of-bounds read (`index/read/bounds`)](@id diagnostic/reference/index/read/bounds)
+
+**Default severity**: `Warning`
+
+Out-of-bounds field access by index. This diagnostic is reported when code
+attempts to access a struct field using an integer index that is out of bounds,
+such as `getfield(x, i)` or tuple indexing `tpl[i]`.
+
+!!! note
+    This diagnostic is not reported for arrays, since the compiler doesn't
+    track array shape information.
+
+Example:
+
+```@diagnostics; codes = ["index/read/bounds"]
+function bounds_error(tpl::Tuple{Int})
+    return tpl[2]
+end
+```
+
+### [Deprecation diagnostic (`deprecation/*`)](@id diagnostic/reference/deprecation)
+
+Deprecation diagnostics report uses of deprecated bindings and methods.
+[Lowering](@ref diagnostic/stage/lowering) reports them as you edit, and
+[type inference](@ref diagnostic/stage/inference) reports
+[`deprecation/method`](@ref diagnostic/reference/deprecation/method) as well.
+
+#### [Deprecated binding (`deprecation/binding`)](@id diagnostic/reference/deprecation/binding)
+
+**Default severity**: `Information`
+
+Reported when code accesses a global binding deprecated with
+`@deprecate_binding` or `Base.deprecate`, either by name or as
+`Module.name`. The message includes the replacement suggested by
+`@deprecate_binding`.
+
+Example, with a dependency `Shapes` that deprecates `Point` in favor of
+`Point2D`:
+
+> `Shapes/src/Shapes.jl`
+```@diagnostics-file; workspace = "deprecated-binding", file = "Shapes/src/Shapes.jl"
+module Shapes
+
+export Point2D
+
+struct Point2D
+    x::Float64
+    y::Float64
+end
+
+@deprecate_binding Point Point2D
+
+end
+```
+
+```@diagnostics-setup; workspace = "deprecated-binding", file = "Shapes/Project.toml"
+name = "Shapes"
+uuid = "8d6c1f4e-3a2b-4c5d-9e7f-1a2b3c4d5e6f"
+```
+
+```@diagnostics-setup; workspace = "deprecated-binding", file = "Project.toml"
+[deps]
+Shapes = "8d6c1f4e-3a2b-4c5d-9e7f-1a2b3c4d5e6f"
+
+[sources]
+Shapes = {path = "Shapes"}
+```
+
+> `main.jl`
+```@diagnostics; workspace = "deprecated-binding", file = "main.jl", codes = ["deprecation/binding"]
+using Shapes
+
+compute(p::Point) = sin(p.x)^2+cos(p.x)^2, sin(p.y)^2+cos(p.y)^2
+@show compute(Point(rand(), rand()))
+```
+
+As with the warning Julia prints for deprecated bindings, a deprecated binding
+imported explicitly, as with `using Module: name`, is reported at the import
+rather than at its uses:
+
+> `explicit-import.jl`
+```@diagnostics; workspace = "deprecated-binding", file = "explicit-import.jl", codes = ["deprecation/binding"]
+using Shapes: Point
+
+compute(p::Point) = sin(p.x)^2+cos(p.x)^2, sin(p.y)^2+cos(p.y)^2
+@show compute(Point(rand(), rand()))
+```
+
+Functions deprecated with `@deprecate` are reported as
+[`deprecation/method`](@ref diagnostic/reference/deprecation/method)
+instead, since `@deprecate` deprecates their methods rather than their
+bindings.
+
+#### [Deprecated method (`deprecation/method`)](@id diagnostic/reference/deprecation/method)
+
+**Default severity**: `Information`
+
+Uses of methods deprecated with `@deprecate`. The message is the deprecation
+warning that Julia prints when the method is called, which includes the
+suggested replacement.
+
+[Lowering](@ref diagnostic/stage/lowering) reports uses of a function whose
+methods are all deprecated, either by name or as `Module.name`, as you edit
+(source: `JETLS/live`). Example, with a dependency `Geometry` that deprecates
+`distance` in favor of `euclidean`:
+
+> `Geometry/src/Geometry.jl`
+```@diagnostics-file; workspace = "deprecated-function", file = "Geometry/src/Geometry.jl"
+module Geometry
+
+export euclidean
+
+euclidean(p, q) = sqrt(sum(abs2, p .- q))
+
+@deprecate distance(p, q) euclidean(p, q)
+
+end
+```
+
+```@diagnostics-setup; workspace = "deprecated-function", file = "Geometry/Project.toml"
+name = "Geometry"
+uuid = "917b6c12-8dd0-4f9d-99be-7ad30043c932"
+```
+
+```@diagnostics-setup; workspace = "deprecated-function", file = "Project.toml"
+[deps]
+Geometry = "917b6c12-8dd0-4f9d-99be-7ad30043c932"
+
+[sources]
+Geometry = {path = "Geometry"}
+```
+
+> `main.jl`
+```@diagnostics; workspace = "deprecated-function", file = "main.jl", codes = ["deprecation/method"]
+using Geometry
+
+nearest(p, points) = argmin(q -> distance(p, q), points)
+```
+
+Unlike deprecated bindings, a deprecated function imported explicitly, as with
+`using Geometry: distance`, is reported at its uses rather than at the import,
+since Julia warns when a deprecated method is called.
+
+[Type inference](@ref diagnostic/stage/inference) reports calls to methods
+deprecated with `@deprecate` when you save (source: `JETLS/save`). This covers
+functions with only some of their methods deprecated, such as `one`, of which
+Base deprecates `one(::CartesianIndex)`, since the inferred types of the
+arguments tell which methods a call reaches:
+
+```@diagnostics; codes = ["deprecation/method"]
+unit(i::CartesianIndex) = one(i)
+```
+
+When an argument has a `Union` of a few types, JETLS considers each of the types
+separately, and reports the call if it matches only deprecated methods for any
+of them. For example, the following call is reported because it calls the
+deprecated `one(::CartesianIndex)` when `x` is a `CartesianIndex`, even though
+it calls a method that is not deprecated when `x` is an `Int`:
+
+```@diagnostics; codes = ["deprecation/method"]
+unit(x::Union{CartesianIndex,Int}) = one(x)
+```
+
+On the other hand, a call whose abstract argument types also match methods that
+are not deprecated is not reported, since which of them the call reaches depends
+on the runtime types of its arguments:
+
+```@diagnostics; absent_codes = ["deprecation/method"]
+abstract type Shape end
+struct Circle <: Shape end
+struct Square <: Shape end
+area(::Circle) = 1.0
+area_of_square(::Square) = 1.0
+@deprecate area(s::Square) area_of_square(s)
+
+total_area(s::Shape) = area(s)
+```
+
+Such a call is still reported where JETLS analyzes it with arguments that only
+the deprecated method accepts, e.g. in `total_area` called with a `Square`.
+
+Type inference does not report the calls that lowering reports, so it reports
+a call to a function whose methods are all deprecated only where the function
+is not written as a global name, e.g. where a function returned by another
+call is called.
+
+### [Test diagnostic (`test/*`)](@id diagnostic/reference/test)
+
+Test diagnostics report failing tests.
+[`test/failure`](@ref diagnostic/reference/test/failure) reports the failures
+of manually running tests via the [TestRunner integration](@ref testrunner)
+(see [Test execution](@ref diagnostic/stage/test-execution)), and
+[`test/always-failing`](@ref diagnostic/reference/test/always-failing) reports
+the tests that [type inference](@ref diagnostic/stage/inference) finds to fail
+whenever they run, without running them.
+
+#### [Test failure (`test/failure`)](@id diagnostic/reference/test/failure)
+
+**Default severity**: `Error`
+
+Test failures that [TestRunner integration](@ref testrunner) reports when it
+runs individual `@testset` blocks or `@test` cases.
+
+Example of running the `@testset`:
+
+```@diagnostics; file = "test/runtests.jl", codes = ["test/failure"]
+using Test
+
+function parse_version(s::AbstractString)
+    major, minor = split(s, '.')
+    return (parse(Int, major), parse(Int, minor))
+end
+
+@testset "parse_version" begin
+    @test parse_version("1.12") == (1, 12)
+    @test parse_version("1.12.0") == (1, 12, 0)
+    @test parse_version("v1.12") == (1, 12)
+end
+```
+
+!!! note
+    Diagnostics from `@test` cases automatically disappear after 10 seconds,
+    while `@testset` diagnostics persist until you run the testset again,
+    restructure testsets, or clear them manually.
+
+#### [Always failing test (`test/always-failing`)](@id diagnostic/reference/test/always-failing)
+
+**Default severity**: `Warning`
 
 `@test`s whose expression is inferred to always evaluate to `false` or to a
 non-boolean value. Test.jl records such a test as a failure whenever it runs.
 
 Examples:
 
-```@diagnostics; codes = ["inference/failing-test"]
+```@diagnostics; codes = ["test/always-failing"]
 using Test
 
 @testset "example" begin
@@ -2201,7 +2321,7 @@ end
 `@test_throws`s whose expression is inferred to throw only exceptions that do
 not match the expected exception are reported as well:
 
-```@diagnostics; codes = ["inference/failing-test"], absent_codes = ["inference/method-error"]
+```@diagnostics; codes = ["test/always-failing"], absent_codes = ["call/no-method"]
 using Test
 
 @testset "example" begin
@@ -2211,8 +2331,8 @@ end
 
 Since the expression of `@test_throws` is expected to throw, the errors in it,
 e.g. the `MethodError` of `parse(Int, 42)` above, are not reported by the
-other inference diagnostics, nor are the undefined names in it by
-[`lowering/undef-global-var`](@ref diagnostic/reference/lowering/undef-global-var).
+other diagnostics of type inference, nor are the undefined names in it by
+[`binding/undef/global`](@ref diagnostic/reference/binding/undef/global).
 
 Only the tests in top-level code, including the code in `@testset`s, are
 reported, not those in function bodies. Tests expected to fail, i.e.
@@ -2225,7 +2345,7 @@ a failing test aborts the test set. So it analyzes the code after `@test ex`
 assuming that `ex` is `true`, and does not analyze the code after a test that
 always fails:
 
-```@diagnostics; codes = ["inference/failing-test"], absent_codes = ["inference/method-error"]
+```@diagnostics; codes = ["test/always-failing"], absent_codes = ["call/no-method"]
 using Test
 
 @testset "example" begin
@@ -2240,56 +2360,10 @@ end
 Test sets that specify `failfast=false` and test sets of a custom type, e.g.
 `@testset MyTestSet "example" begin ... end`, are analyzed as declared.
 
-#### [Deprecated call (`inference/deprecated-call`)](@id diagnostic/reference/inference/deprecated-call)
-
-**Default severity:** `Information`
-
-Calls to methods deprecated with `@deprecate`. The message is the
-deprecation warning that Julia prints when the method is called, which includes
-the suggested replacement. This covers functions with only some of their
-methods deprecated, since the inferred types of the arguments tell which
-methods a call reaches:
-
-```@diagnostics; codes = ["inference/deprecated-call"]
-unit(i::CartesianIndex) = one(i)
-```
-
-When an argument has a `Union` of a few types, JETLS considers each of the types
-separately, and reports the call if it matches only deprecated methods for any
-of them. For example, the following call is reported because it calls the
-deprecated `one(::CartesianIndex)` when `x` is a `CartesianIndex`, even though
-it calls a method that is not deprecated when `x` is an `Int`:
-
-```@diagnostics; codes = ["inference/deprecated-call"]
-unit(x::Union{CartesianIndex,Int}) = one(x)
-```
-
-On the other hand, a call whose abstract argument types also match methods that
-are not deprecated is not reported, since which of them the call reaches depends
-on the runtime types of its arguments:
-
-```@diagnostics; absent_codes = ["inference/deprecated-call"]
-abstract type Shape end
-struct Circle <: Shape end
-struct Square <: Shape end
-area(::Circle) = 1.0
-area_of_square(::Square) = 1.0
-@deprecate area(s::Square) area_of_square(s)
-
-total_area(s::Shape) = area(s)
-```
-
-Such a call is still reported where JETLS analyzes the code with the arguments
-of the deprecated types, e.g. when `total_area` is called with a `Square`.
-
-Most uses of functions whose methods are all deprecated are reported by
-[`lowering/deprecated-function`](@ref diagnostic/reference/lowering/deprecated-function)
-instead.
-
 ### [Configuration diagnostic (`config/*`)](@id diagnostic/reference/config)
 
 Configuration diagnostics report issues in the [`.JETLSConfig.toml`](@ref config)
-file (see [Configuration](@ref diagnostic/stage/config)).
+file (see [Configuration checks](@ref diagnostic/stage/config)).
 
 The code actions for deprecated settings keep the rest of the file, including
 comments, as it is. When the file has several deprecated settings, the "Fix
@@ -2331,13 +2405,13 @@ release.
 auto_instantiate = true
 ```
 
-It is also reported on a deprecated diagnostic code that a
-[diagnostic pattern](@ref config/diagnostic/patterns) matches literally with
-`match_by = "code"` and `match_type = "literal"`:
+It is also reported on a [legacy diagnostic code](@ref diagnostic/code/legacy)
+that a [diagnostic pattern](@ref config/diagnostic/patterns) matches literally
+with `match_by = "code"` and `match_type = "literal"`:
 
 ```@diagnostics; file = ".JETLSConfig.toml", codes = ["config/deprecated-value"]
 [[diagnostic.patterns]]
-pattern = "inference/non-boolean-cond"
+pattern = "lowering/unused-argument"
 match_by = "code"
 match_type = "literal"
 severity = "off"
@@ -2345,55 +2419,19 @@ severity = "off"
 
 !!! tip "Code action available"
     Use the "Replace `…` with `…`" code action to replace the value with the
-    new one.
+    new one. A legacy diagnostic code may match fewer diagnostics than its
+    new code, e.g. `lowering/undef-global-var` matches only the
+    `binding/undef/global` diagnostics of lowering. A legacy diagnostic code
+    split into several codes, such as `inference/method-error`, has no such
+    code action.
 
-### [TestRunner diagnostic (`testrunner/*`)](@id diagnostic/reference/testrunner)
-
-TestRunner diagnostics come from manually running tests via the
-[TestRunner integration](@ref testrunner), at line granularity
-(see [Test execution](@ref diagnostic/stage/testrunner)).
-
-#### [Test failure (`testrunner/test-failure`)](@id diagnostic/reference/testrunner/test-failure)
-
-**Default severity**: `Error`
-
-Test failures reported by [TestRunner integration](@ref testrunner) that happened during
-running individual `@testset` blocks or `@test` cases.
-
-Example of running the `@testset`:
-
-```@diagnostics; file = "test/runtests.jl", codes = ["testrunner/test-failure"]
-using Test
-
-function parse_version(s::AbstractString)
-    major, minor = split(s, '.')
-    return (parse(Int, major), parse(Int, minor))
-end
-
-@testset "parse_version" begin
-    @test parse_version("1.12") == (1, 12)
-    @test parse_version("1.12.0") == (1, 12, 0)
-    @test parse_version("v1.12") == (1, 12)
-end
-```
-
-!!! note
-    Diagnostics from `@test` cases automatically disappear after 10 seconds,
-    while `@testset` diagnostics persist until you run the testset again,
-    restructure testsets, or clear them manually.
-
-## [Configuration](@id diagnostic/configuring)
+## [Configuring diagnostics](@id diagnostic/configuring)
 
 You can configure which diagnostics are shown and at what [severity level](@ref diagnostic/severity)
 under the `[diagnostic]` section. This allows you to customize JETLS's
 behavior to match your project's coding standards and preferences.
 
-```@example
-nothing # This is an internal comment for this documentation: # hide
-nothing # Use H6 for subsections in this section so that the `@contents` block above works as intended. # hide
-```
-
-###### [Common use cases](@id diagnostic/configuring/common-use-cases)
+### [Common use cases](@id diagnostic/configuring/common-use-cases)
 
 Suppress specific macro expansion errors:
 
@@ -2414,7 +2452,7 @@ Apply different settings for test files:
 ```toml
 # Downgrade unused arguments to hints in test files
 [[diagnostic.patterns]]
-pattern = "lowering/unused-argument"
+pattern = "binding/unused/argument"
 match_by = "code"
 match_type = "literal"
 severity = "hint"
@@ -2429,29 +2467,100 @@ severity = "off"
 path = "gen/**/*.jl"
 ```
 
-Disable unused variable warnings during prototyping:
+Turn off the diagnostics of unused arguments, local variables, and assignments
+during prototyping:
 
 ```toml
 [[diagnostic.patterns]]
-pattern = "lowering/(unused-argument|unused-local|unused-assignment)"
+pattern = "binding/unused/.*"
 match_by = "code"
 match_type = "regex"
 severity = "off"
 ```
 
-Make inference diagnostic less intrusive:
+Temporarily turn off the diagnostics of calls with no matching method, which
+can be noisy where inference cannot tell the types of the arguments:
 
 ```toml
 [[diagnostic.patterns]]
-pattern = "inference/.*"
+pattern = "call/no-method"
 match_by = "code"
-match_type = "regex"
-severity = "hint"
+match_type = "literal"
+severity = "off"
 ```
 
 For complete configuration options, severity values, pattern matching syntax,
 and more examples, see the [`[diagnostic]` configuration](@ref config/diagnostic)
 section in the [JETLS configuration](@ref config) page.
+
+### [Legacy codes](@id diagnostic/code/legacy)
+
+Diagnostic codes used to be named after the analysis stage that reported them
+(`lowering/*`, `toplevel/*`, `inference/*`, `testrunner/*`). The
+[diagnostic patterns](@ref config/diagnostic/patterns) that match these legacy
+codes keep working for now, as follows. This support may be removed in a
+future release.
+
+- A legacy code matches the diagnostics of its new codes from the
+  [source](@ref diagnostic/source) that reported it: `lowering/*` codes match
+  the `JETLS/live` diagnostics, `toplevel/*` and `inference/*` codes match the
+  `JETLS/save` diagnostics, and `testrunner/*` codes match the `JETLS/extra`
+  diagnostics. For example, `lowering/undef-global-var` matches the
+  [`binding/undef/global`](@ref diagnostic/reference/binding/undef/global)
+  diagnostics of lowering but not those of type inference.
+- A regex pattern that matches any of the new codes in the table below is
+  matched against the new codes only, so that e.g.
+  `^(?!code-loading/skipped$).*` does not match
+  [`code-loading/skipped`](@ref diagnostic/reference/code-loading/skipped)
+  through its legacy code `toplevel/analysis-skipped`.
+- A pattern that matches a legacy code literally is reported as
+  [`config/deprecated-value`](@ref diagnostic/reference/config/deprecated-value).
+
+| Legacy code                                                        | Code                                                                                                                                                                                                                          |
+| ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lowering/undef-global-var`, `inference/undef-global-var`          | [`binding/undef/global`](@ref diagnostic/reference/binding/undef/global)                                                                                                                                                      |
+| `lowering/undef-local-var`                                         | [`binding/undef/local`](@ref diagnostic/reference/binding/undef/local)                                                                                                                                                        |
+| `lowering/undef-export`                                            | [`binding/undef/export`](@ref diagnostic/reference/binding/undef/export)                                                                                                                                                      |
+| `lowering/undef-import`                                            | [`binding/undef/import`](@ref diagnostic/reference/binding/undef/import)                                                                                                                                                      |
+| `lowering/ambiguous-soft-scope`                                    | [`binding/ambiguous-soft-scope`](@ref diagnostic/reference/binding/ambiguous-soft-scope)                                                                                                                                      |
+| `lowering/captured-boxed-variable`                                 | [`binding/captured-box`](@ref diagnostic/reference/binding/captured-box)                                                                                                                                                      |
+| `lowering/unconstrained-static-parameter`                          | [`binding/static-param/unconstrained`](@ref diagnostic/reference/binding/static-param/unconstrained)                                                                                                                          |
+| `lowering/unused-argument`                                         | [`binding/unused/argument`](@ref diagnostic/reference/binding/unused/argument)                                                                                                                                                |
+| `lowering/unused-local`                                            | [`binding/unused/local`](@ref diagnostic/reference/binding/unused/local)                                                                                                                                                      |
+| `lowering/unused-assignment`                                       | [`binding/unused/assignment`](@ref diagnostic/reference/binding/unused/assignment)                                                                                                                                            |
+| `lowering/unused-import`                                           | [`import/unused`](@ref diagnostic/reference/import/unused)                                                                                                                                                                    |
+| `lowering/unsorted-import-names`                                   | [`import/unsorted-names`](@ref diagnostic/reference/import/unsorted-names)                                                                                                                                                    |
+| `lowering/orphaned-docstring`                                      | [`docstring/orphaned`](@ref diagnostic/reference/docstring/orphaned)                                                                                                                                                          |
+| `lowering/unreachable-code`                                        | [`control/unreachable`](@ref diagnostic/reference/control/unreachable)                                                                                                                                                        |
+| `lowering/inactive-code`                                           | [`control/inactive`](@ref diagnostic/reference/control/inactive)                                                                                                                                                              |
+| `lowering/unused-label`                                            | [`control/unused-label`](@ref diagnostic/reference/control/unused-label)                                                                                                                                                      |
+| `lowering/deprecated-binding`                                      | [`deprecation/binding`](@ref diagnostic/reference/deprecation/binding)                                                                                                                                                        |
+| `lowering/deprecated-function`, `inference/deprecated-call`        | [`deprecation/method`](@ref diagnostic/reference/deprecation/method)                                                                                                                                                          |
+| `toplevel/error`                                                   | [`code-loading/error`](@ref diagnostic/reference/code-loading/error)                                                                                                                                                          |
+| `toplevel/missing-concretization`                                  | [`code-loading/missing-concretization`](@ref diagnostic/reference/code-loading/missing-concretization)                                                                                                                        |
+| `toplevel/concretization-timeout`                                  | [`code-loading/concretization-timeout`](@ref diagnostic/reference/code-loading/concretization-timeout)                                                                                                                        |
+| `toplevel/unsupported-feature`                                     | [`code-loading/unsupported-feature`](@ref diagnostic/reference/code-loading/unsupported-feature)                                                                                                                              |
+| `toplevel/analysis-skipped`                                        | [`code-loading/skipped`](@ref diagnostic/reference/code-loading/skipped)                                                                                                                                                      |
+| `toplevel/analysis-stopped`                                        | [`code-loading/stopped`](@ref diagnostic/reference/code-loading/stopped)                                                                                                                                                      |
+| `toplevel/method-overwrite`                                        | [`definition/method-overwrite`](@ref diagnostic/reference/definition/method-overwrite)                                                                                                                                        |
+| `toplevel/abstract-field`                                          | [`definition/abstract-field`](@ref diagnostic/reference/definition/abstract-field)                                                                                                                                            |
+| `inference/type-error/non-bool-cond`, `inference/non-boolean-cond` | [`control/non-bool-cond`](@ref diagnostic/reference/control/non-bool-cond)                                                                                                                                                    |
+| `inference/method-error`                                           | [`call/no-method`](@ref diagnostic/reference/call/no-method), [`call/ambiguous-method`](@ref diagnostic/reference/call/ambiguous-method), or [`call/keyword/unsupported`](@ref diagnostic/reference/call/keyword/unsupported) |
+| `inference/type-error/invoke`                                      | [`call/invalid-invoke`](@ref diagnostic/reference/call/invalid-invoke)                                                                                                                                                        |
+| `inference/undef-keyword`                                          | [`call/keyword/missing`](@ref diagnostic/reference/call/keyword/missing)                                                                                                                                                      |
+| `inference/type-error/keyword`                                     | [`call/keyword/type-mismatch`](@ref diagnostic/reference/call/keyword/type-mismatch)                                                                                                                                          |
+| `inference/type-error/type-assert`                                 | [`type-assertion/failure`](@ref diagnostic/reference/type-assertion/failure)                                                                                                                                                  |
+| `inference/field-error`                                            | [`field/read/missing`](@ref diagnostic/reference/field/read/missing)                                                                                                                                                          |
+| `inference/bounds-error`                                           | [`index/read/bounds`](@ref diagnostic/reference/index/read/bounds)                                                                                                                                                            |
+| `inference/failing-test`                                           | [`test/always-failing`](@ref diagnostic/reference/test/always-failing)                                                                                                                                                        |
+| `testrunner/test-failure`                                          | [`test/failure`](@ref diagnostic/reference/test/failure)                                                                                                                                                                      |
+
+[`syntax/parse-error`](@ref diagnostic/reference/syntax/parse-error),
+[`syntax/parse-warning`](@ref diagnostic/reference/syntax/parse-warning),
+[`lowering/error`](@ref diagnostic/reference/lowering/error),
+[`lowering/macro-expansion-error`](@ref diagnostic/reference/lowering/macro-expansion-error),
+[`lowering/internal-error`](@ref diagnostic/reference/lowering/internal-error),
+and the [`config/*`](@ref diagnostic/reference/config) codes are unchanged.
 
 [^unnecessary_tag]: The `Unnecessary` [diagnostic tag](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.18/specification/#diagnosticTag)
     indicates that the marked code is unnecessary or unused, which

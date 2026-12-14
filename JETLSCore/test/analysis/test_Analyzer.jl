@@ -2492,8 +2492,8 @@ end
         DeprecatedCallTarget.shape_func(s)
     end)
 
-    # `lowering/deprecated-function` reports functions whose methods are all deprecated where
-    # they are written as global names
+    # lowering analysis reports `deprecation/method` for functions whose methods are all
+    # deprecated where they are written as global names
     @test isempty(get_deprecated_call_reports(() -> DeprecatedCallTarget.all_func(1)))
     @test isempty(get_deprecated_call_reports(() -> DeprecatedCallTarget.all_func((1,)...)))
     @test isempty(get_deprecated_call_reports(() -> Base.catch_stack(; include_bt = false)))
