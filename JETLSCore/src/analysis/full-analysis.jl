@@ -1105,7 +1105,7 @@ function new_analysis_result(
         uri2diagnostics = URI2Diagnostics(uri => Diagnostic[] for uri in keys(analyzed_file_infos))
         postprocessor = JET.PostProcessor(result.res.actual2virtual)
         toplevel_warning_reports_to_diagnostics!(uri2diagnostics, interp.warning_reports, interp.server, postprocessor)
-        file_info = let state = interp.server.state, infos = analyzed_file_infos, texts = interp.analyzed_texts
+        lookup_file_info = let state = interp.server.state, infos = analyzed_file_infos, texts = interp.analyzed_texts
             uri::URI -> haskey(infos, uri) ? analyzed_file_info!(texts, state, uri) : nothing
         end
         jet_result_to_diagnostics!(uri2diagnostics, result, result_world, postprocessor;
@@ -1113,7 +1113,7 @@ function new_analysis_result(
             displaysize = interp.server.state.cli_mode ? cli_message_displaysize() : nothing,
             ignore_toplevel_error_report = is_parse_error_recovery_report(
                 interp, result.res.toplevel_error_report),
-            file_info)
+            lookup_file_info)
         uri2diagnostics
     end
 
