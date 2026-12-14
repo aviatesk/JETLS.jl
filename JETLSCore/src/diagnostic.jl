@@ -740,10 +740,8 @@ function toplevel_warning_reports_to_diagnostics!(
         haskey(uri2diagnostics, uri) || continue
         # Positions in reports refer to the text full-analysis read: the saved content for
         # synced files and the on-disk content otherwise, never the live buffer content
-        fi = @something(
-            get_saved_file_info(server.state, uri),
-            get_unsynced_file_info!(server.state, uri),
-            continue)
+        fi = @something(get_saved_file_info(server.state, uri),
+                get_unsynced_file_info!(server.state, uri), continue)
         diagnostic = toplevel_warning_report_to_diagnostic(report, fi, postprocessor)
         push!(uri2diagnostics[uri], diagnostic)
     end
@@ -1332,7 +1330,7 @@ function analyze_unused_bindings!(
     for (binfo, occurrences) in binding_occurrences
         bk = binfo.kind
         bk === :global && continue
-        if any(occurrence::BindingOccurrence->occurrence.kind===:use, occurrences)
+        if any(occurrence -> occurrence.kind === :use, occurrences)
             continue
         end
         bn = binfo.name
@@ -2433,7 +2431,7 @@ function binding_list_item_delete_range(fi::FileInfo, list::SyntaxTree, item::Sy
         items = UnitRange{Int}[item_bytes(item)]
     else
         n = JS.numchildren(list)
-        k = @something findfirst(m::Int -> same_syntax_range(list[m], item), 1:n) return nothing
+        k = @something findfirst(m -> same_syntax_range(list[m], item), 1:n) return nothing
         items = UnitRange{Int}[item_bytes(list[m]) for m = 1:n]
     end
     buf[first(items[k])] == UInt8('#') && return nothing
@@ -2454,7 +2452,7 @@ function binding_list_item_delete_range(fi::FileInfo, list::SyntaxTree, item::Sy
         end
         separator_bytes = view(buf, separator)
         count(==(UInt8(',')), separator_bytes) == 1 || return nothing
-        all(b::UInt8 -> b == UInt8(',') || iswhitespace(b), separator_bytes) || return nothing
+        all(b -> b == UInt8(',') || iswhitespace(b), separator_bytes) || return nothing
     end
     return Range(;
         start = offset_to_xy(fi, first_byte),
@@ -2504,7 +2502,7 @@ function unused_binding_rename_ranges(
         ancestors = byte_ancestors(st0, JS.byte_range(prov))
         renamable &= !is_property_field(ancestors, declaration_index(ancestors))
     end
-    return sort!(ranges; by = r::Range -> r.start), renamable
+    return sort!(ranges; by = r -> r.start), renamable
 end
 
 function analyze_captured_boxes!(
@@ -3859,18 +3857,13 @@ function update_lowering_undef_globals!(server::Server, analysis_result::Analysi
     updates = Pair{URI,Set{String}}[]
     for (uri, diagnostics) in analysis_result.uri2diagnostics
         messages = Set{String}()
-        if any(d::Diagnostic -> d.code == INFERENCE_UNDEF_GLOBAL_VAR_CODE, diagnostics)
-            fi = if is_synchronized(state, uri)
-                get_file_info(state, uri)
-            else
-                get_unsynced_file_info!(state, uri)
-            end
-            if fi !== nothing
-                for diagnostic in compute_live_diagnostics!(
-                        def_used_names_cache, server, uri, fi, #=snapshot=#nothing, DUMMY_CANCEL_FLAG)
-                    diagnostic.code == LOWERING_UNDEF_GLOBAL_VAR_CODE || continue
-                    push!(messages, get_raw_message(diagnostic))
-                end
+        if any(d -> d.code == INFERENCE_UNDEF_GLOBAL_VAR_CODE, diagnostics)
+            fi = @something (is_synchronized(state, uri) ? get_file_info(state, uri) :
+                get_unsynced_file_info!(state, uri)) continue
+            for diagnostic in compute_live_diagnostics!(def_used_names_cache, server, uri,
+                    fi, #=snapshot=#nothing, DUMMY_CANCEL_FLAG)
+                diagnostic.code == LOWERING_UNDEF_GLOBAL_VAR_CODE || continue
+                push!(messages, get_raw_message(diagnostic))
             end
         end
         push!(updates, uri => messages)

@@ -96,7 +96,7 @@ function extract_document_symbols(
     @assert JS.head(st0_top) === :toplevel
     symbols = DocumentSymbol[]
     extract_toplevel_symbols!(symbols, st0_top, fi, context_module, world)
-    sort!(symbols; by = s::DocumentSymbol -> (s.range.start.line, s.range.start.character))
+    sort!(symbols; by = s -> (s.range.start.line, s.range.start.character))
     return symbols
 end
 
@@ -1109,7 +1109,7 @@ function collect_static_param_names!(
         end
         child_ids = @something get(scope_children, scope_id, nothing) continue
         # Filter out nested function scopes to avoid crossing function boundaries
-        non_func_child_ids = filter(id::Int -> id ∉ func_scope_ids, child_ids)
+        non_func_child_ids = filter(id -> id ∉ func_scope_ids, child_ids)
         isempty(non_func_child_ids) && continue
         collect_static_param_names!(names, ctx3, non_func_child_ids, scope_children, func_scope_ids)
     end

@@ -96,7 +96,7 @@ function compute_binding_occurrences(
     for (_, idxs) in same_location_bindings
         length(idxs) == 1 && continue
         newoccurrences = union!((occurrences[ctx3.bindings.info[idx]] for idx in idxs)...)
-        if all(idx::Int->ctx3.bindings.info[idx].kind === :local, idxs)
+        if all(idx -> ctx3.bindings.info[idx].kind === :local, idxs)
             # `for i in xs, j in ys` copies the outer `i` into the innermost loop via
             # `let i = i`, which reads the outer `i` at its definition site. That read
             # is lowering scaffolding and must not make `i` look used.
@@ -252,7 +252,7 @@ function compute_binding_occurrences!(
             if nc ≥ 1 && may_record_occurrence!(occurrences, occurrence_kind, st[1], ctx3)
                 start_idx = 2
             end
-        elseif k === :block && any(i::Int -> JS.head(st[i]) === :function_decl, 1:nc)
+        elseif k === :block && any(i -> JS.head(st[i]) === :function_decl, 1:nc)
             # This block wraps a function definition. Each function's own binding
             # appears as BindingId in internal lowering nodes (`method`,
             # `function_type`, `removable`, or as the trailing "return value" of

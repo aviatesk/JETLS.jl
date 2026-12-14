@@ -1122,8 +1122,8 @@ function select_export_public_binding(
     isempty(bas) && return nothing
     parent = bas[1]
     i = let offset=offset; @something findfirst(
-        j::Int -> JS.head(parent[j]) === :identifier && offset in JS.byte_range(parent[j]),
-            1:JS.numchildren(parent)) return nothing; end
+        j -> JS.head(parent[j]) === :identifier && offset in JS.byte_range(parent[j]),
+        1:JS.numchildren(parent)) return nothing; end
     name_node = parent[i]
     (; ctx3, st3) = try
         jl_lower_for_scope_resolution(context_module, world, name_node; soft_scope)

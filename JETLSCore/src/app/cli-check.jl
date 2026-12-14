@@ -498,7 +498,7 @@ function collect_check_diagnostics!(
 
     for (uri, diagnostics) in uri2diagnostics
         apply_diagnostic_config!(diagnostics, server.state.config_manager, uri, root_path)
-        unique!(d::Diagnostic -> (d.range, d.message, d.code), diagnostics)
+        unique!(d -> (d.range, d.message, d.code), diagnostics)
     end
 
     return uri2diagnostics, total_uris
@@ -742,7 +742,7 @@ function print_diagnostics(
         line_starts = build_line_starts(textbuf)
 
         rel_path = cli_display_path(uri, root_path)
-        sorted_diagnostics = sort(diagnostics; by=d->(d.range.start.line, d.range.start.character))
+        sorted_diagnostics = sort(diagnostics; by=d->(d.range.start.line,d.range.start.character))
         for diagnostic in sorted_diagnostics
             severity = diagnostic.severity
             if severity <= exit_severity
