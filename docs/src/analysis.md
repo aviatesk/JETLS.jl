@@ -1,5 +1,9 @@
 # [Analysis](@id analysis)
 
+```@raw html
+<div data-sidebar-subsections hidden></div>
+```
+
 JETLS analyzes your code in two layers:
 
 - **Full analysis** runs when you open or save a file. It loads your code,

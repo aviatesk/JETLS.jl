@@ -1,5 +1,9 @@
 # [JETLS configuration](@id config)
 
+```@raw html
+<div data-sidebar-subsections hidden></div>
+```
+
 JETLS supports various configuration options.
 This documentation uses TOML format to describe the configuration schema.
 

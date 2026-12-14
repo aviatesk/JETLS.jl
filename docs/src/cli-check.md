@@ -1,5 +1,9 @@
 # [Diagnostic CLI](@id cli-check)
 
+```@raw html
+<div data-sidebar-subsections hidden></div>
+```
+
 The `jetls check` command runs JETLS diagnostics on Julia files from the command
 line, without requiring an editor or LSP client. This is useful for CI pipelines,
 pre-commit hooks, and workflows where editor integration is not available.

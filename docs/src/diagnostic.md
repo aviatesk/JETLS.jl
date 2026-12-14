@@ -1,5 +1,9 @@
 # [Diagnostic](@id diagnostic)
 
+```@raw html
+<div data-sidebar-subsections hidden></div>
+```
+
 JETLS reports diagnostics (errors, warnings, information, and hints) to help
 you catch potential issues in your Julia code. Each diagnostic has a unique
 code that names the problem it reports.
