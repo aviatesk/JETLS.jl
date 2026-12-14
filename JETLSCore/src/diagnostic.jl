@@ -1240,7 +1240,7 @@ function return_insert_data(
 end
 
 function collect_binding_ids!(ids::Set{JL.IdTag}, st::SyntaxTree)
-    traverse(st) do node::SyntaxTree
+    traverse(st) do node
         JS.head(node) === :bindingid && push!(ids, JL.syntax_id(node))
         return nothing
     end
@@ -1271,7 +1271,7 @@ function analyze_unconstrained_static_parameters!(
         st3::SyntaxTree, reported::Set{LoweringDiagnosticKey}
     )
     methods = Tuple{SyntaxTree,Vector{JL.IdTag}}[]
-    traverse(st3) do node::SyntaxTree
+    traverse(st3) do node
         result = method_typevars(ctx3, node)
         result === nothing || push!(methods, result)
         return nothing
@@ -1525,7 +1525,7 @@ function collect_undef_export_candidates!(
         postprocessor::LSPostProcessor
     )
     nested = JS.head(st0) ∉ (:export, :public)
-    traverse(st0) do st0′::SyntaxTree
+    traverse(st0) do st0′
         kind = JS.head(st0′)
         if kind === :quote || kind === :module
             return traversal_no_recurse
@@ -1647,7 +1647,7 @@ function collect_undef_import_candidates!(
         postprocessor::LSPostProcessor
     )
     nested = JS.head(st0) ∉ (:import, :using)
-    traverse(st0) do st0′::SyntaxTree
+    traverse(st0) do st0′
         kind = JS.head(st0′)
         if kind === :quote || kind === :module
             return traversal_no_recurse
@@ -1727,7 +1727,7 @@ end
 # `@test_throws UndefVarError x`.
 function test_exception_ranges(st3::SyntaxTree)
     ranges = UnitRange{Int}[]
-    traverse(st3) do node::SyntaxTree
+    traverse(st3) do node
         JS.head(node) === :block && JS.numchildren(node) ≥ 1 || return nothing
         is_enter_test_exception(node[1]) || return nothing
         for i in 2:JS.numchildren(node)
@@ -2591,7 +2591,7 @@ function find_capture_sites(
             haskey(lambda.locals_capt, binfo.id) || continue
             lambda.locals_capt[binfo.id] || continue
             # Find the lambda in st3 that has matching lambda_bindings.self
-            traverse(st3) do node3::SyntaxTree
+            traverse(st3) do node3
                 JS.head(node3) === :lambda || return nothing
                 JS.numchildren(node3) >= 1 || return nothing
                 lbnode = node3[1]
@@ -2599,7 +2599,7 @@ function find_capture_sites(
                 lambda_bindings = JL.lambda_bindings(lbnode)
                 lambda_bindings.self == lambda.self || return nothing
                 # Find references to binfo.id inside this lambda
-                traverse(node3) do inner::SyntaxTree
+                traverse(node3) do inner
                     if JS.head(inner) === :bindingid && JL.syntax_id(inner) == binfo.id
                         varprov = last(BS.flattened_provenance(inner))
                         push!(capture_ranges, jsobj_to_range(varprov, fi))
@@ -2650,7 +2650,7 @@ const SORT_IMPORTS_INDENT = "    "
 function analyze_unsorted_imports!(
         diagnostics::Vector{Diagnostic}, fi::FileInfo, st0::SyntaxTree
     )
-    traverse(st0) do st0′::SyntaxTree
+    traverse(st0) do st0′
         kind = JS.head(st0′)
         if kind ∉ (:import, :using, :export, :public)
             return nothing
@@ -2942,7 +2942,7 @@ function analyze_unreachable_code!(
         unreachable_statements::Set{SyntaxTree}
     )
     isempty(unreachable_statements) && return
-    traverse(st3) do st3′::SyntaxTree
+    traverse(st3) do st3′
         if JS.head(st3′) === :trycatchelse
             analyze_unreachable_else!(diagnostics, fi, st3′, unreachable_statements)
             return nothing
@@ -3056,7 +3056,7 @@ unreachable_code_diagnostic(range::Range, delete_range::Range) = Diagnostic(;
 function analyze_unresolved_gotos!(
         diagnostics::Vector{Diagnostic}, fi::FileInfo, st0::SyntaxTree, st3::SyntaxTree
     )
-    traverse(st3) do st3′::SyntaxTree
+    traverse(st3) do st3′
         JS.head(st3′) in (:lambda, :toplevel_lambda) || return nothing
         JS.numchildren(st3′) >= 4 || return nothing
         check_lambda_gotos!(diagnostics, fi, st0, st3′[4])
@@ -3640,7 +3640,7 @@ function foreach_effective_import(
         @specialize(callback), state::ServerState, uri::URI, fi::FileInfo,
         st0_top::SyntaxTree
     )
-    traverse(st0_top) do st0::SyntaxTree
+    traverse(st0_top) do st0
         kind = JS.head(st0)
         # Quoted imports and two-argument `@eval` input take effect in a module chosen
         # at runtime, not in the module containing the source text.

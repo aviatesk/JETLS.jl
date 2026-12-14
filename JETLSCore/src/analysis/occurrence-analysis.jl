@@ -556,7 +556,7 @@ function collect_qualified_global_occurrences!(
     method_def_ranges = Set{UnitRange{Int}}()
     # `Mod.Sub.name = v` and `Mod.Sub.name += v` assign `Mod.Sub` to an SSA value first
     ssa_values = Dict{JL.IdTag,SyntaxTree}()
-    traverse(st3) do st3′::SyntaxTree
+    traverse(st3) do st3′
         if (JS.head(st3′) === :(=) && JS.numchildren(st3′) == 2 &&
             JS.head(st3′[1]) === :bindingid)
             binfo = JL.get_binding(ctx3, st3′[1])
@@ -573,7 +573,7 @@ function collect_qualified_global_occurrences!(
         is_getproperty_call3(callee) && push!(method_def_ranges, JS.byte_range(callee))
         return nothing
     end
-    traverse(st3) do st3′::SyntaxTree
+    traverse(st3) do st3′
         kind = @something qualified_access_kind(st3′) return nothing
         receiver = st3′[2]
         if JS.head(receiver) === :bindingid
@@ -673,7 +673,7 @@ function collect_import_export_occurrences!(
         occurrences::Dict{JL.BindingInfo,Set{BindingOccurrence}},
         st0::SyntaxTree, context_module::Module
     )
-    traverse(st0) do st::SyntaxTree
+    traverse(st0) do st
         k = JS.head(st)
         if k in (:module, :quote)
             return traversal_no_recurse
@@ -694,7 +694,7 @@ function collect_macrocall_occurrences!(
         context_module::Module, world::UInt, st0::SyntaxTree;
         soft_scope::Bool = false,
     )
-    traverse(st0) do st::SyntaxTree
+    traverse(st0) do st
         JS.head(st) === :macrocall || return nothing
         JS.numchildren(st) ≥ 1 || return nothing
         macrocall_name = st[1]

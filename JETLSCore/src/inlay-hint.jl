@@ -196,7 +196,7 @@ function collect_type_inlay_hints!(
     # same source range; avoid duplicate labels like `::String::String`.
     emitted_ranges = Set{UnitRange{Int}}()
     label_cache = IdDict{Any,String}()
-    traverse(st0) do node::SyntaxTree
+    traverse(st0) do node
         is_synthesized_value(node) && return nothing
         if JS.head(node) === :. && JS.numchildren(node) >= 2
             push!(paren_wrap_ranges, JS.byte_range(node[1]))
@@ -317,7 +317,7 @@ function collect_type_inlay_hints!(
         end
     end
 
-    traverse(st0, #=postorder=#true) do node::SyntaxTree
+    traverse(st0, #=postorder=#true) do node
         k = JS.head(node)
         is_synthesized_value(node) && return nothing
 

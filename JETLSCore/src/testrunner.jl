@@ -118,7 +118,7 @@ end
 
 function find_executable_testsets(st0_top::SyntaxTree)
     testsets = SyntaxList()
-    traverse(st0_top) do st0::SyntaxTree
+    traverse(st0_top) do st0
         if JS.head(st0) in (:function, :macro)
             # avoid visit inside function scope
             return traversal_no_recurse
@@ -255,7 +255,7 @@ function testrunner_testcase_code_actions!(
         code_actions::Vector{Union{CodeAction,Command}}, uri::URI, fi::FileInfo, action_range::Range
     )
     st0_top = build_syntax_tree(fi)
-    traverse(st0_top) do st0::SyntaxTree
+    traverse(st0_top) do st0
         if JS.head(st0) in (:function, :macro)
             # avoid visit inside function scope
             return traversal_no_recurse

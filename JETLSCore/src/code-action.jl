@@ -149,7 +149,7 @@ function push_code_view_action!(
 end
 
 function toplevel_contains_macrocall(st0::SyntaxTree)
-    found = traverse(st0) do st::SyntaxTree
+    found = traverse(st0) do st
         JS.head(st) === :macrocall || return nothing
         return TraversalReturn(true; terminate=true)
     end
