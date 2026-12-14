@@ -136,6 +136,11 @@ function run_serve(args::Vector{String})
     @with_cli_LOAD_PATH begin
         @static if JETLS_DEV_MODE
             global currently_running
+            # TODO [JETLS]
+            # When Revise updates the `Server` type graph, analyzing `run_serve` in the latest
+            # world sees an impossible assignment from latest `Server(endpoint)` to the old
+            # typed global.
+            # jetls: disable-next=call/no-method
             currently_running = server = Server(endpoint)
             runserver_task = let client_process_id=client_process_id, transport=transport
                 Threads.@spawn :interactive runserver(server; client_process_id, transport)

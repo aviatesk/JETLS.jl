@@ -2571,38 +2571,41 @@ severity = "off"
 
 ## [Configuring diagnostics](@id diagnostic/configuring)
 
-You can configure which diagnostics are shown and at what [severity level](@ref diagnostic/severity)
-under the `[diagnostic]` section. This allows you to customize JETLS's
-behavior to match your project's coding standards and preferences.
+JETLS offers two ways to adjust the diagnostics it reports:
 
-### [Common use cases](@id diagnostic/configuring/common-use-cases)
+|             | [Diagnostic patterns](@ref diagnostic/configuring/patterns)          | [Comment directives](@ref diagnostic/configuring/comment-directives) |
+| ----------- | -------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Written in  | `.JETLSConfig.toml` or your editor's settings                        | `# jetls:` comments in your code                                     |
+| Scope       | All files, or the files that a `path` glob matches                   | The code after the comment, or the line of the comment               |
+| Matches     | Diagnostic codes or messages, literally or by a regular expression   | Diagnostic codes, exactly                                            |
+| Effect      | Changes the [severity](@ref diagnostic/severity), or turns them off  | Suppresses them                                                      |
+| Diagnostics | All [sources](@ref diagnostic/source)                                | `JETLS/live` and `JETLS/save`                                        |
 
-Suppress specific macro expansion errors:
+Use [diagnostic patterns](@ref diagnostic/configuring/patterns) to adapt the
+diagnostics to your project's coding standards and preferences, across the
+project or for groups of files such as tests, and
+[Comment directives](@ref diagnostic/configuring/comment-directives) for a known
+false positive or an intentional construct at a specific place.
+
+### [Diagnostic patterns](@id diagnostic/configuring/patterns)
+
+Diagnostic patterns are `[[diagnostic.patterns]]` entries of the
+configuration, written in [`.JETLSConfig.toml`](@ref config/file-based-config)
+or in [your editor's settings](@ref config/lsp-config). Each matches
+diagnostics by their code or message, literally or by a regular expression,
+optionally only in the files that its `path` glob matches, and sets their
+severity, where `"off"` turns them off:
 
 ```toml
+# Show the diagnostics of unused bindings as hints in test files
 [[diagnostic.patterns]]
-pattern = "Macro name `MyPkg.@mymacro` not found"
-match_by = "message"
-match_type = "literal"
-severity = "off"
-```
-
-Diagnostic messages may change in any JETLS release, so such message patterns
-may need updating after upgrading JETLS; see
-[`[[diagnostic.patterns]]`](@ref config/diagnostic/patterns).
-
-Apply different settings for test files:
-
-```toml
-# Downgrade unused arguments to hints in test files
-[[diagnostic.patterns]]
-pattern = "binding/unused/argument"
+pattern = "binding/unused/.*"
 match_by = "code"
-match_type = "literal"
+match_type = "regex"
 severity = "hint"
 path = "test/**/*.jl"
 
-# Disable all diagnostics for generated code
+# Turn off all diagnostics in generated code
 [[diagnostic.patterns]]
 pattern = ".*"
 match_by = "code"
@@ -2611,31 +2614,67 @@ severity = "off"
 path = "gen/**/*.jl"
 ```
 
-Turn off the diagnostics of unused arguments, local variables, and assignments
-during prototyping:
+Prefer `match_by = "code"`: diagnostic messages may change in any JETLS
+release, after which a message pattern may stop matching.
 
-```toml
-[[diagnostic.patterns]]
-pattern = "binding/unused/.*"
-match_by = "code"
-match_type = "regex"
-severity = "off"
+See [`[[diagnostic.patterns]]`](@ref config/diagnostic/patterns) for the full
+syntax, the severity values, which pattern applies when several match, and
+more examples. The [`[diagnostic]`](@ref config/diagnostic) section of the
+configuration also has settings for all diagnostics, for those of unopened
+files, and for unused variables whose names start with `_`.
+
+### [Comment directives](@id diagnostic/configuring/comment-directives)
+
+You can also suppress diagnostics at specific places in your code with
+`# jetls:` comments:
+
+```julia
+function port_number(config::Dict{String,String})
+    # jetls: disable-next=call/no-method -- `load_config` always sets "port"
+    return parse(Int,
+                 get(config, "port", nothing))
+end
+
+function on_click(event, window)  # jetls: disable-line=binding/unused/argument
+    return println("clicked at ", event)
+end
 ```
 
-Temporarily turn off the diagnostics of calls with no matching method, which
-can be noisy where inference cannot tell the types of the arguments:
+- `# jetls: disable-next=<codes>`, on a line of its own, suppresses the
+  diagnostics on the lines of the outermost syntax node that starts at the
+  first token after the comment, such as a statement or an argument. A
+  directive above a multi-line expression thus covers all of its lines, and a
+  directive above a `function` definition covers its whole body. Blank lines
+  and other comments may come in between. A `disable-next` directive after
+  code is ignored.
+- `# jetls: disable-line=<codes>`, after code, suppresses the diagnostics on
+  its own line.
 
-```toml
-[[diagnostic.patterns]]
-pattern = "call/no-method"
-match_by = "code"
-match_type = "literal"
-severity = "off"
-```
+`<codes>` is a comma-separated list of the [diagnostic codes](@ref diagnostic/code),
+which are matched exactly: patterns and [legacy codes](@ref diagnostic/code/legacy)
+are not supported. A reason may follow ` -- `. A diagnostic is suppressed when
+its code is listed and its range starts on one of the lines the directive
+covers.
 
-For complete configuration options, severity values, pattern matching syntax,
-and more examples, see the [`[diagnostic]` configuration](@ref config/diagnostic)
-section in the [JETLS configuration](@ref config) page.
+Type inference reports a diagnostic at the first line of its statement on
+Julia 1.13 and earlier. On Julia 1.14 and later, it reports the diagnostic at
+the code that causes it, except for most code within macro calls, which it
+reports at line granularity (see [Sources and analysis stages](@ref diagnostic/source)).
+A `disable-next` directive above the statement suppresses the diagnostic in
+all of these cases, while a `disable-line` directive may not.
+
+Directives suppress the [`JETLS/live`](@ref diagnostic/source) and
+[`JETLS/save`](@ref diagnostic/source) diagnostics, except
+[`syntax/parse-error`](@ref diagnostic/reference/syntax/parse-error) and the
+[`code-loading/skipped`](@ref diagnostic/reference/code-loading/skipped)
+diagnostics at the top of files, which concern whole files; use
+[diagnostic patterns](@ref config/diagnostic/patterns) with `path` for those.
+
+!!! tip "Code action available"
+    Use the "Disable `<code>` for this statement" code action to insert a
+    `# jetls: disable-next=<code>` comment above the innermost statement that
+    contains the diagnostic and starts its line, or to add the code to the
+    `disable-next` directive that is already there.
 
 ### [Legacy codes](@id diagnostic/code/legacy)
 

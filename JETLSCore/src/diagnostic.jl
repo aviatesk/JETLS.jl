@@ -763,14 +763,18 @@ toplevel_warning_report_to_diagnostic_impl(::ToplevelWarningReport, ::Union{File
 
 function toplevel_warning_reports_to_diagnostics!(
         uri2diagnostics::URI2Diagnostics, reports::Vector{ToplevelWarningReport},
-        server::Server, postprocessor::JET.PostProcessor
+        server::Server, postprocessor::JET.PostProcessor;
+        lookup_file_info = Returns(nothing)
     )
     for report in reports
         uri = toplevel_warning_report_to_uri(report)
         haskey(uri2diagnostics, uri) || continue
-        # Positions in reports refer to the text full-analysis read: the saved content for
-        # synced files and the on-disk content otherwise, never the live buffer content
-        fi = @something(get_saved_file_info(server.state, uri),
+        # Positions in reports refer to the text full-analysis read, which
+        # `lookup_file_info(uri)` returns: the live content for unsaved buffers, whose saved
+        # cache keeps the content at opening, the saved content for other synced files, and
+        # the on-disk content otherwise
+        fi = @something(lookup_file_info(uri)::Union{Nothing,FileInfo,SavedFileInfo},
+                get_saved_file_info(server.state, uri),
                 get_unsynced_file_info!(server.state, uri), continue)
         diagnostic = toplevel_warning_report_to_diagnostic(report, fi, postprocessor)
         push!(uri2diagnostics[uri], diagnostic)
@@ -3875,6 +3879,9 @@ end
 # can tell them apart by their legacy codes, turns the former off or makes it less severe
 # than the latter. Unlike the current live diagnostics, these messages keep hiding
 # diagnostics fixed before the next save, and also serve clients that pull live diagnostics.
+# The live diagnostics that diagnostic directives suppress still hide their duplicates, as
+# the two may start on different lines, e.g. the full analysis on Julia 1.13 reports the
+# line of the statement rather than that of the name.
 function update_lowering_undef_globals!(server::Server, analysis_result::AnalysisResult)
     state = server.state
     def_used_names_cache = DefUsedNamesCache()
@@ -3885,7 +3892,7 @@ function update_lowering_undef_globals!(server::Server, analysis_result::Analysi
             fi = @something (is_synchronized(state, uri) ? get_file_info(state, uri) :
                 get_unsynced_file_info!(state, uri)) continue
             for diagnostic in compute_live_diagnostics!(def_used_names_cache, server, uri,
-                    fi, #=snapshot=#nothing, DUMMY_CANCEL_FLAG)
+                    fi, #=snapshot=#nothing, DUMMY_CANCEL_FLAG; apply_directives = false)
                 diagnostic.code == BINDING_UNDEF_GLOBAL_CODE || continue
                 push!(messages, get_raw_message(diagnostic))
             end
@@ -4294,18 +4301,22 @@ end
 
 # Computes the raw live diagnostics of a file. Falls back to parsed-stream diagnostics
 # when the file has parse errors, otherwise runs the lowering-based analyses and reports
-# any parse warnings alongside them.
+# any parse warnings alongside them, without those that diagnostic directives suppress
+# unless `apply_directives=false`.
 function compute_live_diagnostics!(
         def_used_names_cache::DefUsedNamesCache, server::Server, uri::URI, fi::FileInfo,
         snapshot::Union{Nothing,DocumentSnapshot}, cancel_flag::CancelFlag;
-        lookup_func = nothing
+        lookup_func = nothing, apply_directives::Bool = true
     )
     JS.any_error(fi.parsed_stream) && return parsed_stream_to_diagnostics(fi)
     diagnostics = toplevel_lowering_diagnostics!(
         def_used_names_cache, server, uri, fi, snapshot, cancel_flag; lookup_func)
-    isempty(fi.parsed_stream.diagnostics) && return diagnostics
-    # `diagnostics` may be the per-file cache's own vector
-    return append!(parsed_stream_to_diagnostics(fi), diagnostics)
+    if !isempty(fi.parsed_stream.diagnostics)
+        # `diagnostics` may be the per-file cache's own vector
+        diagnostics = append!(parsed_stream_to_diagnostics(fi), diagnostics)
+    end
+    apply_directives || return diagnostics
+    return apply_diagnostic_directives(diagnostics, fi)
 end
 
 # Rescans the workspace, recomputes the files whose fingerprint moved, and republishes

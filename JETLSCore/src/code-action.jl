@@ -50,23 +50,30 @@ function handle_CodeActionRequest(
             code_actions, server, uri, msg.params.context.diagnostics)
         return send(server, CodeActionResponse(; id = msg.id, result = code_actions))
     end
+    diagnostics = msg.params.context.diagnostics
     if wants_quickfix_actions
-        quickfix_code_actions!(code_actions, server, uri, msg.params.context.diagnostics)
+        quickfix_code_actions!(code_actions, server, uri, diagnostics)
     end
-    if wants_kindless_actions
+    wants_disable_actions = wants_quickfix_actions && any(is_disableable_diagnostic, diagnostics)
+    if wants_kindless_actions || wants_disable_actions
         result = get_file_info(server.state, uri, cancel_flag)
         if result isa ResponseError
             return send(server, CodeActionResponse(; id = msg.id, result = nothing, error = result))
         elseif !isnothing(result)
             fi = result
-            range = adjust_range(server.state, uri, msg.params.range)
-            testrunner_code_actions!(code_actions, uri, fi, range)
-            macro_expansion_code_actions!(code_actions, server, uri, fi, range)
-            type_annotation_code_actions!(code_actions, server, uri, fi, range)
+            if wants_disable_actions
+                disable_diagnostic_code_actions!(code_actions, server, uri, fi, diagnostics)
+            end
+            if wants_kindless_actions
+                range = adjust_range(server.state, uri, msg.params.range)
+                testrunner_code_actions!(code_actions, uri, fi, range)
+                macro_expansion_code_actions!(code_actions, server, uri, fi, range)
+                type_annotation_code_actions!(code_actions, server, uri, fi, range)
+            end
         end
-        # When the file info is unavailable (`isnothing(result)`), skip the kindless actions
-        # but still return any quickfix actions accumulated above, since those are derived
-        # from the request's diagnostics and do not depend on the file cache.
+        # When the file info is unavailable (`isnothing(result)`), skip the actions that
+        # need it but still return the quickfix actions accumulated above, since those are
+        # derived from the request's diagnostics and do not depend on the file cache.
     end
     return send(server, CodeActionResponse(; id = msg.id, result = code_actions))
 end
@@ -84,6 +91,93 @@ function quickfix_code_actions!(
     abstract_ref_field_code_actions!(code_actions, uri, diagnostics)
     missing_concretization_code_actions!(code_actions, server, diagnostics)
     return code_actions
+end
+
+is_disableable_diagnostic(diagnostic::Diagnostic) =
+    (diagnostic.source == DIAGNOSTIC_SOURCE_LIVE || diagnostic.source == DIAGNOSTIC_SOURCE_SAVE) &&
+    diagnostic.code isa String &&
+    diagnostic.code != SYNTAX_PARSE_ERROR_CODE && diagnostic.code != CODE_LOADING_SKIPPED_CODE
+
+# Offers to suppress each diagnostic with a `# jetls: disable-next=<code>` comment above the
+# innermost statement containing it, or by appending the code to such a comment if any.
+function disable_diagnostic_code_actions!(
+        code_actions::Vector{Union{CodeAction,Command}}, server::Server, uri::URI,
+        fi::FileInfo, diagnostics::Vector{Diagnostic}
+    )
+    st0_top = build_syntax_tree(fi)
+    directives = something(parse_diagnostic_directives(fi), DiagnosticDirective[])
+    for diagnostic in diagnostics
+        is_disableable_diagnostic(diagnostic) || continue
+        code = diagnostic.code::String
+        pos = adjust_position(server.state, uri, diagnostic.range.start)
+        first_byte = @something directive_target_byte(fi, st0_top, pos) continue
+        edit = @something disable_diagnostic_edit(fi, first_byte, directives, code) continue
+        edit_uri, range = unadjust_range(server.state, uri, edit.range)
+        push!(code_actions, CodeAction(;
+            title = "Disable `$code` for this statement",
+            kind = CodeActionKind.QuickFix,
+            diagnostics = Diagnostic[diagnostic],
+            edit = WorkspaceEdit(;
+                changes = Dict{URI,Vector{TextEdit}}(
+                    edit_uri => TextEdit[TextEdit(; range, newText = edit.newText)]))))
+    end
+    return code_actions
+end
+
+# The first byte of the innermost statement (a child of a block or of the top level) that
+# contains `pos` and starts its line, so that a directive can be inserted on the line above.
+function directive_target_byte(fi::FileInfo, st0_top::SyntaxTree, pos::Position)
+    textbuf = fi.parsed_stream.textbuf
+    byte = max(first_text_byte(textbuf), xy_to_offset(fi, pos))
+    # ranges that cover whole lines (those of full analysis on Julia 1.13) start at the
+    # indentation, or at the parentheses around the statement
+    while byte ≤ length(textbuf) &&
+            (textbuf[byte] == UInt8(' ') || textbuf[byte] == UInt8('\t') || textbuf[byte] == UInt8('('))
+        byte += 1
+    end
+    byte ≤ length(textbuf) || return nothing
+    ancestors = byte_ancestors(st0_top, byte)
+    for i = 1:length(ancestors)-1
+        statement, parent = ancestors[i], ancestors[i+1]
+        if JS.head(parent) === :block
+            # the body of a short-form function or `->` is wrapped in a block that is not in
+            # the source, and Julia 1.13 reports its diagnostics at the line of the definition
+            JS.byte_range(parent) == JS.byte_range(statement) && continue
+        else
+            JS.head(parent) === :toplevel || continue
+        end
+        # the syntax tree drops the parentheses around a statement
+        first_byte = JS.first_byte(statement)
+        while first_byte > first_text_byte(textbuf) && textbuf[first_byte-1] == UInt8('(')
+            first_byte -= 1
+        end
+        starts_line(textbuf, first_byte) && return first_byte
+    end
+    return nothing
+end
+
+function disable_diagnostic_edit(
+        fi::FileInfo, first_byte::Int, directives::Vector{DiagnosticDirective}, code::String
+    )
+    i = findlast(directives) do directive
+        is_disable_next(directive) && directive.target_first_byte == first_byte
+    end
+    if i !== nothing
+        directive = directives[i]
+        code in directive.codes && return nothing
+        pos = offset_to_xy(fi, directive.codes_last_byte + 1)
+        return TextEdit(; range = Range(; start = pos, var"end" = pos), newText = ",$code")
+    end
+    textbuf = fi.parsed_stream.textbuf
+    line_first_byte = first_byte
+    while line_first_byte > first_text_byte(textbuf) && textbuf[line_first_byte-1] != UInt8('\n')
+        line_first_byte -= 1
+    end
+    indent = String(textbuf[line_first_byte:first_byte-1])
+    pos = offset_to_xy(fi, line_first_byte)
+    return TextEdit(;
+        range = Range(; start = pos, var"end" = pos),
+        newText = "$indent# jetls: disable-next=$code\n")
 end
 
 first_syntax_node(nodes::SyntaxList) = isempty(nodes) ? nothing : nodes[1]

@@ -276,7 +276,9 @@ to allow fine-grained control over which diagnostics to show and at what
 severity level.
 
 See the [Diagnostic](@ref diagnostic) section for complete diagnostic reference
-including all available codes, their meanings, and examples.
+including all available codes, their meanings, and examples. To suppress
+diagnostics at specific places in your code, see
+[Comment directives](@ref diagnostic/configuring/comment-directives).
 
 #### [`[diagnostic] enabled`](@id config/diagnostic/enabled)
 
@@ -509,9 +511,6 @@ match_type = "regex"
 severity = "off"
 path = "gen/**/*.jl"
 ```
-
-See the [configuring diagnostics](@ref diagnostic/configuring) section for
-additional examples and common use cases.
 
 ### [`[completion]`](@id config/completion)
 
