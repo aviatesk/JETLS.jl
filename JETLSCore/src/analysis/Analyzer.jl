@@ -495,7 +495,7 @@ cached_return_mentions_missing(@nospecialize(rt)) =
 function _cached_return_mentions_missing(@nospecialize(rt), depth::Int, budget::Int)
     (depth > MAX_TYPE_PARAMETER_DEPTH || budget ≤ 0) && return false, budget
     # `Vararg` may be the last field of a tuple `PartialStruct`
-    typ = rt isa Union{TypeVar,Core.TypeofVararg} ? rt : CC.widenconst(rt)
+    typ = rt isa TypeVar ? rt : rt isa Core.TypeofVararg ? rt : CC.widenconst(rt)
     found, budget = _mentions_missing(typ, depth, budget)
     found && return true, budget
     if rt isa Core.PartialStruct

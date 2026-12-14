@@ -78,7 +78,9 @@ written in the source.
 """
 function is_synthesized_value(st::SyntaxTree)
     JS.head(st) === :value || return false
-    st.value isa Union{Nothing,LineNumberNode} && return true
+    value = st.value
+    value === nothing && return true
+    value isa LineNumberNode && return true
     textref = BS.prov_end(st)
     # values converted from `Expr` (e.g. old-style macro output) only carry line info
     textref.source isa BS.SourceRef || return true
