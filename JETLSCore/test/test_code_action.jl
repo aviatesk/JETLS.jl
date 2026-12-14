@@ -1391,6 +1391,221 @@ end
     end
 end
 
+function get_disable_diagnostic_code_actions(
+        marked_text::AbstractString, code::String;
+        source::String = JETLSCore.DIAGNOSTIC_SOURCE_SAVE
+    )
+    text, positions = JETLSCore.get_text_and_positions(marked_text)
+    filename = joinpath(@__DIR__, "test_code_action.jl")
+    fi = JETLSCore.FileInfo(#=version=#0, text, filename; cache_tree0 = true)
+    uri = filepath2uri(filename)
+    pos = only(positions)
+    diagnostic = Diagnostic(;
+        range = Range(; start = pos, var"end" = pos), message = "message", code, source)
+    code_actions = Union{CodeAction,Command}[]
+    JETLSCore.disable_diagnostic_code_actions!(
+        code_actions, JETLSCore.Server(), uri, fi, Diagnostic[diagnostic])
+    JETLSCore.check_syntax_tree0(fi)
+    return code_actions, text, uri
+end
+
+function apply_disable_diagnostic_code_action(marked_text::AbstractString, code::String; kwargs...)
+    code_actions, text, uri = get_disable_diagnostic_code_actions(marked_text, code; kwargs...)
+    action = only(code_actions)
+    @test action.title == "Disable `$code` for this statement"
+    @test action.kind == CodeActionKind.QuickFix
+    return apply_code_action(text, action, uri)
+end
+
+@testset "disable diagnostic code actions" begin
+    # above the statement, not the line of the diagnostic
+    let text = apply_disable_diagnostic_code_action("""
+            f() = println(1,
+                          │sin(1, 2))
+            """, "call/no-method")
+        @test text == """
+            # jetls: disable-next=call/no-method
+            f() = println(1,
+                          sin(1, 2))
+            """
+        fi = JETLSCore.FileInfo(#=version=#0, text, "test_code_action.jl")
+        directive = only(JETLSCore.parse_diagnostic_directives(fi))
+        @test directive.lines == 1:2
+    end
+
+    # a range that covers the whole line, as full analysis reports on Julia 1.13
+    @test apply_disable_diagnostic_code_action("""
+        function f(x)
+        │    return sin(x, "a")
+        end
+        """, "call/no-method") == """
+        function f(x)
+            # jetls: disable-next=call/no-method
+            return sin(x, "a")
+        end
+        """
+
+    # the innermost statement that starts its line
+    @test apply_disable_diagnostic_code_action("""
+        function f(x)
+            if x; │sin(x, "a"); end
+        end
+        """, "call/no-method") == """
+        function f(x)
+            # jetls: disable-next=call/no-method
+            if x; sin(x, "a"); end
+        end
+        """
+    @test apply_disable_diagnostic_code_action("""
+        \"\"\"doc\"\"\"
+        function f(x, │y)
+            return x
+        end
+        """, "binding/unused/argument"; source = JETLSCore.DIAGNOSTIC_SOURCE_LIVE) == """
+        # jetls: disable-next=binding/unused/argument
+        \"\"\"doc\"\"\"
+        function f(x, y)
+            return x
+        end
+        """
+    # the body of a short-form function is not a statement of its own
+    @test apply_disable_diagnostic_code_action("""
+        f(x::Int) =
+            println(
+                │sin(x, "a"))
+        """, "call/no-method") == """
+        # jetls: disable-next=call/no-method
+        f(x::Int) =
+            println(
+                sin(x, "a"))
+        """
+    @test apply_disable_diagnostic_code_action("""
+        g = x ->
+            │sin(x, "a")
+        """, "call/no-method") == """
+        # jetls: disable-next=call/no-method
+        g = x ->
+            sin(x, "a")
+        """
+
+    # a statement in parentheses
+    for marked_text in ("""
+            function f(xs)
+                ys = prepare(xs)
+                (│transform(x) for x in ys)
+            end
+            """, """
+            function f(xs)
+                ys = prepare(xs)
+            │    (transform(x) for x in ys)
+            end
+            """)
+        @test apply_disable_diagnostic_code_action(marked_text, "binding/undef/global") == """
+            function f(xs)
+                ys = prepare(xs)
+                # jetls: disable-next=binding/undef/global
+                (transform(x) for x in ys)
+            end
+            """
+    end
+    @test apply_disable_diagnostic_code_action("""
+        function f(xs)
+            # jetls: disable-next=call/no-method
+            (│transform(x) for x in xs)
+        end
+        """, "binding/undef/global") == """
+        function f(xs)
+            # jetls: disable-next=call/no-method,binding/undef/global
+            (transform(x) for x in xs)
+        end
+        """
+
+    # after the UTF-8 byte order mark that a file may start with
+    for marked_text in (
+            "\ufeffon_click(event, │window) = event\n",
+            "│\ufeffon_click(event, window) = event\n")
+        @test apply_disable_diagnostic_code_action(marked_text, "binding/unused/argument") ==
+            "\ufeff# jetls: disable-next=binding/unused/argument\non_click(event, window) = event\n"
+    end
+
+    # appended to the directive of the statement
+    @test apply_disable_diagnostic_code_action("""
+        function f(x)
+            # jetls: disable-next=binding/unused/local -- the reason
+            y = │sin(x, "a")
+        end
+        """, "call/no-method") == """
+        function f(x)
+            # jetls: disable-next=binding/unused/local,call/no-method -- the reason
+            y = sin(x, "a")
+        end
+        """
+
+    # not offered
+    let (code_actions, _, _) = get_disable_diagnostic_code_actions("""
+            function f(x)
+                # jetls: disable-next=call/no-method
+                y = │sin(x, "a")
+            end
+            """, "call/no-method")
+        @test isempty(code_actions)
+    end
+    for (code, source) in (
+            ("test/failure", JETLSCore.DIAGNOSTIC_SOURCE_EXTRA),
+            ("syntax/parse-error", JETLSCore.DIAGNOSTIC_SOURCE_LIVE),
+            ("code-loading/skipped", JETLSCore.DIAGNOSTIC_SOURCE_SAVE))
+        code_actions, _, _ = get_disable_diagnostic_code_actions("""
+            │f() = sin(1, 2)
+            """, code; source)
+        @test isempty(code_actions)
+    end
+end
+
+@testset "disable diagnostic code actions for notebook cells" begin
+    recorder = JETLSCore.ServerMessageRecorder()
+    server = JETLSCore.Server(; callback = recorder)
+    state = server.state
+    notebook_uri = URI("file:///disable-diagnostic.ipynb")
+    cells = JETLSCore.NotebookCellInfo[
+        JETLSCore.NotebookCellInfo(
+            URI("vscode-notebook-cell:/disable-diagnostic.ipynb#W$(i)sZmlsZQ%3D%3D"),
+            NotebookCellKind.Code, 1, text)
+        for (i, text) in enumerate(["x = 1\ny = 2", "function f(x)\n    return sin(x, \"a\")\nend"])]
+    notebook = JETLSCore.NotebookInfo(
+        1, "jupyter-notebook", state.encoding, cells, JETLSCore.concatenate_cells(cells))
+    JETLSCore.store!(state.notebook_cache) do cache
+        Base.PersistentDict(cache, notebook_uri => notebook), nothing
+    end
+    JETLSCore.store!(state.cell_to_notebook) do cache
+        for cell in cells
+            cache = Base.PersistentDict(cache, cell.uri => notebook_uri)
+        end
+        cache, nothing
+    end
+    JETLSCore.cache_notebook_file_info!(server, notebook_uri, notebook)
+    cell2 = cells[2].uri
+    diagnostic = Diagnostic(;
+        range = Range(;
+            start = Position(; line = 1, character = 11),
+            var"end" = Position(; line = 1, character = 22)),
+        message = "message",
+        code = JETLSCore.CALL_NO_METHOD_CODE,
+        source = JETLSCore.DIAGNOSTIC_SOURCE_SAVE)
+    msg = CodeActionRequest(; id = 1, params = CodeActionParams(;
+        textDocument = TextDocumentIdentifier(; uri = cell2),
+        range = diagnostic.range,
+        context = CodeActionContext(;
+            diagnostics = Diagnostic[diagnostic], only = [CodeActionKind.QuickFix])))
+    JETLSCore.handle_CodeActionRequest(server, msg, JETLSCore.DUMMY_CANCEL_FLAG)
+    response = take!(recorder.sent_queue)
+    @test response isa CodeActionResponse
+    action = only(response.result)
+    @test action.title == "Disable `call/no-method` for this statement"
+    edit = only(action.edit.changes[cell2])
+    @test edit.range.start == edit.range.var"end" == Position(; line = 1, character = 0)
+    @test edit.newText == "    # jetls: disable-next=call/no-method\n"
+end
+
 function get_orphaned_docstring_code_actions(text::AbstractString)
     filename = joinpath(@__DIR__, "test_code_action.jl")
     fi = JETLSCore.FileInfo(#=version=#0, text, filename)

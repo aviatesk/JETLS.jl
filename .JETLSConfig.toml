@@ -35,16 +35,6 @@ match_type = "regex"
 severity = "off"
 path = "JETLSCore/src/utils/JETLSTestModule.jl"
 
-# TODO [JETLS]
-# When Revise updates the `Server` type graph, analyzing `run_serve` in the latest world
-# sees an impossible assignment from latest `Server(endpoint)` to the old typed global.
-[[diagnostic.patterns]]
-pattern = "no matching method found `convert.*@world.JETLSCore[.]Server.*::JETLSCore[.]Server"
-match_by = "message"
-match_type = "regex"
-severity = "off"
-path = "JETLSCore/src/app/cli-serve.jl"
-
 # Markdown elements hold content of any kind, e.g. strings, elements, and interpolated
 # values, in `Vector{Any}` or untyped fields, `MD.meta` holds metadata of any kind, and
 # `Config` holds parser functions. `MarkdownSource` maps the elements and their content

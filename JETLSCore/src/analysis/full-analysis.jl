@@ -1104,17 +1104,19 @@ function new_analysis_result(
     else
         uri2diagnostics = URI2Diagnostics(uri => Diagnostic[] for uri in keys(analyzed_file_infos))
         postprocessor = JET.PostProcessor(result.res.actual2virtual)
-        toplevel_warning_reports_to_diagnostics!(uri2diagnostics, interp.warning_reports, interp.server, postprocessor)
         lookup_file_info = let state = interp.server.state, infos = analyzed_file_infos, texts = interp.analyzed_texts
             uri::URI -> haskey(infos, uri) ? analyzed_file_info!(texts, state, uri) : nothing
         end
+        toplevel_warning_reports_to_diagnostics!(uri2diagnostics, interp.warning_reports, interp.server, postprocessor;
+            lookup_file_info)
         jet_result_to_diagnostics!(uri2diagnostics, result, result_world, postprocessor;
             markdown_rendering = supports(interp.server, :textDocument, :diagnostic, :markupMessageSupport),
             displaysize = interp.server.state.cli_mode ? cli_message_displaysize() : nothing,
             ignore_toplevel_error_report = is_parse_error_recovery_report(
                 interp, result.res.toplevel_error_report),
             lookup_file_info)
-        uri2diagnostics
+        # the diagnostics refer to the lines of the analyzed texts, not of the current ones
+        apply_diagnostic_directives!(uri2diagnostics, lookup_file_info)
     end
 
     entry = request.entry
@@ -1581,6 +1583,9 @@ function analyze_package_with_revise(
     inference_reports = collect_displayable_reports(progress.reports, keys(uri2diagnostics))
     unique!(JET.aggregation_policy(analyzer), inference_reports)
     jet_inference_error_reports_to_diagnostics!(uri2diagnostics, inference_reports, world, postprocessor)
+    lookup_file_info = (uri::URI) -> @something(get_saved_file_info(server.state, uri),
+        get_unsynced_file_info!(server.state, uri), Some(nothing))
+    apply_diagnostic_directives!(uri2diagnostics, lookup_file_info)
     actual2virtual = pkgmod => pkgmod # No virtual module for Revise-based analysis
 
     newanalyzer = update_analyzer_world(analyzer, world)

@@ -1341,7 +1341,8 @@ end
             include("other.jl")
             end
             """)
-        write(otherfile, "other() = undefined_other()\n")
+        # directives do not suppress the diagnostic at the top of a skipped file
+        write(otherfile, "other() = undefined_other()  # jetls: disable-line=code-loading/skipped\n")
         withserver(; rootUri = filepath2uri(root_path)) do (; server, writereadmsg)
             for (path, named) in ((pkgfile, "`src/TestAnalysisExcluded.jl`"),
                                   (otherfile, "`$(uri2filename(filepath2uri(pkgfile)))`"))
