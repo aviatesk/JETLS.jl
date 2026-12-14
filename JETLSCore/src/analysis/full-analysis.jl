@@ -894,7 +894,7 @@ function update_analysis_cache!(
         for uri in analyzed_uris
             info = get(cache, uri, nothing)
             if (info isa AnalysisResult && info.entry != analysis_result.entry &&
-                !any(result -> result === info, displaced))
+                !CC.contains_is(displaced, info))
                 push!(displaced, info)
             end
             new_cache[uri] = analysis_result

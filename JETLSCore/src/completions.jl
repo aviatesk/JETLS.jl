@@ -1145,7 +1145,7 @@ function resolve_global_completion_item(
                 obj = statetyp isa Core.Const ? statetyp.val : nothing
             end
             if obj isa Type
-                if obj in builtin_types
+                if CC.contains_is(builtin_types, obj)
                     detail = "[builtin type]"
                     kind = CompletionItemKind.Constant
                 else
@@ -1153,7 +1153,7 @@ function resolve_global_completion_item(
                     kind = CompletionItemKind.Struct
                 end
             elseif obj isa Function
-                if obj isa Core.Builtin && obj in builtin_functions
+                if obj isa Core.Builtin && CC.contains_is(builtin_functions, obj)
                     detail = "[builtin function]"
                     kind = CompletionItemKind.Constant
                 else

@@ -989,7 +989,7 @@ end
 
 function has_missing_member(@nospecialize t)
     t = CC.widenconst(t)
-    return t isa Union && any(@nospecialize(u)->u===Missing, Base.uniontypes(t))
+    return t isa Union && CC.contains_is(Base.uniontypes(t), Missing)
 end
 
 has_base_method_match(matches::CC.MethodMatches) = has_base_method_match(matches.info)
