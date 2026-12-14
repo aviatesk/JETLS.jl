@@ -589,6 +589,62 @@ setfield_setproperty_error(o::SetfieldSetproperty) = (o.missing = 1; nothing)
     end
 end
 
+write_immutable_field(o::ImmutableFields) = (o.x = 1; nothing)
+
+mutable struct ConstFields
+    const x::Int
+    y::Int
+end
+write_const_field(o::ConstFields) = (o.x = 1; nothing)
+write_nonconst_field(o::ConstFields) = (o.y = 1; nothing)
+function reset_writable_fields!(o)
+    for f in fieldnames(typeof(o))
+        isconst(typeof(o), f) || setproperty!(o, f, 0)
+    end
+    return o
+end
+
+@testset "read-only field write analysis" begin
+    let result = analyze_call(write_immutable_field; report_target_modules=(@__MODULE__,))
+        reports = get_reports(result)
+        @test length(reports) == 1
+        r = only(reports)
+        @test r isa ImmutableFieldWriteReport && r.type === ImmutableFields
+        @test primary_frame_signature(r) == "write_immutable_field(o::ImmutableFields)"
+    end
+    let result = analyze_call(write_const_field; report_target_modules=(@__MODULE__,))
+        reports = get_reports(result)
+        @test length(reports) == 1
+        r = only(reports)
+        @test r isa ConstFieldWriteReport && r.type === ConstFields && r.field === :x
+        @test primary_frame_signature(r) == "write_const_field(o::ConstFields)"
+    end
+    let result = analyze_call(write_nonconst_field; report_target_modules=(@__MODULE__,))
+        @test isempty(get_reports(result))
+    end
+    # field names that are not constant may be guarded by reflection
+    let result = analyze_call(reset_writable_fields!, (ImmutableFields,);
+            report_target_modules=(@__MODULE__,))
+        @test isempty(get_reports(result))
+    end
+    let result = analyze_call((ConstFields,)) do o
+            setfield!(o, :x, 1)
+        end
+        reports = get_reports(result)
+        @test length(reports) == 1
+        @test only(reports) isa ConstFieldWriteReport
+    end
+    # `modifyproperty!` fails at the mutability check of `modifyfield!` for `Nothing`
+    let result = analyze_call((Union{Nothing,AtomicFields},)) do o
+            @atomic o.x += 1
+        end
+        reports = get_reports(result)
+        @test length(reports) == 1
+        r = only(reports)
+        @test r isa ImmutableFieldWriteReport && r.type === Nothing
+    end
+end
+
 only_int(x::Int) = 2x
 nested_only_int_inner(x) = only_int(x)
 nested_only_int_outer(x) = nested_only_int_inner(x)

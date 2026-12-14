@@ -4,10 +4,11 @@ export LSAnalyzer, ModuleTree
 export declared_argtypes, inference_error_report_related_frames,
     inference_error_report_severity, inference_error_report_stack,
     is_parametric_closure_type, reset_report_target_modules!
-export AmbiguousMethodReport, BoundsErrorReport, DeprecatedCallReport, FailingTestReport,
-    FieldErrorReport, InvokeTypeErrorReport, KeywordTypeErrorReport, MethodErrorReport,
-    NoMethodMatchReport, NonBooleanCondErrorReport, TypeAssertErrorReport, TypeErrorReport,
-    UndefKeywordErrorReport, UndefVarErrorReport, UnsupportedKeywordArgReport
+export AmbiguousMethodReport, BoundsErrorReport, ConstFieldWriteReport, DeprecatedCallReport,
+    FailingTestReport, FieldErrorReport, ImmutableFieldWriteReport, InvokeTypeErrorReport,
+    KeywordTypeErrorReport, MethodErrorReport, NoMethodMatchReport, NonBooleanCondErrorReport,
+    TypeAssertErrorReport, TypeErrorReport, UndefKeywordErrorReport, UndefVarErrorReport,
+    UnsupportedKeywordArgReport
 export RelatedEntryFrame, RelatedFrame, RelatedFrameKind, RelatedOriginFrame, RelatedViaFrame
 
 using Core.IR
@@ -426,7 +427,7 @@ field name, including each split of a union-split `getproperty` or `setproperty!
 which then surface at the in-scope call site via `collect_callee_reports!`. This overload
 keeps const-prop' going in that case.
 This is currently scoped to the methods of `getproperty`, `setproperty!` and the other
-property access functions: only the missing field diagnostics benefit from analyzing
+property access functions: only the field diagnostics benefit from analyzing
 always-throwing callees currently, while relaxing the bail-out for every always-throwing
 call (`error` etc.) costs roughly +10% of full-analysis time for no additional reports.
 """
@@ -1203,6 +1204,8 @@ Subtypes:
 - `UndefVarErrorReport`: Undefined global bindings (corresponding to `UndefVarError`)
 - `FieldErrorReport`: Reads of or writes to non-existent struct fields
   (corresponding to `FieldError`)
+- `ImmutableFieldWriteReport`: Writes to fields of immutable objects
+- `ConstFieldWriteReport`: Writes to `const` fields of mutable objects
 - `BoundsErrorReport`: Out-of-bounds field access by index (corresponding to `BoundsError`)
 - `MethodErrorReport`: Errors that raise `MethodError` at runtime
   * `NoMethodMatchReport`: No matching method for a call (a dispatch failure)
@@ -1324,6 +1327,27 @@ inference_error_report_stack_impl(r::FieldErrorReport) = (length(r.vst)-r.vst_of
 inference_error_report_severity_impl(::FieldErrorReport) = DiagnosticSeverity.Warning
 scope_offset_impl(r::FieldErrorReport) = r.vst_offset
 
+@jetreport struct ImmutableFieldWriteReport <: JETLSErrorReport
+    type::DataType
+    vst_offset::Int
+end
+JETInterface.print_report_message(io::IO, r::ImmutableFieldWriteReport) =
+    print(io, lazy"immutable struct of type `$(nameof(r.type))` cannot be changed")
+inference_error_report_stack_impl(r::ImmutableFieldWriteReport) = (length(r.vst)-r.vst_offset):-1:1
+inference_error_report_severity_impl(::ImmutableFieldWriteReport) = DiagnosticSeverity.Warning
+scope_offset_impl(r::ImmutableFieldWriteReport) = r.vst_offset
+
+@jetreport struct ConstFieldWriteReport <: JETLSErrorReport
+    type::DataType
+    field::Symbol
+    vst_offset::Int
+end
+JETInterface.print_report_message(io::IO, r::ConstFieldWriteReport) =
+    print(io, lazy"const field `$(r.field)` of type `$(nameof(r.type))` cannot be changed")
+inference_error_report_stack_impl(r::ConstFieldWriteReport) = (length(r.vst)-r.vst_offset):-1:1
+inference_error_report_severity_impl(::ConstFieldWriteReport) = DiagnosticSeverity.Warning
+scope_offset_impl(r::ConstFieldWriteReport) = r.vst_offset
+
 @jetreport struct BoundsErrorReport <: JETLSErrorReport
     @nospecialize a
     i::Int
@@ -1413,18 +1437,17 @@ function report_fieldaccess!(
     obj, name = argtypes[1], argtypes[2]
     s00 = CC.widenconst(obj)
 
-    if issetfield!
-        if !CC._mutability_errorcheck(s00)
-            # msg = lazy"setfield!: immutable struct of type $s00 cannot be changed"
-            # report = BuiltinErrorReport(sv, setfield!, msg, offset)
-            # add_new_report!(analyzer, sv.result, report)
-            return true
-        end
-    end
-
     isa(name, Const) || return false
     namev = name.val
     namev isa Symbol || namev isa Int || return false
+
+    if issetfield! && !CC._mutability_errorcheck(s00)
+        objtyp = Base.unwrap_unionall(s00)
+        if objtyp isa DataType
+            add_new_report!(analyzer, sv.result, ImmutableFieldWriteReport(sv, objtyp, offset))
+        end
+        return true
+    end
 
     f === getfield && is_type_kind_getproperty_fallback(sv, obj) && return false
     s = Base.unwrap_unionall(s00)
@@ -1458,7 +1481,12 @@ function report_fieldaccess!(
     fidx = CC._getfield_fieldindex(s, name)
     if fidx !== nothing
         nf = length(Base.datatype_fieldtypes(s))
-        1 ≤ fidx ≤ nf && return false
+        if 1 ≤ fidx ≤ nf
+            issetfield! && isconst(s, fidx) || return false
+            add_new_report!(analyzer, sv.result,
+                ConstFieldWriteReport(sv, s, fieldname(s, fidx), offset))
+            return true
+        end
     end
 
     objtyp = s

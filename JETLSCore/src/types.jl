@@ -669,6 +669,7 @@ const CALL_KEYWORD_TYPE_MISMATCH_CODE = "call/keyword/type-mismatch"
 const TYPE_ASSERTION_FAILURE_CODE = "type-assertion/failure"
 const FIELD_READ_MISSING_CODE = "field/read/missing"
 const FIELD_WRITE_MISSING_CODE = "field/write/missing"
+const FIELD_WRITE_READONLY_CODE = "field/write/readonly"
 const INDEX_READ_BOUNDS_CODE = "index/read/bounds"
 const DOCSTRING_ORPHANED_CODE = "docstring/orphaned"
 const DEPRECATION_BINDING_CODE = "deprecation/binding"
@@ -718,6 +719,7 @@ const ALL_DIAGNOSTIC_CODES = Set{String}(String[
     TYPE_ASSERTION_FAILURE_CODE,
     FIELD_READ_MISSING_CODE,
     FIELD_WRITE_MISSING_CODE,
+    FIELD_WRITE_READONLY_CODE,
     INDEX_READ_BOUNDS_CODE,
     DOCSTRING_ORPHANED_CODE,
     DEPRECATION_BINDING_CODE,

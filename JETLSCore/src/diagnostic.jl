@@ -719,6 +719,8 @@ function inference_error_report_code(@nospecialize report::JET.InferenceErrorRep
         end
     elseif report isa FieldErrorReport
         return report.write ? FIELD_WRITE_MISSING_CODE : FIELD_READ_MISSING_CODE
+    elseif report isa ImmutableFieldWriteReport || report isa ConstFieldWriteReport
+        return FIELD_WRITE_READONLY_CODE
     elseif report isa BoundsErrorReport
         return INDEX_READ_BOUNDS_CODE
     elseif report isa NoMethodMatchReport

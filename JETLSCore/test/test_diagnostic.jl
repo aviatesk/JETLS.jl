@@ -573,6 +573,11 @@ end
         x.propert = 0  # FieldError: type `MyMutableStruct` has no field `propert`, available fields: `property` (JETLS field/write/missing)
         return x
     end
+    function readonly_field_write_error()
+        x = MyStruct(42)
+        x.property = 0  # immutable struct of type `MyStruct` cannot be changed (JETLS field/write/readonly)
+        return x
+    end
 
     f32(x::Float32) = sin(x) + cos(x)
     call_f32(x) = f32(x)
@@ -591,13 +596,15 @@ end
             @test raw_res isa PublishDiagnosticsNotification
             @test raw_res.params.uri == uri
 
-            found_diagnostic1 = found_diagnostic2 = found_diagnostic3 = false
+            found_diagnostic1 = found_diagnostic2 = found_diagnostic3 = found_diagnostic4 = false
             for diag in raw_res.params.diagnostics
                 if diag.source == JETLSCore.DIAGNOSTIC_SOURCE_SAVE
                     if diag.code == JETLSCore.FIELD_READ_MISSING_CODE && occursin("type `MyStruct` has no field `propert`, available fields: `property`", diag.message)
                         found_diagnostic1 = true
                     elseif diag.code == JETLSCore.FIELD_WRITE_MISSING_CODE && occursin("type `MyMutableStruct` has no field `propert`, available fields: `property`", diag.message)
                         found_diagnostic3 = diag.range.start.line == 12
+                    elseif diag.code == JETLSCore.FIELD_WRITE_READONLY_CODE && occursin("immutable struct of type `MyStruct` cannot be changed", diag.message)
+                        found_diagnostic4 = diag.range.start.line == 17
                     elseif diag.code == JETLSCore.CALL_NO_METHOD_CODE && occursin("no matching method found `f32(::Float64)`", diag.message)
                         related2 = something(diag.relatedInformation, DiagnosticRelatedInformation[])
                         related_messages2 = map(info -> info.message, related2)
@@ -608,6 +615,7 @@ end
             @test found_diagnostic1
             @test found_diagnostic2
             @test found_diagnostic3
+            @test found_diagnostic4
         end
     end
 end
