@@ -317,23 +317,30 @@ end
 """
     jet_frame_to_range(frame::JET.VirtualFrame, lookup_file_info = Returns(nothing)) -> Range
 
-Return the range of the code that `frame` locates: the byte range of the code when `frame`
-records it and `lookup_file_info(uri)` returns the file info of the analyzed text of `frame.file`,
-or the whole line otherwise.
+Return the range of the code that `frame` locates: the range that
+[`jet_frame_to_code_range`](@ref) returns, or the whole line when it returns `nothing`.
 """
-function jet_frame_to_range(frame, lookup_file_info = Returns(nothing))
+jet_frame_to_range(frame, lookup_file_info = Returns(nothing)) =
+    @something jet_frame_to_code_range(frame, lookup_file_info) line_range(JET.fixed_line_number(frame))
+
+"""
+    jet_frame_to_code_range(
+            frame::JET.VirtualFrame, lookup_file_info = Returns(nothing)
+        ) -> Union{Nothing,Range}
+
+Return the range of the code that `frame` locates by its byte range, when `frame` records
+one and `lookup_file_info(uri)` returns the file info of the analyzed text of `frame.file`,
+or `nothing` otherwise.
+"""
+function jet_frame_to_code_range(frame, lookup_file_info = Returns(nothing))
     line = JET.fixed_line_number(frame)
     span = frame.span
-    if line == frame.line && span !== nothing
-        uri = jet_frame_to_uri(frame)
-        fi = uri === nothing ? nothing : lookup_file_info(uri)::Union{Nothing,FileInfo,SavedFileInfo}
-        if fi !== nothing
-            range = byte_range_to_range(JET.byte_range(span), fi)
-            # the text of `fi` may have been changed since the analysis
-            range.start.line == line - 1 && return range
-        end
-    end
-    return line_range(line)
+    line == frame.line && span !== nothing || return nothing
+    uri = @something jet_frame_to_uri(frame) return nothing
+    fi = @something lookup_file_info(uri)::Union{Nothing,FileInfo,SavedFileInfo} return nothing
+    range = byte_range_to_range(JET.byte_range(span), fi)
+    # the text of `fi` may have been changed since the analysis
+    return range.start.line == line - 1 ? range : nothing
 end
 
 # 1 based line to LSP-compatible line range
@@ -680,13 +687,19 @@ function jet_inference_error_report_to_diagnostic(
         push!(relatedInformation, DiagnosticRelatedInformation(; location, message))
     end
     code = inference_error_report_code(report)
+    code_range = jet_frame_to_code_range(topframe, lookup_file_info)
+    # Clients strike through the code tagged as deprecated, so a diagnostic that falls back
+    # to the whole line is not tagged
+    tags = report isa DeprecatedCallReport && code_range !== nothing ?
+        DiagnosticTag.Ty[DiagnosticTag.Deprecated] : nothing
     return Diagnostic(;
-        range = jet_frame_to_range(topframe, lookup_file_info),
+        range = @something(code_range, line_range(JET.fixed_line_number(topframe))),
         severity = inference_error_report_severity(report),
         message,
         source = DIAGNOSTIC_SOURCE_SAVE,
         code,
         codeDescription = diagnostic_code_description(code),
+        tags,
         relatedInformation)
 end
 

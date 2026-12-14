@@ -2366,9 +2366,6 @@ end
 # DeprecatedCallReport
 # --------------------
 
-# Unlike the `deprecation/*` diagnostics of lowering analysis, the diagnostic of this
-# report is not tagged with `DiagnosticTag.Deprecated`, since inference diagnostics span
-# the whole line of the call, which clients would render struck through.
 @jetreport struct DeprecatedCallReport <: JETLSErrorReport
     message::String
 end

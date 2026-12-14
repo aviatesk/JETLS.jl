@@ -2108,7 +2108,8 @@ Deprecation diagnostics report uses of deprecated bindings and methods.
 Reported when code accesses a global binding deprecated with
 `@deprecate_binding` or `Base.deprecate`, either by name or as
 `Module.name`. The message includes the replacement suggested by
-`@deprecate_binding`.
+`@deprecate_binding`. The name is marked with the `Deprecated`
+tag.[^deprecated_tag]
 
 Example, with a dependency `Shapes` that deprecates `Point` in favor of
 `Point2D`:
@@ -2177,7 +2178,8 @@ suggested replacement.
 
 [Lowering](@ref diagnostic/stage/lowering) reports uses of a function whose
 methods are all deprecated, either by name or as `Module.name`, as you edit
-(source: `JETLS/live`). Example, with a dependency `Geometry` that deprecates
+(source: `JETLS/live`). The name is marked with the `Deprecated`
+tag.[^deprecated_tag] Example, with a dependency `Geometry` that deprecates
 `distance` in favor of `euclidean`:
 
 > `Geometry/src/Geometry.jl`
@@ -2226,6 +2228,11 @@ arguments tell which methods a call reaches:
 ```@diagnostics; codes = ["deprecation/method"]
 unit(i::CartesianIndex) = one(i)
 ```
+
+On Julia 1.14 and later, the call is marked with the `Deprecated` tag as well.
+A call that the diagnostic highlights by the whole line, such as most calls
+within macro calls, is not marked, since editors would strike through the
+whole line.
 
 When an argument has a `Union` of a few types, JETLS considers each of the types
 separately, and reports the call if it matches only deprecated methods for any
@@ -2382,7 +2389,8 @@ editor does not show JETLS diagnostics for TOML files.
 
 Reported on a deprecated key of `.JETLSConfig.toml`. JETLS reads a deprecated
 key that has a replacement as the replacement, and ignores one that has none,
-but the key may stop being recognized in a future release.
+but the key may stop being recognized in a future release. The key is marked
+with the `Deprecated` tag.[^deprecated_tag]
 
 ```@diagnostics; file = ".JETLSConfig.toml", codes = ["config/deprecated-key"]
 [testrunner]
@@ -2402,7 +2410,7 @@ executable = "testrunner"
 
 Reported on a deprecated value of a `.JETLSConfig.toml` setting. JETLS reads
 the value as its replacement, but the value may stop being accepted in a future
-release.
+release. The value is marked with the `Deprecated` tag.[^deprecated_tag]
 
 ```@diagnostics; file = ".JETLSConfig.toml", codes = ["config/deprecated-value"]
 [full_analysis]
@@ -2569,3 +2577,7 @@ and the [`config/*`](@ref diagnostic/reference/config) codes are unchanged.
 [^unnecessary_tag]: The `Unnecessary` [diagnostic tag](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.18/specification/#diagnosticTag)
     indicates that the marked code is unnecessary or unused, which
     causes editors to display it as faded/grayed out.
+
+[^deprecated_tag]: The `Deprecated` [diagnostic tag](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.18/specification/#diagnosticTag)
+    indicates that the marked code is deprecated or obsolete, which causes
+    editors to display it with a strikethrough.

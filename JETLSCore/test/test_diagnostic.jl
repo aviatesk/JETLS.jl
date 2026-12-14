@@ -611,6 +611,9 @@ end
     @test JETLSCore.jet_frame_to_range(frame) == JETLSCore.line_range(2)
     @test JETLSCore.jet_frame_to_range((; frame..., span = nothing), Returns(fi)) == JETLSCore.line_range(2)
     @test JETLSCore.jet_frame_to_range(frame, Returns(JETLSCore.FileInfo(0, "\n" * text, path))) == JETLSCore.line_range(2)
+    @test JETLSCore.jet_frame_to_code_range(frame, Returns(fi)) == chars_range(1, 7, 16)
+    @test JETLSCore.jet_frame_to_code_range(frame) === nothing
+    @test JETLSCore.jet_frame_to_code_range((; frame..., span = nothing), Returns(fi)) === nothing
 end
 
 @testset "byte-precise inference diagnostic ranges" begin
@@ -1129,9 +1132,15 @@ end
                 diag.code == JETLSCore.DEPRECATION_METHOD_CODE &&
                     diag.source == JETLSCore.DIAGNOSTIC_SOURCE_SAVE
             end)
-            @test diag.range.start.line == 0
             @test diag.severity == DiagnosticSeverity.Information
             @test diag.message == "`one(i::CartesianIndex)` is deprecated, use `oneunit(i)` instead."
+            if BYTE_PRECISE_LOCATIONS
+                @test diag.range == chars_range(0, 26, 32)
+                @test diag.tags == [DiagnosticTag.Deprecated]
+            else
+                @test diag.range == JETLSCore.line_range(1)
+                @test diag.tags === nothing
+            end
         end
     end
 end
