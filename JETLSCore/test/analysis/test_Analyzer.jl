@@ -299,6 +299,31 @@ helper_getproperty_error(o::HelperGetproperty) = o.missing
 
 guarded_union_field(::Type{T}) where T = T isa Union ? T.a : T
 
+mutable struct MutableFields
+    x::Int
+end
+write_missing_field(o::MutableFields) = (o.missing = 1; nothing)
+
+struct ImmutableFields
+    x::Int
+end
+write_immutable_missing_field(o::ImmutableFields) = (o.missing = 1; nothing)
+
+mutable struct AtomicFields
+    @atomic x::Int
+end
+swap_missing_field(o::AtomicFields) = @atomicswap o.missing = 1
+replace_missing_field(o::AtomicFields) = @atomicreplace o.missing 1 => 2
+setonce_missing_field(o::AtomicFields) = @atomiconce o.missing = 1
+modify_missing_field(o::AtomicFields) = @atomic o.missing += 1
+modify_existing_field(o::AtomicFields) = @atomic o.x += 1
+
+mutable struct SetfieldSetproperty
+    x::Int
+end
+Base.setproperty!(o::SetfieldSetproperty, s::Symbol, v) = setfield!(o, s, v)
+setfield_setproperty_error(o::SetfieldSetproperty) = (o.missing = 1; nothing)
+
 @testset "FieldError analysis" begin
     let result = analyze_call((Some{Int},)) do some
             some.value
@@ -311,7 +336,7 @@ guarded_union_field(::Type{T}) where T = T isa Union ? T.a : T
         reports = get_reports(result)
         @test length(reports) == 1
         r = only(reports)
-        @test r isa FieldErrorReport && r.type === Some{Int} && r.field === :val
+        @test r isa FieldErrorReport && r.type === Some{Int} && r.field === :val && !r.write
     end
     let result = analyze_call((Some,)) do some
             some.val
@@ -364,7 +389,98 @@ guarded_union_field(::Type{T}) where T = T isa Union ? T.a : T
         reports = get_reports(result)
         @test length(reports) == 1
         r = only(reports)
-        @test r isa FieldErrorReport && r.field === :val
+        @test r isa FieldErrorReport && r.field === :val && !r.write
+    end
+
+    # writes to missing fields: the default `setproperty!` fails at `fieldtype`
+    let result = analyze_call(write_missing_field; report_target_modules=(@__MODULE__,))
+        reports = get_reports(result)
+        @test length(reports) == 1
+        r = only(reports)
+        @test r isa FieldErrorReport && r.type === MutableFields && r.field === :missing && r.write
+        @test primary_frame_signature(r) == "write_missing_field(o::MutableFields)"
+    end
+    let result = analyze_call(swap_missing_field; report_target_modules=(@__MODULE__,))
+        reports = get_reports(result)
+        @test length(reports) == 1
+        r = only(reports)
+        @test r isa FieldErrorReport && r.field === :missing && r.write
+    end
+    let result = analyze_call(replace_missing_field; report_target_modules=(@__MODULE__,))
+        reports = get_reports(result)
+        @test length(reports) == 1
+        r = only(reports)
+        @test r isa FieldErrorReport && r.field === :missing && r.write
+        @test primary_frame_signature(r) == "replace_missing_field(o::AtomicFields)"
+    end
+    let result = analyze_call(setonce_missing_field; report_target_modules=(@__MODULE__,))
+        reports = get_reports(result)
+        @test length(reports) == 1
+        r = only(reports)
+        @test r isa FieldErrorReport && r.field === :missing && r.write
+        @test primary_frame_signature(r) == "setonce_missing_field(o::AtomicFields)"
+    end
+    # `modifyproperty!` calls `modifyfield!` without `fieldtype`
+    let result = analyze_call(modify_missing_field; report_target_modules=(@__MODULE__,))
+        reports = get_reports(result)
+        @test length(reports) == 1
+        r = only(reports)
+        @test r isa FieldErrorReport && r.type === AtomicFields && r.field === :missing && r.write
+        @test primary_frame_signature(r) == "modify_missing_field(o::AtomicFields)"
+    end
+    let result = analyze_call(modify_existing_field; report_target_modules=(@__MODULE__,))
+        @test isempty(get_reports(result))
+    end
+    # a constant field selector that is neither a `Symbol` nor an `Int`, e.g. `count` with
+    # its colon omitted
+    let result = analyze_call((MutableFields,)) do o
+            getfield(o, count)
+        end
+        @test isempty(get_reports(result))
+    end
+    let result = analyze_call((AtomicFields,)) do o
+            Core.modifyfield!(o, count, +, 1, :monotonic)
+        end
+        @test isempty(get_reports(result))
+    end
+    let result = analyze_call((MutableFields,)) do o
+            setfield!(o, :missing, 1)
+        end
+        reports = get_reports(result)
+        @test length(reports) == 1
+        r = only(reports)
+        @test r isa FieldErrorReport && r.field === :missing && r.write
+    end
+    let result = analyze_call(setfield_setproperty_error; report_target_modules=(@__MODULE__,))
+        reports = get_reports(result)
+        @test length(reports) == 1
+        r = only(reports)
+        @test r isa FieldErrorReport && r.field === :missing && r.write
+    end
+    # `setproperty!` calls that always throw
+    let result = analyze_call(write_immutable_missing_field; report_target_modules=(@__MODULE__,))
+        reports = get_reports(result)
+        @test length(reports) == 1
+        r = only(reports)
+        @test r isa FieldErrorReport && r.type === ImmutableFields && r.field === :missing && r.write
+        @test primary_frame_signature(r) == "write_immutable_missing_field(o::ImmutableFields)"
+    end
+    let result = analyze_call((Union{Nothing,MutableFields},)) do o
+            o.x = 1
+            nothing
+        end
+        reports = get_reports(result)
+        @test length(reports) == 1
+        r = only(reports)
+        @test r isa FieldErrorReport && r.type === Nothing && r.field === :x && r.write
+    end
+    let result = analyze_call((Union{Nothing,AtomicFields},)) do o
+            @atomicswap o.x = 1
+        end
+        reports = get_reports(result)
+        @test length(reports) == 1
+        r = only(reports)
+        @test r isa FieldErrorReport && r.type === Nothing && r.field === :x && r.write
     end
 
     # `getfield` on a type object accesses the fields of its kind
@@ -414,6 +530,7 @@ guarded_union_field(::Type{T}) where T = T isa Union ? T.a : T
         @test length(reports) == 1
         r = only(reports)
         @test r isa FieldErrorReport && r.type === Nothing && r.field === :foo
+        @test sprint(JET.print_report_message, r) == "FieldError: type `Nothing` has no field `foo`"
     end
     let NT = Union{@NamedTuple{regex::Int},@NamedTuple{regex::String}}
         result = analyze_call((NT,)) do x
@@ -453,6 +570,22 @@ guarded_union_field(::Type{T}) where T = T isa Union ? T.a : T
             return x.regex
         end
         @test isempty(get_reports(result))
+    end
+
+    # a tuple type without a definite number of fields, e.g. of varargs
+    let result = analyze_call((Tuple{Vararg{MutableFields}},)) do t
+            t.x
+        end
+        r = only(get_reports(result))
+        @test r isa FieldErrorReport && r.field === :x && !r.write
+        @test sprint(JET.print_report_message, r) == "FieldError: type `Tuple` has no field `x`"
+    end
+    let result = analyze_call((Tuple{Vararg{MutableFields}},)) do t
+            t.x = 0
+        end
+        r = only(get_reports(result))
+        @test r isa FieldErrorReport && r.field === :x && r.write
+        @test sprint(JET.print_report_message, r) == "FieldError: type `Tuple` has no field `x`"
     end
 end
 

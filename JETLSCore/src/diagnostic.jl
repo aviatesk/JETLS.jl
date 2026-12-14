@@ -718,7 +718,7 @@ function inference_error_report_code(@nospecialize report::JET.InferenceErrorRep
             return BINDING_UNDEF_STATIC_PARAM_CODE
         end
     elseif report isa FieldErrorReport
-        return FIELD_READ_MISSING_CODE
+        return report.write ? FIELD_WRITE_MISSING_CODE : FIELD_READ_MISSING_CODE
     elseif report isa BoundsErrorReport
         return INDEX_READ_BOUNDS_CODE
     elseif report isa NoMethodMatchReport

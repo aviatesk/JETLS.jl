@@ -410,6 +410,10 @@ non-concrete call sites in a toplevel frame created by `JET.virtual_process`.
 """
 CC.bail_out_toplevel_call(::LSAnalyzer, ::CC.InferenceState) = false
 
+const PROPERTY_ACCESS_FUNCTION_NAMES = (
+    :getproperty, :setproperty!, :swapproperty!, :modifyproperty!, :replaceproperty!,
+    :setpropertyonce!)
+
 """
     bail_out_const_call(analyzer::LSAnalyzer, ...)
 
@@ -417,14 +421,14 @@ The native compiler bails out of constant propagation when the generic inference
 already proven to be `Bottom` (i.e. the call always throws), since const-prop' cannot
 improve the return type any further. For error analysis however, const-prop'ing such a call
 is exactly what analyzes the callee frame with the constant arguments and lets it create
-precise error reports (e.g. `FieldError` for an `x.field` access with the concrete field
-name, including each split of a union-split `getproperty` call), which then surface at the
-in-scope call site via `collect_callee_reports!`. This overload keeps const-prop' going in
-that case.
-This is currently scoped to `getproperty` methods: only the field-error diagnostics benefit
-from analyzing always-throwing callees currently, while relaxing the bail-out for every
-always-throwing call (`error` etc.) costs roughly +10% of full-analysis time for no
-additional reports.
+precise error reports (e.g. `FieldError` for an `x.field` read or write with the concrete
+field name, including each split of a union-split `getproperty` or `setproperty!` call),
+which then surface at the in-scope call site via `collect_callee_reports!`. This overload
+keeps const-prop' going in that case.
+This is currently scoped to the methods of `getproperty`, `setproperty!` and the other
+property access functions: only the missing field diagnostics benefit from analyzing
+always-throwing callees currently, while relaxing the bail-out for every always-throwing
+call (`error` etc.) costs roughly +10% of full-analysis time for no additional reports.
 """
 function CC.bail_out_const_call(
         analyzer::LSAnalyzer, result::CC.MethodCallResult, si::CC.StmtInfo,
@@ -433,7 +437,7 @@ function CC.bail_out_const_call(
     ret = @invoke CC.bail_out_const_call(
         analyzer::ToplevelAbstractAnalyzer, result::CC.MethodCallResult, si::CC.StmtInfo,
         match::CC.MethodMatch, sv::CC.InferenceState)
-    if ret && match.method.name === :getproperty && result.rt === Union{}
+    if ret && match.method.name in PROPERTY_ACCESS_FUNCTION_NAMES && result.rt === Union{}
         return false
     end
     return ret
@@ -1067,6 +1071,42 @@ function CC.builtin_tfunction(analyzer::LSAnalyzer,
     return ret
 end
 
+# `modifyfield!` is inferred by `abstract_modifyop!` instead of `builtin_tfunction`
+@static if hasmethod(CC.abstract_modifyop!,
+        Tuple{CC.AbstractInterpreter, Any, Vector{Any}, CC.StmtInfo,
+              Union{Vector{CC.VarState},Nothing}, CC.AbsIntState})
+function CC.abstract_modifyop!(
+        analyzer::LSAnalyzer, @nospecialize(ff), argtypes::Vector{Any}, si::CC.StmtInfo,
+        vtypes::Union{Vector{CC.VarState},Nothing}, sv::CC.InferenceState
+    )
+    report_modifyfield_error!(analyzer, ff, argtypes, sv)
+    return @invoke CC.abstract_modifyop!(
+        analyzer::ToplevelAbstractAnalyzer, ff::Any, argtypes::Vector{Any}, si::CC.StmtInfo,
+        vtypes::Union{Vector{CC.VarState},Nothing}, sv::CC.AbsIntState)
+end
+else
+function CC.abstract_modifyop!(
+        analyzer::LSAnalyzer, @nospecialize(ff), argtypes::Vector{Any}, si::CC.StmtInfo,
+        sv::CC.InferenceState
+    )
+    report_modifyfield_error!(analyzer, ff, argtypes, sv)
+    return @invoke CC.abstract_modifyop!(
+        analyzer::ToplevelAbstractAnalyzer, ff::Any, argtypes::Vector{Any}, si::CC.StmtInfo,
+        sv::CC.AbsIntState)
+end
+end
+
+function report_modifyfield_error!(
+        analyzer::LSAnalyzer, @nospecialize(ff), argtypes::Vector{Any}, sv::CC.InferenceState
+    )
+    ff === modifyfield! && length(argtypes) ≥ 3 || return nothing
+    obj, name = CC.unwrapva(argtypes[2]), CC.unwrapva(argtypes[3])
+    𝕃ᵢ = CC.typeinf_lattice(analyzer)
+    CC.modifyfield!_tfunc(𝕃ᵢ, obj, name, Any, Any, Symbol) === Union{} || return nothing
+    report_fieldaccess!(analyzer, sv, setfield!, Any[obj, name], report_offset(analyzer, sv))
+    return nothing
+end
+
 function CC.abstract_eval_special_value(analyzer::LSAnalyzer, @nospecialize(e), sstate::CC.StatementState, sv::CC.InferenceState)
     # GlobalRefs directly embedded in source code are analyzed with allowed_offset=0
     if e isa GlobalRef
@@ -1161,7 +1201,8 @@ Abstract type for error reports analyzed by [`LSAnalyzer`](@ref).
 
 Subtypes:
 - `UndefVarErrorReport`: Undefined global bindings (corresponding to `UndefVarError`)
-- `FieldErrorReport`: Access to non-existent struct fields (corresponding to `FieldError`)
+- `FieldErrorReport`: Reads of or writes to non-existent struct fields
+  (corresponding to `FieldError`)
 - `BoundsErrorReport`: Out-of-bounds field access by index (corresponding to `BoundsError`)
 - `MethodErrorReport`: Errors that raise `MethodError` at runtime
   * `NoMethodMatchReport`: No matching method for a call (a dispatch failure)
@@ -1257,11 +1298,14 @@ end
 @jetreport struct FieldErrorReport <: JETLSErrorReport
     @nospecialize type
     field::Symbol
+    write::Bool
     vst_offset::Int
 end
 function JETInterface.print_report_message(io::IO, r::FieldErrorReport)
     typ = r.type::Union{UnionAll,DataType}
-    flds = join(map(n->"`$n`", fieldnames(typ)), ", ")
+    # `fieldnames` throws for a type without a definite number of fields, e.g. `Tuple{Vararg{Int}}`
+    nflds = CC.fieldcount_noerror(typ)
+    flds = something(nflds, 0) == 0 ? nothing : join(map(n->"`$n`", fieldnames(typ)), ", ")
     if typ <: Tuple
         typ = Tuple # reproduce base error message
     end
@@ -1272,7 +1316,9 @@ function JETInterface.print_report_message(io::IO, r::FieldErrorReport)
     else
         tname = nameof(typ)
     end
-    return print(io, lazy"FieldError: type `$tname` has no field `$(r.field)`, available fields: $flds")
+    print(io, lazy"FieldError: type `$tname` has no field `$(r.field)`")
+    flds === nothing || print(io, lazy", available fields: $flds")
+    return nothing
 end
 inference_error_report_stack_impl(r::FieldErrorReport) = (length(r.vst)-r.vst_offset):-1:1
 inference_error_report_severity_impl(::FieldErrorReport) = DiagnosticSeverity.Warning
@@ -1377,6 +1423,9 @@ function report_fieldaccess!(
     end
 
     isa(name, Const) || return false
+    namev = name.val
+    namev isa Symbol || namev isa Int || return false
+
     f === getfield && is_type_kind_getproperty_fallback(sv, obj) && return false
     s = Base.unwrap_unionall(s00)
     if CC.isType(s)
@@ -1412,16 +1461,18 @@ function report_fieldaccess!(
         1 ≤ fidx ≤ nf && return false
     end
 
-    namev = (name::Const).val
     objtyp = s
     if namev isa Symbol
         if f === getfield
             offset = direct_transparent_getproperty_offset(sv, offset)
         end
-        add_new_report!(analyzer, sv.result, FieldErrorReport(sv, objtyp, namev, offset))
-    elseif namev isa Int
+        # A write to a missing field fails at the `fieldtype(typeof(x), f)` call of the
+        # default `setproperty!` and the like, before it reaches `setfield!`
+        write = f === setfield! || (f === fieldtype && is_property_write_frame(sv))
+        add_new_report!(analyzer, sv.result, FieldErrorReport(sv, objtyp, namev, write, offset))
+    else
         add_new_report!(analyzer, sv.result, BoundsErrorReport(sv, objtyp, namev, offset))
-    else error("invalid field analysis") end
+    end
     return true
 end
 
@@ -1439,6 +1490,17 @@ function is_type_kind_getproperty_fallback(sv::CC.InferenceState, @nospecialize(
 end
 else
 is_type_kind_getproperty_fallback(::CC.InferenceState, @nospecialize(_)) = false
+end
+
+const PROPERTY_WRITE_FUNCTION_TYPES = (
+    typeof(setproperty!), typeof(swapproperty!), typeof(replaceproperty!),
+    typeof(setpropertyonce!))
+
+function is_property_write_frame(sv::CC.InferenceState)
+    def = sv.linfo.def
+    def isa Method || return false
+    sig = Base.unwrap_unionall(def.sig)
+    return sig isa DataType && CC.contains_is(PROPERTY_WRITE_FUNCTION_TYPES, sig.parameters[1])
 end
 
 # TODO Replace this hack with a general report provenance attribution system
