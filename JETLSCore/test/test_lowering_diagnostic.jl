@@ -3991,7 +3991,8 @@ end
                 @test !haskey(JETLSCore.load(server.state.per_file_diagnostics_cache), uri)
                 uncached = JETLSCore.compute_def_used_names!(
                     JETLSCore.DefUsedNamesCache(), server, Set((uri,)), #=snapshot=#nothing)
-                @test issubset(("a", "b", "c", "d", "g", "h", "@m", "@n"), uncached[parent].used)
+                @test issubset(("a", "b", "c", "d", "@m", "@n"), uncached[parent].used)
+                @test uncached[parent].qualified_method_def == Set(("g", "h"))
                 @test "e" ∉ uncached[parent].used
                 @test "f" ∉ uncached[parent].used
 
@@ -4007,7 +4008,358 @@ end
                 cached = JETLSCore.compute_def_used_names!(
                     JETLSCore.DefUsedNamesCache(), server, Set((uri,)), #=snapshot=#nothing)
                 @test cached[parent].used == uncached[parent].used
+                @test cached[parent].qualified_method_def == uncached[parent].qualified_method_def
             end
+        end
+    end
+end
+
+const UNUSED_GLOBAL_TEST_DIR = joinpath(@__DIR__, "unused_global_pkg")
+
+# Compute the `binding/unused/global` diagnostics of `files` (`filename => text`) as the
+# files of an analysis unit of `entry`, whose module is `context_module`. The unit is a
+# complete package source unit by default.
+function get_unused_global_diagnostics(
+        files::Vector{Pair{String,String}};
+        context_module::Module = Module(:UnusedGlobalPkg),
+        entry::Union{Nothing,JETLSCore.AnalysisEntry} = nothing,
+        complete::Bool = true
+    )
+    server = JETLSCore.Server()
+    uris = URI[filepath2uri(joinpath(UNUSED_GLOBAL_TEST_DIR, filename)) for (filename, _) in files]
+    fis = JETLSCore.FileInfo[JETLSCore.cache_file_info!(server, uri, 1, text)
+        for (uri, (_, text)) in zip(uris, files)]
+    entry = @something entry JETLSCore.PackageSourceAnalysisEntry(
+        UNUSED_GLOBAL_TEST_DIR, first(uris), Base.PkgId(context_module))
+    cache_analysis_result!(server, entry, uris, context_module; complete)
+    def_used_names_cache = JETLSCore.DefUsedNamesCache()
+    return map(zip(uris, fis)) do (uri, fi)
+        diagnostics = JETLSCore.toplevel_lowering_diagnostics!(def_used_names_cache,
+            server, uri, fi, #=snapshot=#nothing, JETLSCore.DUMMY_CANCEL_FLAG)
+        return filter!(d -> d.code == JETLSCore.BINDING_UNUSED_GLOBAL_CODE, diagnostics)
+    end
+end
+get_unused_global_diagnostics(text::AbstractString; kwargs...) =
+    only(get_unused_global_diagnostics(["src.jl" => text]; kwargs...))
+
+@testset HierarchicalTestSet "unused globals detection" begin
+    let diagnostics = get_unused_global_diagnostics("""
+        export api
+        api(x) = helper(x) + 1
+        helper(x) = x * 2
+        dead(x) = x + 100
+        """)
+        diagnostic = only(diagnostics)
+        @test diagnostic.message == "Unused global binding `dead`"
+        @test diagnostic.severity == DiagnosticSeverity.Information
+        @test DiagnosticTag.Unnecessary in diagnostic.tags
+        @test diagnostic.range.start.line == 3
+        @test diagnostic.range.start.character == 0
+        @test diagnostic.range.var"end".line == 3
+        @test diagnostic.range.var"end".character == sizeof("dead")
+    end
+
+    @testset "definition kinds" begin
+        let diagnostics = get_unused_global_diagnostics("""
+            const C = 1
+            struct S; x::Int; S(x) = new(x); end
+            abstract type A end
+            primitive type P 8 end
+            macro m(x) x end
+            g = 1
+            t::Int = 1
+            export init
+            init() = (global G = 1)
+            Base.@kwdef struct K; a::Int = 1; end
+            @inline h(x) = x
+            "doc"
+            d(x) = x
+            begin b(x) = x end
+            """)
+            @test length(diagnostics) == 12
+            @test Set((d.range.start.line, d.message) for d in diagnostics) == Set([
+                (0, "Unused global binding `C`"),
+                (1, "Unused global binding `S`"),
+                (2, "Unused global binding `A`"),
+                (3, "Unused global binding `P`"),
+                (4, "Unused global binding `@m`"),
+                (5, "Unused global binding `g`"),
+                (6, "Unused global binding `t`"),
+                (8, "Unused global binding `G`"),
+                (9, "Unused global binding `K`"),
+                (10, "Unused global binding `h`"),
+                (12, "Unused global binding `d`"),
+                (13, "Unused global binding `b`"),
+            ])
+        end
+
+        # every definition site is reported
+        let diagnostics = get_unused_global_diagnostics("""
+            dead(x) = x
+            dead(x::Int) = x
+            counter = 0
+            export bump
+            bump() = (global counter = 1)
+            """)
+            @test [(d.range.start.line, d.message) for d in diagnostics] == [
+                (0, "Unused global binding `dead`"),
+                (1, "Unused global binding `dead`"),
+                (2, "Unused global binding `counter`"),
+                (4, "Unused global binding `counter`"),
+            ]
+        end
+
+        let diagnostics = get_unused_global_diagnostics("""
+            function stub end
+            global declared
+            "doc"
+            function documented_stub end
+            function area end
+            area(x::Int) = x
+            global total::Int
+            total = 0
+            """)
+            @test [(d.range.start.line, d.message) for d in diagnostics] == [
+                (0, "Unused global binding `stub`"),
+                (1, "Unused global binding `declared`"),
+                (3, "Unused global binding `documented_stub`"),
+                (4, "Unused global binding `area`"),
+                (5, "Unused global binding `area`"),
+                (6, "Unused global binding `total`"),
+                (7, "Unused global binding `total`"),
+            ]
+        end
+
+        # an outer constructor is a definition site of the type
+        let diagnostics = get_unused_global_diagnostics("""
+            struct Wrapper; x::Int; end
+            Wrapper(x::Float64) = 1
+            """)
+            @test [(d.range.start.line, d.message) for d in diagnostics] == [
+                (0, "Unused global binding `Wrapper`"),
+                (1, "Unused global binding `Wrapper`"),
+            ]
+        end
+        let diagnostics = get_unused_global_diagnostics("""
+            begin
+                struct Boxed; x::Int; end
+                Boxed(x::Float64) = 1
+            end
+            """)
+            @test [(d.range.start.line, d.message) for d in diagnostics] == [
+                (1, "Unused global binding `Boxed`"),
+            ]
+        end
+    end
+
+    @testset "uses" begin
+        let diagnostics = get_unused_global_diagnostics("""
+            export api
+            public pub
+            pub() = 1
+            macro used_macro(x) x end
+            struct UsedType end
+            api(x::UsedType) = (@used_macro(1); kw())
+            kw(; k = default_k()) = k
+            default_k() = 1
+            """)
+            @test isempty(diagnostics)
+        end
+
+        # names in quoted code that may refer to any binding
+        let diagnostics = get_unused_global_diagnostics("""
+            export api, call_by_symbol
+            macro apply_helper(x)
+                esc(:(helper(\$x)))
+            end
+            api() = @apply_helper(41)
+            helper(x) = x + 1
+            call_by_symbol() = getglobal(@__MODULE__, :by_symbol)()
+            by_symbol() = 1
+            """)
+            @test isempty(diagnostics)
+        end
+        let diagnostics = get_unused_global_diagnostics("""
+            export api
+            macro call_hook(x)
+                :(getfield(\$__module__, :hook)(\$(esc(x))))
+            end
+            api() = @call_hook(41)
+            hook(x) = x + 1
+            """)
+            @test isempty(diagnostics)
+        end
+        # the field name of `lhs.rhs` is not a use
+        let diagnostics = get_unused_global_diagnostics("""
+            export api
+            api(x) = x.field
+            field() = 1
+            """)
+            @test only(diagnostics).message == "Unused global binding `field`"
+        end
+
+        let context_module = Module(:QualifiedPkg)
+            diagnostics = get_unused_global_diagnostics("""
+                export api
+                api(x) = QualifiedPkg.helper(x)
+                helper(x) = x
+                """; context_module)
+            @test isempty(diagnostics)
+        end
+        # a qualified method definition adds a method rather than using the function
+        let context_module = Module(:QualifiedPkg)
+            diagnostics = get_unused_global_diagnostics("""
+                export Circle
+                struct Circle; r::Float64; end
+                function area end
+                QualifiedPkg.area(c::Circle) = c.r^2
+                """; context_module)
+            @test [(d.range.start.line, d.message) for d in diagnostics] == [
+                (2, "Unused global binding `area`"),
+            ]
+        end
+
+        let (main_diagnostics, other_diagnostics) = get_unused_global_diagnostics([
+                "main.jl" => """
+                export api
+                api() = helper()
+                """,
+                "other.jl" => """
+                helper() = 1
+                dead() = 1
+                """])
+            @test isempty(main_diagnostics)
+            @test only(other_diagnostics).message == "Unused global binding `dead`"
+            @test only(other_diagnostics).range.start.line == 1
+        end
+    end
+
+    @testset "exclusions" begin
+        let diagnostics = get_unused_global_diagnostics([
+                "main.jl" => """
+                import Base: show
+                import Base.Iterators
+                using Base: Fix1
+                export Foo
+                struct Foo end
+                Base.length(::Foo) = 0
+                __init__() = nothing
+                (@main)(args) = 0
+                function (@main)(args::Vector{String})::Cint
+                    return 0
+                end
+                Base.@ccallable c_entry()::Cint = 0
+                """,
+                "show.jl" => """
+                show(io::IO, ::Foo) = print(io, "Foo")
+                """])
+            @test all(isempty, diagnostics)
+        end
+
+        # names that full analysis made public, e.g. with `@eval public $name`
+        let context_module = Module()
+            Core.eval(context_module, Expr(:public, :runtime_public))
+            diagnostics = get_unused_global_diagnostics("""
+                runtime_public() = 1
+                """; context_module)
+            @test isempty(diagnostics)
+        end
+
+        # quoted code may never be evaluated
+        let diagnostics = get_unused_global_diagnostics("""
+            const LOWERED = Meta.lower(@__MODULE__, :(quoted(x) = x))
+            export LOWERED
+            """)
+            @test isempty(diagnostics)
+        end
+
+        # a macro may turn its arguments into anything, e.g. the fields of a DSL
+        let context_module = Module()
+            Core.eval(context_module, :(macro interface(args...) nothing end))
+            diagnostics = get_unused_global_diagnostics("""
+                const Selector = Vector{String}
+                @interface Options begin
+                    "doc"
+                    field::Union{Selector, Nothing} = nothing
+                end
+                """; context_module)
+            @test isempty(diagnostics)
+        end
+    end
+
+    @testset "macro arguments" begin
+        # the arguments that are not valid code on their own are relaxed, and the definitions
+        # outside of them are reported
+        let context_module = Module()
+            Core.eval(context_module, :(macro dsl(args...) nothing end))
+            diagnostics = get_unused_global_diagnostics("""
+                export api
+                api(x) = @dsl x begin
+                    _ => helper()
+                end
+                helper() = 1
+                function dead(x)
+                    @dsl x begin
+                        _ => 0
+                    end
+                end
+                """; context_module)
+            @test only(diagnostics).message == "Unused global binding `dead`"
+        end
+
+        # names that relaxation drops, e.g. the default values of fields, may be used
+        let context_module = Module()
+            Core.eval(context_module, :(macro with_kw(args...) nothing end))
+            diagnostics = get_unused_global_diagnostics("""
+                @with_kw struct Config
+                    x::Int = default_x()
+                    y = 2
+                end
+                default_x() = 1
+                """; context_module)
+            @test isempty(diagnostics)
+        end
+
+        # the arguments of the macros that keep them as ordinary code are not approximate,
+        # e.g. `helper` in `api` is a local variable
+        let diagnostics = get_unused_global_diagnostics("""
+            export api
+            Base.@constprop :aggressive api(x) = (helper = x; helper)
+            helper() = 1
+            Base.@constprop :aggressive dead(x) = x
+            """)
+            @test [(d.range.start.line, d.message) for d in diagnostics] == [
+                (2, "Unused global binding `helper`"),
+                (3, "Unused global binding `dead`"),
+            ]
+        end
+    end
+
+    # A statement that fails to lower even after relaxing macro arguments may use any of its
+    # identifiers.
+    @testset "statements failing to lower" begin
+        let diagnostics = get_unused_global_diagnostics("""
+            export api
+            api() = (_; helper())
+            helper() = 1
+            dead() = 1
+            """)
+            @test only(diagnostics).message == "Unused global binding `dead`"
+        end
+    end
+
+    @testset "analysis units" begin
+        let diagnostics = get_unused_global_diagnostics("dead() = 1\n"; complete = false)
+            @test isempty(diagnostics)
+        end
+        let uri = filepath2uri(joinpath(UNUSED_GLOBAL_TEST_DIR, "src.jl"))
+            diagnostics = get_unused_global_diagnostics("dead() = 1\n";
+                entry = JETLSCore.ScriptAnalysisEntry(uri))
+            @test isempty(diagnostics)
+        end
+        let diagnostics = get_lowering_diagnostics("dead() = 1\n";
+                code = JETLSCore.BINDING_UNUSED_GLOBAL_CODE)
+            @test isempty(diagnostics)
         end
     end
 end
