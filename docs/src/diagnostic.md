@@ -87,6 +87,7 @@ and source:
 | [`type-assertion/failure`](@ref diagnostic/reference/type-assertion/failure)                             | `Warning`             | `JETLS/save`               | Type assertion failures                                      |
 | [`field/read/missing`](@ref diagnostic/reference/field/read/missing)                                     | `Warning`             | `JETLS/save`               | Reads of non-existent struct fields                          |
 | [`field/write/missing`](@ref diagnostic/reference/field/write/missing)                                   | `Warning`             | `JETLS/save`               | Writes to non-existent struct fields                         |
+| [`field/write/readonly`](@ref diagnostic/reference/field/write/readonly)                                 | `Warning`             | `JETLS/save`               | Writes to fields that cannot be changed                      |
 | [`index/read/bounds`](@ref diagnostic/reference/index/read/bounds)                                       | `Warning`             | `JETLS/save`               | Out-of-bounds field access by index                          |
 | [`deprecation/binding`](@ref diagnostic/reference/deprecation/binding)                                   | `Information`         | `JETLS/live`               | Accesses to deprecated global bindings                       |
 | [`deprecation/method`](@ref diagnostic/reference/deprecation/method)                                     | `Information`         | `JETLS/live`, `JETLS/save` | Uses of functions or methods deprecated with `@deprecate`    |
@@ -2048,8 +2049,8 @@ they are a way to tell inference that a code path does not return.
 
 ### [Field diagnostic (`field/*`)](@id diagnostic/reference/field)
 
-Field diagnostics report field accesses that would fail at runtime with a
-`FieldError`, found by [type inference](@ref diagnostic/stage/inference).
+Field diagnostics report field accesses that would fail at runtime, such as
+with a `FieldError`, found by [type inference](@ref diagnostic/stage/inference).
 
 #### [Missing field read (`field/read/missing`)](@id diagnostic/reference/field/read/missing)
 
@@ -2166,6 +2167,37 @@ end
         return node
     end
     ```
+
+#### [Read-only field write (`field/write/readonly`)](@id diagnostic/reference/field/write/readonly)
+
+**Default severity**: `Warning`
+
+Writes to fields that cannot be changed. This diagnostic is reported when code
+attempts to assign to a field of an immutable struct, or to a `const` field of
+a mutable struct.
+
+Example:
+
+```@diagnostics; codes = ["field/write/readonly"]
+struct Point
+    x::Int
+    y::Int
+end
+function move!(p::Point)
+    p.x += 1
+    return p
+end
+
+mutable struct Account
+    const id::Int
+    balance::Int
+end
+function reset!(a::Account)
+    a.id = 0
+    a.balance = 0
+    return a
+end
+```
 
 ### [Index diagnostic (`index/*`)](@id diagnostic/reference/index)
 
