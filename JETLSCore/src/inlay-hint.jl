@@ -148,7 +148,7 @@ function type_inlay_hints!(
         st0_top::SyntaxTree, uri::URI, range::Range
     )
     nontrivia_index = build_nontrivia_byte_index(fi.parsed_stream)
-    iterate_toplevel_tree(st0_top) do st0::SyntaxTree
+    iterate_toplevel_tree(st0_top) do st0
         # Skip toplevel def whose source is fully outside of the requested visible viewport.
         startpos = offset_to_xy(fi, JS.first_byte(st0))
         endpos = offset_to_xy(fi, JS.last_byte(st0) + 1)

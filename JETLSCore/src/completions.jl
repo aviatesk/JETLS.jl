@@ -367,7 +367,7 @@ function global_completions!(
         end
     end
     resolver_id = unique_id("GlobalCompletionResolverInfo_resovler_id")
-    store!(state.completion_resolver_info, context_module) do _, ctx_mod::Module
+    store!(state.completion_resolver_info, context_module) do _, ctx_mod
         GlobalCompletionResolverInfo(resolver_id, ctx_mod, world, postprocessor), nothing
     end
 
@@ -488,7 +488,7 @@ function live_global_names(comp_ctx::CompletionCtx, context_module::Module)
         is_cancelled(cancel_flag) && break
         fi = uri == snapshot.cache_uri ? snapshot.fi :
             @something get_file_info(state, uri) continue
-        iterate_toplevel_tree(build_syntax_tree(fi)) do st0::SyntaxTree
+        iterate_toplevel_tree(build_syntax_tree(fi)) do st0
             is_cancelled(cancel_flag) && return traversal_terminator
             binding_occurrences = @something get_binding_occurrences!(state, uri, fi, st0) return
             for (binfo, occurrences) in binding_occurrences

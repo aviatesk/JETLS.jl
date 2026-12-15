@@ -1685,7 +1685,7 @@ function collect_undef_import_candidates!(
             return traversal_no_recurse
         end
         kind === :import || kind === :using || return nothing
-        foreach_imported_name(st0′, context_module, world) do name_st, local_st, mod::Module, i::Int
+        foreach_imported_name(st0′, context_module, world) do name_st, local_st, mod, i
             name = @something get_name_val(name_st) return
             local_name = @something get_name_val(local_st) return
             if nested
@@ -1978,7 +1978,7 @@ function analyze_deprecated_import!(
         context_module::Module, world::UInt, postprocessor::LSPostProcessor,
         cache::DeprecatedBindingCache
     )
-    foreach_import_reference(st0, context_module, world) do name_st::SyntaxTree, mod::Module
+    foreach_import_reference(st0, context_module, world) do name_st, mod
         report_deprecated_global!(diagnostics, fi, name_st, mod, world, postprocessor, cache)
     end
     return diagnostics
@@ -2038,7 +2038,7 @@ function foreach_imported_name(
             JS.head(path) === :. && JS.numchildren(path) ≥ 1 || continue
             name_st = path[JS.numchildren(path)]
             local_st = @something get_local_import_identifier(item) continue
-            resolve_import_path(path, context_module, local_names, world) do id::SyntaxTree, mod::Module
+            resolve_import_path(path, context_module, local_names, world) do id, mod
                 id === name_st && callback(name_st, local_st, mod, i)
             end
         end
@@ -3114,7 +3114,7 @@ function check_lambda_gotos!(
         # Skip macro-generated labels — only report user-written ones.
         provs = BS.flattened_provenance(st)
         is_from_user_ast(provs) || continue
-        label_calls = byte_ancestors(st0, JS.byte_range(st)) do st0′::SyntaxTree
+        label_calls = byte_ancestors(st0, JS.byte_range(st)) do st0′
             JS.head(st0′) === :macrocall && get_macrocall_name(st0′) == "@label"
         end
         isempty(label_calls) && continue
@@ -3266,7 +3266,7 @@ function lowering_internal_error_diagnostic(
     # a single-line error has nothing more than the summary
     if full_detail !== nothing && occursin('\n', full_detail)
         message = let message=message
-            sprint() do io::IO
+            sprint() do io
                 print(io, message, "\n\n")
                 JET.print_markdown_codeblock(io, postprocessor(full_detail))
             end
@@ -3370,7 +3370,7 @@ function per_stmt_diagnostics!(
                     else
                         errmsg = try
                             # in `world`, which has e.g. the `showerror` methods of the analyzed code
-                            sprint() do io::IO
+                            sprint() do io
                                 with_base_render_lock(Base.invoke_in_world, world, showerror, io, inner)
                             end
                         catch
@@ -3504,7 +3504,7 @@ function compute_unit_def_used_names(
         end
         search_st0_top = build_syntax_tree(search_fi)
 
-        iterate_toplevel_tree(search_st0_top) do st0::SyntaxTree
+        iterate_toplevel_tree(search_st0_top) do st0
             is_cancelled(cancel_flag) && return traversal_terminator
             binding_occurrences = @something get_binding_occurrences!(
                 state, search_uri, search_fi, st0) return
@@ -3561,7 +3561,7 @@ function compute_def_used_names!(
     # match. Hash the URI set up-front to get an immutable key that `===`-equates by value.
     key = snapshot === nothing ? hash(search_uris) :
         hash((search_uris, snapshot.cache_uri, snapshot.fi.identity))
-    return store!(cache) do data::DefUsedNamesCacheData
+    return store!(cache) do data
         if haskey(data, key)
             return data, data[key]
         end
@@ -3628,7 +3628,7 @@ function collect_explicit_imports_by_module(
     )
     mod_imported_names = Dict{Module,Dict{String,Vector{ImportInfo}}}()
     toplevel_first_bytes = Set{Int}()
-    iterate_toplevel_tree(st0_top) do st0::SyntaxTree
+    iterate_toplevel_tree(st0_top) do st0
         push!(toplevel_first_bytes, JS.first_byte(st0))
         return nothing
     end
@@ -3751,7 +3751,7 @@ function compute_per_file_diagnostics(
     analyze_orphaned_docstrings!(diagnostics, uri, file_info, st0_top; check_toplevel = !soft_scope)
     (; deprecated_binding_cache) = server.state
     markdown_rendering = supports(server, :textDocument, :diagnostic, :markupMessageSupport)
-    iterate_toplevel_tree(st0_top) do st0::SyntaxTree
+    iterate_toplevel_tree(st0_top) do st0
         is_cancelled(cancel_flag) && return traversal_terminator
         pos = offset_to_xy(file_info, JS.first_byte(st0))
         (; context_module, world, analyzer, postprocessor) =
@@ -3786,7 +3786,7 @@ function get_per_file_diagnostics!(
         lookup_func = nothing
     )
     cache_uri = canonical_cache_uri(server.state, uri)
-    return store!(server.state.per_file_diagnostics_cache) do cache::PerFileDiagnosticsCacheData
+    return store!(server.state.per_file_diagnostics_cache) do cache
         cached = get(cache, cache_uri, nothing)
         if cached !== nothing && cached.file_identity == file_info.identity
             return cache, cached.result
@@ -3808,7 +3808,7 @@ function get_per_file_diagnostics!(
         lookup_func = nothing
     )
     cache_uri = canonical_cache_uri(server.state, uri)
-    return store!(server.state.per_file_diagnostics_cache) do cache::PerFileDiagnosticsCacheData
+    return store!(server.state.per_file_diagnostics_cache) do cache
         cached = get(cache, cache_uri, nothing)
         if cached !== nothing && cached.file_identity == file_info.identity
             return cache, cached.result
@@ -3825,7 +3825,7 @@ end
 
 function invalidate_per_file_diagnostics_cache!(state::ServerState, uri::URI)
     cache_uri = canonical_cache_uri(state, uri)
-    store!(state.per_file_diagnostics_cache) do cache::PerFileDiagnosticsCacheData
+    store!(state.per_file_diagnostics_cache) do cache
         if haskey(cache, cache_uri)
             Base.delete(cache, cache_uri), nothing
         else
@@ -3835,7 +3835,7 @@ function invalidate_per_file_diagnostics_cache!(state::ServerState, uri::URI)
 end
 
 function clear_per_file_diagnostics_cache!(state::ServerState)
-    store!(state.per_file_diagnostics_cache) do _::PerFileDiagnosticsCacheData
+    store!(state.per_file_diagnostics_cache) do _
         PerFileDiagnosticsCacheData(), nothing
     end
 end
@@ -3900,7 +3900,7 @@ function update_lowering_undef_globals!(server::Server, analysis_result::Analysi
         push!(updates, uri => messages)
     end
     analysis_cache = load(state.analysis_manager.cache)
-    store!(state.lowering_undef_globals) do data::LoweringUndefGlobalsData
+    store!(state.lowering_undef_globals) do data
         for (uri, messages) in updates
             data = LoweringUndefGlobalsData(data, uri => messages)
         end
@@ -4370,7 +4370,7 @@ function publish_workspace_diagnostics!(server::Server, cancel_flag::CancelFlag)
             retain_current_live_diagnostics!(updates, changed, server)
         end
         if !isempty(updates)
-            store!(worker.published) do current::WorkspaceLiveDiagnosticsData
+            store!(worker.published) do current
                 for (uri, live) in updates
                     current = WorkspaceLiveDiagnosticsData(current, uri => live)
                 end
@@ -4390,7 +4390,7 @@ function publish_workspace_diagnostics!(server::Server, cancel_flag::CancelFlag)
         (!(uri in uris_to_search) || gone) && push!(removals, uri)
     end
     isempty(removals) && return nothing
-    store!(worker.published) do current::WorkspaceLiveDiagnosticsData
+    store!(worker.published) do current
         for uri in removals
             haskey(current, uri) && (current = Base.delete(current, uri))
         end
@@ -4483,7 +4483,7 @@ function notify_diagnostics_on_open!(server::Server, uri::URI)
 end
 
 function forget_workspace_live_diagnostics!(state::ServerState, uri::URI)
-    return store!(state.workspace_diagnostics_worker.published) do data::WorkspaceLiveDiagnosticsData
+    return store!(state.workspace_diagnostics_worker.published) do data
         haskey(data, uri) || return data, false
         Base.delete(data, uri), true
     end

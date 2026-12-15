@@ -67,7 +67,7 @@ end
 
 function get_document_symbols!(state::ServerState, uri::URI, fi::FileInfo)
     cache_uri = canonical_cache_uri(state, uri)
-    return store!(state.document_symbol_cache) do cache::DocumentSymbolCacheData
+    return store!(state.document_symbol_cache) do cache
         if haskey(cache, cache_uri)
             symbols = cache[cache_uri]
             return cache, symbols
@@ -81,7 +81,7 @@ end
 
 function invalidate_document_symbol_cache!(state::ServerState, uri::URI)
     cache_uri = canonical_cache_uri(state, uri)
-    store!(state.document_symbol_cache) do cache::DocumentSymbolCacheData
+    store!(state.document_symbol_cache) do cache
         if haskey(cache, cache_uri)
             Base.delete(cache, cache_uri), nothing
         else

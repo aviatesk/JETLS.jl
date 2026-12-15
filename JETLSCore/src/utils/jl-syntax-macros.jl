@@ -912,7 +912,7 @@ function _cmd_fill_interpolations(
         st::SyntaxTree, interps::Vector{Pair{UnitRange{Int},SyntaxTree}}
     )
     JS.is_leaf(st) && return st
-    return BS.mapchildren(st) do c::SyntaxTree
+    return BS.mapchildren(st) do c
         JS.head(c) === :identifier || return _cmd_fill_interpolations(c, interps)
         name = name_val(c)
         for (i, (_, ex)) in enumerate(interps)

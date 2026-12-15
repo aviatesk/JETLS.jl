@@ -190,10 +190,10 @@ function handle_DidOpenNotebookDocumentNotification(
     concat = concatenate_cells(cells)
     notebook_info = NotebookInfo(
         notebook_doc.version, notebook_doc.notebookType, state.encoding, cells, concat)
-    store!(state.notebook_cache) do cache::Base.PersistentDict{URI,NotebookInfo}
+    store!(state.notebook_cache) do cache
         Base.PersistentDict(cache, notebook_uri => notebook_info), nothing
     end
-    store!(state.cell_to_notebook) do mapping::Base.PersistentDict{URI,URI}
+    store!(state.cell_to_notebook) do mapping
         for cell in cells
             mapping = Base.PersistentDict(mapping, cell.uri => notebook_uri)
         end
@@ -211,7 +211,7 @@ function handle_DidChangeNotebookDocumentNotification(
     state = server.state
     notebook_uri = msg.params.notebookDocument.uri
     cells_change = msg.params.change.cells
-    infos = store!(state.notebook_cache) do cache::Base.PersistentDict{URI,NotebookInfo}
+    infos = store!(state.notebook_cache) do cache
         notebook_info = get(cache, notebook_uri, nothing)
         if notebook_info === nothing
             @static JETLS_DEV_MODE && @warn "Received notebookDocument/didChange for unknown notebook" notebook_uri
@@ -241,7 +241,7 @@ function handle_DidChangeNotebookDocumentNotification(
     end
     infos === nothing && return nothing
     prev_notebook_info, next_notebook_info = infos
-    store!(state.cell_to_notebook) do mapping::Base.PersistentDict{URI,URI}
+    store!(state.cell_to_notebook) do mapping
         structure = cells_change === nothing ? nothing : cells_change.structure
         if structure !== nothing
             did_close = structure.didClose
@@ -279,10 +279,10 @@ function handle_DidCloseNotebookDocumentNotification(
     )
     state = server.state
     notebook_uri = msg.params.notebookDocument.uri
-    store!(state.notebook_cache) do cache::Base.PersistentDict{URI,NotebookInfo}
+    store!(state.notebook_cache) do cache
         Base.delete(cache, notebook_uri), nothing
     end
-    store!(state.cell_to_notebook) do mapping::Base.PersistentDict{URI,URI}
+    store!(state.cell_to_notebook) do mapping
         for (; uri) in msg.params.cellTextDocuments
             mapping = Base.delete(mapping, uri)
         end

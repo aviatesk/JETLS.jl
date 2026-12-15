@@ -223,7 +223,7 @@ const keyword_matchers = let
         :end, :export, :var"false", :finally, :for, :function, :global, :if, :import,
         :let, :local, :macro, :module, :public, :quote, :return, :struct, :var"true",
         :try, :using, :while]
-    map(keyword_syms) do kw::Symbol
+    map(keyword_syms) do kw
         kws = String(kw)
         kws => Regex("\\b" * kws * "\\b" * "((?:::[^,)]*)?,?)") => SubstitutionString("var\"$kws\"\\1")
     end

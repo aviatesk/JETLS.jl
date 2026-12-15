@@ -104,7 +104,7 @@ send error message while leaving current configuration unchanged.
 """
 function load_file_config!(on_difference, server::Server, filepath::AbstractString;
                            reload::Bool = false)
-    return store!(server.state.config_manager) do old_data::ConfigManagerData
+    return store!(server.state.config_manager) do old_data
         old_path = old_data.file_config_path
         if reload && (old_path === nothing || !paths_equal(old_path, filepath))
             show_warning_message(server, "Loading unregistered configuration file: $filepath")
@@ -143,7 +143,7 @@ unmatched_key_in_config_file_msg(filepath::AbstractString, path::Vector{String})
     unmatched_key_msg("Configuration file at $filepath contains an unknown key:", path)
 
 function delete_file_config!(on_difference, manager::ConfigManager, filepath::AbstractString)
-    store!(manager) do old_data::ConfigManagerData
+    store!(manager) do old_data
         old_path = old_data.file_config_path
         old_path === nothing && return old_data, nothing
         paths_equal(old_path, filepath) || return old_data, nothing

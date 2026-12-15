@@ -420,7 +420,7 @@ function testrunner_diagnostic_message(
     )
     (; summary, details) = diagnostic
     isempty(details) && return summary
-    return sprint() do io::IO
+    return sprint() do io
         print(io, summary, "\n\n")
         if markdown_rendering
             JET.print_markdown_codeblock(io, details)

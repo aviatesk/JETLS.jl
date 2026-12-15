@@ -505,7 +505,7 @@ Base.@constprop :aggressive get_config(manager::ConfigManager, key_path::Symbol.
     @something getobjpath(load(manager).filled_settings, key_path...) error(lazy"Invalid default configuration value found at $key_path")
 
 function initialize_config!(manager::ConfigManager)
-    store!(manager) do old_data::ConfigManagerData
+    store!(manager) do old_data
         return ConfigManagerData(old_data; initialized=true), nothing
     end
 end

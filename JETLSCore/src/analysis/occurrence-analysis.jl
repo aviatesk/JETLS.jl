@@ -101,7 +101,7 @@ function compute_binding_occurrences(
             # `let i = i`, which reads the outer `i` at its definition site. That read
             # is lowering scaffolding and must not make `i` look used.
             definition_range = JS.byte_range(JL.binding_ex(ctx3, ctx3.bindings.info[first(idxs)]))
-            filter!(newoccurrences) do occ::BindingOccurrence
+            filter!(newoccurrences) do occ
                 occ.kind !== :use || JS.byte_range(occ.tree) != definition_range
             end
         end
@@ -398,7 +398,7 @@ function find_global_binding_occurrences_from_tree!(
     cached = get_cached_global_binding_occurrences(state, uri, fi, binfo)
     cached === nothing || return cached
     globals = BindingOccurrencesResult()
-    iterate_toplevel_tree(st0_top) do st0::SyntaxTree
+    iterate_toplevel_tree(st0_top) do st0
         binding_occurrences = @something get_binding_occurrences!(
             state, uri, fi, st0; lookup_func) return
         add_global_binding_occurrences!(globals, binding_occurrences)
@@ -432,7 +432,7 @@ function store_global_binding_occurrences!(
         state::ServerState, uri::URI, fi::FileInfo, globals::BindingOccurrencesResult
     )
     cache_uri = canonical_cache_uri(state, uri)
-    store!(state.binding_occurrences_cache) do cache::BindingOccurrencesCacheData
+    store!(state.binding_occurrences_cache) do cache
         file_cache = get(cache, cache_uri, nothing)
         by_range = file_cache !== nothing && file_cache.file_identity == fi.identity ?
             file_cache.by_range : BindingOccurrencesRangeCache()
@@ -451,7 +451,7 @@ function get_binding_occurrences!(
     )
     cache_uri = canonical_cache_uri(state, uri)
     range_key = JS.byte_range(st0)
-    return store!(state.binding_occurrences_cache) do cache::BindingOccurrencesCacheData
+    return store!(state.binding_occurrences_cache) do cache
         file_cache = get(cache, cache_uri, nothing)
         if file_cache !== nothing && file_cache.file_identity != fi.identity
             file_cache = nothing
@@ -533,7 +533,7 @@ function collect_struct_inner_constructor_occurrences!(
         occurrences::Dict{JL.BindingInfo,Set{BindingOccurrence}},
         ctx3::JL.VariableAnalysisContext, st0::SyntaxTree
     )
-    foreach_struct_inner_constructor(st0) do name_node::SyntaxTree, constructor_node::SyntaxTree
+    foreach_struct_inner_constructor(st0) do name_node, constructor_node
         binding = @something _find_global_binding_at_source(ctx3, name_node) return true
         binfo = JL.get_binding(ctx3, binding)
         boccs = get!(Set{BindingOccurrence}, occurrences, binfo)
@@ -650,7 +650,7 @@ function collect_import_using_occurrences!(
         occurrences::Dict{JL.BindingInfo,Set{BindingOccurrence}},
         st0::SyntaxTree, context_module::Module
     )
-    foreach_local_import_identifier(st0) do id_st::SyntaxTree
+    foreach_local_import_identifier(st0) do id_st
         name = @something get_name_val(id_st) return
         binfo = surface_global_binfo(name, id_st, context_module)
         target_set = get!(Set{BindingOccurrence}, occurrences, binfo)
@@ -760,7 +760,7 @@ function collect_inert_global_occurrences!(
         collect_resolved_inert_globals!(occurrences, resolution, world)
     end
 
-    foreach_quoted_code(context_module, world, st0) do content::SyntaxTree
+    foreach_quoted_code(context_module, world, st0) do content
         range = JS.byte_range(content)
         # Generated ranges were handled above with their dedicated argument scope.
         is_generated_inert_range(context_module, world, st0, range) && return nothing
@@ -776,7 +776,7 @@ end
 
 function invalidate_binding_occurrences_cache!(state::ServerState, uri::URI)
     cache_uri = canonical_cache_uri(state, uri)
-    store!(state.binding_occurrences_cache) do cache::BindingOccurrencesCacheData
+    store!(state.binding_occurrences_cache) do cache
         if haskey(cache, cache_uri)
             Base.delete(cache, cache_uri), nothing
         else

@@ -194,7 +194,7 @@ const MethodBodyRangeIndex = Dict{UnitRange{Int},UnitRange{Int}}
 
 function collect_method_body_ranges(st0::SyntaxTree)
     ranges = MethodBodyRangeIndex()
-    traverse(st0) do node::SyntaxTree
+    traverse(st0) do node
         k = JS.head(node)
         if k in (:function, :macro)
             JS.numchildren(node) >= 2 || return nothing
@@ -762,7 +762,7 @@ end
 function collect_assignment_ranges(st0::SyntaxTree)
     destructure = UnitRange{Int}[]
     user_simple_lhs = Set{UnitRange{Int}}()
-    traverse(st0) do st::SyntaxTree
+    traverse(st0) do st
         JS.head(st) === :(=) && JS.numchildren(st) >= 1 || return nothing
         lhs = st[1]
         if JS.head(lhs) === :tuple
@@ -1547,7 +1547,7 @@ function InferredTreeContext(
     return_first_bytes = Int[]
     return_nodes = SyntaxTree[]
 
-    traverse(inferred_tree) do st::SyntaxTree
+    traverse(inferred_tree) do st
         rng = JS.byte_range(st)
         push!(get!(Vector{SyntaxTree}, by_byte_range, rng), st)
         if JS.head(st) === :return
@@ -1680,7 +1680,7 @@ function collect_oc_argtypes_by_binding(
     )
     body_ranges_by_surface = collect_oc_body_ranges_by_surface(inferred_tree)
     oc_argtypes = Dict{Tuple{UnitRange{Int},Symbol},Any}()
-    traverse(inferred_tree) do st::SyntaxTree
+    traverse(inferred_tree) do st
         JS.head(st) === :new_opaque_closure || return nothing
         typ = @something get(annotations.types, st, nothing) return nothing
         entry = @something oc_argtypes_for_node(typ, JS.byte_range(st)) return nothing
@@ -1701,7 +1701,7 @@ end
 
 function collect_oc_body_ranges_by_surface(inferred_tree::SyntaxTree)
     body_ranges_by_surface = Dict{UnitRange{Int},Vector{UnitRange{Int}}}()
-    traverse(inferred_tree) do st::SyntaxTree
+    traverse(inferred_tree) do st
         JS.head(st) === :opaque_closure_method || return nothing
         surface_range = JS.byte_range(st)
         for child in JS.children(st)
@@ -1727,7 +1727,7 @@ end
 # `st3` (not `st0`) so `:return`s introduced by macro expansion are picked up.
 function collect_user_return_form_ranges(st3::SyntaxTree)
     ranges = UnitRange{Int}[]
-    traverse(st3) do st::SyntaxTree
+    traverse(st3) do st
         JS.head(st) === :return && push!(ranges, JS.byte_range(st))
         return nothing
     end
@@ -1822,7 +1822,7 @@ function build_inferred_context_for_range(
         world::UInt = Base.get_world_counter(),
         cache::Union{Nothing,InferredContextCache} = nothing
     )
-    return iterate_toplevel_tree(st0_top) do st0::SyntaxTree
+    return iterate_toplevel_tree(st0_top) do st0
         rng ⊆ JS.byte_range(st0) || return nothing
         ctx = build_inferred_context_for_tree(st0, context_module; world, cache)
         return TraversalReturn(ctx; terminate=true)

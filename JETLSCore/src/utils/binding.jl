@@ -791,7 +791,7 @@ function collect_generated_inert_resolutions(
         return traversal_no_recurse
     end
     isempty(generators) && return resolutions
-    foreach_quoted_code(ctx3.layer.mod, world, st0) do content::SyntaxTree
+    foreach_quoted_code(ctx3.layer.mod, world, st0) do content
         range = JS.byte_range(content)
         is_generated_inert_range(ctx3.layer.mod, world, st0, range) || return nothing
         # The generator of the innermost generated function enclosing the quote
@@ -1018,7 +1018,7 @@ function enclosing_quoted_code(
     )
     best = Ref{Union{Nothing,SyntaxTree}}(nothing)
     best_len = Ref(typemax(Int))
-    foreach_quoted_code(context_module, world, st0) do content::SyntaxTree
+    foreach_quoted_code(context_module, world, st0) do content
         range = JS.byte_range(content)
         if offset in range && length(range) < best_len[]
             best[] = content

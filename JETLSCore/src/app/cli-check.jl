@@ -478,7 +478,7 @@ function collect_check_diagnostics!(
             server, root_path, files, stdin_source, progress_ctx)
         analysis_uris = collect_workspace_uris(server)
         manager = server.state.analysis_manager
-        if isempty(analysis_uris) && !any(requested_uris) do uri::URI
+        if isempty(analysis_uris) && !any(requested_uris) do uri
                 analysis_info = get_analysis_info(manager, uri)
                 analysis_info isa OutOfScope && analysis_info.skip_reason !== nothing
             end

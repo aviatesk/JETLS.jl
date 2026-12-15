@@ -195,7 +195,7 @@ macro tryinvokelatest(ex)
     @static JETLS_TEST_MODE && return callex
 
     arglist = Any[f, args..., kwargs...]
-    callargs = map(1:length(arglist)) do i::Int
+    callargs = map(1:length(arglist)) do i
         arg = arglist[i]
         name = Symbol("argtype", i)
         Expr(:(=), name, Expr(:call, GlobalRef(Core,:typeof), arg))

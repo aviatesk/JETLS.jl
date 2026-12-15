@@ -403,7 +403,7 @@ end
 # `false` otherwise (lookup still uses the collected ids).
 function undef_cond_binding_ids!(result::Vector{JL.IdTag}, cond::SyntaxTree)
     all_bindings = Ref(true)
-    for_each_cond_operand(cond) do operand::SyntaxTree
+    for_each_cond_operand(cond) do operand
         if JS.head(operand) == :bindingid
             push!(result, var_id(operand))
         else
@@ -1306,7 +1306,7 @@ function collect_deferred_functions(body::SyntaxTree, candidates::Set{JL.IdTag})
     deferred = DeferredFunctions()
     for (fid, lambdas) in found.lambdas
         fid in excluded && continue
-        any(lambdas) do lambda::SyntaxTree
+        any(lambdas) do lambda
             JS.numchildren(lambda) >= 4 || return false
             nested_lb = JL.lambda_bindings(lambda[1])
             return any(is_capt && id in candidates for (id, is_capt) in nested_lb.locals_capt)

@@ -632,7 +632,7 @@ end
 
 function has_any_parse_errors(server::Server, execution::AnalysisExecution)
     prev_result = @something execution.prev_result return false
-    return any(analyzed_file_uris(prev_result)) do uri::URI
+    return any(analyzed_file_uris(prev_result)) do uri
         (; parsed_stream) = @something (isunsaveduri(uri) ?
             get_file_info(server.state, uri) :
             get_saved_file_info(server.state, uri)) return false
@@ -899,7 +899,7 @@ function update_analysis_cache!(
             end
             new_cache[uri] = analysis_result
         end
-        superseded = filter(displaced) do result::AnalysisResult
+        superseded = filter(displaced) do result
             !any(values(new_cache)) do info
                 info isa AnalysisResult && info.entry == result.entry
             end
@@ -980,7 +980,7 @@ function execute_analysis(server::Server, execution::AnalysisExecution)
         result = if env_path === nothing
             analyze_package_with_revise(server, execution, entry.pkgid)
         else
-            activate_with_early_release(env_path) do activation_done::Base.Event
+            activate_with_early_release(env_path) do activation_done
                 analyze_package_with_revise(server, execution, entry.pkgid, activation_done)
             end::AnalysisResult
         end
@@ -990,15 +990,15 @@ function execute_analysis(server::Server, execution::AnalysisExecution)
     interp, result = if entry isa ScriptAnalysisEntry
         analyze_parsed_if_exist(server, execution)
     elseif entry isa ScriptInEnvAnalysisEntry
-        activate_with_early_release(entry.env_path) do activation_done::Base.Event
+        activate_with_early_release(entry.env_path) do activation_done
             analyze_parsed_if_exist(server, execution; activation_done)
         end::Tuple{LSInterpreter,JET.JETToplevelResult}
     elseif entry isa PackageSourceAnalysisEntry
-        activate_with_early_release(entry.env_path) do activation_done::Base.Event
+        activate_with_early_release(entry.env_path) do activation_done
             analyze_parsed_if_exist(server, execution, entry.pkgid; activation_done)
         end::Tuple{LSInterpreter,JET.JETToplevelResult}
     elseif entry isa PackageTestAnalysisEntry
-        activate_with_early_release(entry.env_path) do activation_done::Base.Event
+        activate_with_early_release(entry.env_path) do activation_done
             analyze_parsed_if_exist(server, execution; activation_done)
         end::Tuple{LSInterpreter,JET.JETToplevelResult}
     else error("Unsupported analysis entry $entry") end
@@ -1177,7 +1177,7 @@ function affected_by_config_changes(
     # An ongoing analysis may have read the old patterns for only some of its files
     (analyzing || unit_uris === nothing) && return true
     globs = tracker.changed_concretization_globs
-    return any(unit_uris) do uri::URI
+    return any(unit_uris) do uri
         filename = uri2filename(uri)
         path_for_glob = @something relative_workspace_path_for_config(server, filename) return false
         return any(glob -> concretization_glob_matches(glob, path_for_glob), globs)
