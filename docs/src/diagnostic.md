@@ -96,6 +96,11 @@ and source:
 | [`config/deprecated-key`](@ref diagnostic/reference/config/deprecated-key)                               | `Warning`             | `JETLS/extra`              | Deprecated keys in `.JETLSConfig.toml`                       |
 | [`config/deprecated-value`](@ref diagnostic/reference/config/deprecated-value)                           | `Warning`             | `JETLS/extra`              | Deprecated values in `.JETLSConfig.toml`                     |
 
+Up to the [2026-12-12](@ref 2026-12-12) release, diagnostic codes were named
+after the analysis stage that reported them; see
+[Legacy codes](@ref diagnostic/legacy-codes) for how those codes map to the
+ones above.
+
 ## [Severity levels](@id diagnostic/severity)
 
 Each diagnostic has a severity level that indicates how serious the issue is.
@@ -936,7 +941,7 @@ undefined variable that lowering reports in the same file when full analysis
 completes. A [diagnostic pattern](@ref config/diagnostic/patterns) that matches
 this code applies to the diagnostics of both. To configure those of lowering
 alone, match the legacy code `lowering/undef-global-var` instead (see
-[Legacy codes](@ref diagnostic/code/legacy)): when such a pattern turns them
+[Legacy codes](@ref diagnostic/legacy-codes)): when such a pattern turns them
 off or makes them less severe than those of type inference, type inference
 reports the variables again.
 
@@ -2549,7 +2554,7 @@ release. The value is marked with the `Deprecated` tag.[^deprecated_tag]
 auto_instantiate = true
 ```
 
-It is also reported on a [legacy diagnostic code](@ref diagnostic/code/legacy)
+It is also reported on a [legacy diagnostic code](@ref diagnostic/legacy-codes)
 that a [diagnostic pattern](@ref config/diagnostic/patterns) matches literally
 with `match_by = "code"` and `match_type = "literal"`:
 
@@ -2651,7 +2656,7 @@ end
   its own line.
 
 `<codes>` is a comma-separated list of the [diagnostic codes](@ref diagnostic/code),
-which are matched exactly: patterns and [legacy codes](@ref diagnostic/code/legacy)
+which are matched exactly: patterns and [legacy codes](@ref diagnostic/legacy-codes)
 are not supported. A reason may follow ` -- `. A diagnostic is suppressed when
 its code is listed and its range starts on one of the lines the directive
 covers.
@@ -2676,10 +2681,11 @@ diagnostics at the top of files, which concern whole files; use
     contains the diagnostic and starts its line, or to add the code to the
     `disable-next` directive that is already there.
 
-### [Legacy codes](@id diagnostic/code/legacy)
+## [Legacy codes](@id diagnostic/legacy-codes)
 
-Diagnostic codes used to be named after the analysis stage that reported them
-(`lowering/*`, `toplevel/*`, `inference/*`, `testrunner/*`). The
+Up to the [2026-12-12](@ref 2026-12-12) release, diagnostic codes were named
+after the analysis stage that reported them (`lowering/*`, `toplevel/*`,
+`inference/*`, `testrunner/*`). The
 [diagnostic patterns](@ref config/diagnostic/patterns) that match these legacy
 codes keep working for now, as follows. This support may be removed in a
 future release.
