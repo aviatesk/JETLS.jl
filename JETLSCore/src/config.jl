@@ -696,13 +696,15 @@ function deprecated_config_value_message(
 end
 
 function deprecated_diagnostic_code_message(old_code::String, new_codes::Vector{String})
-    message = "Diagnostic code `" * old_code * "` in `diagnostic.patterns` is deprecated; "
-    if length(new_codes) == 1
-        return message * "use `" * only(new_codes) * "` instead."
-    end
+    return "Diagnostic code `" * old_code * "` in `diagnostic.patterns` is deprecated; " *
+        renamed_diagnostic_code_hint(new_codes) * "."
+end
+
+function renamed_diagnostic_code_hint(new_codes::Vector{String})
+    length(new_codes) == 1 && return "use `" * only(new_codes) * "` instead"
     quoted = ["`" * code * "`" for code in new_codes]
-    return message * "its diagnostics are now reported as " *
-        join(quoted, ", ", length(quoted) > 2 ? ", and " : " and ") * "."
+    return "its diagnostics are now reported as " *
+        join(quoted, ", ", length(quoted) > 2 ? ", and " : " and ")
 end
 
 # Pop `path[end]` from the nested location in `d`. Empty parent dicts along the

@@ -113,6 +113,15 @@ end
         f() = sin(1, 2)
         """) == [["call/no-method"] => 1:1]
 
+    # the codes that a directive cannot suppress are dropped
+    @test directive_lines("""
+        f(x) = 1  # jetls: disable-line=directive/invalid,binding/unused/argument,call/nomethod
+        """) == [["binding/unused/argument"] => 0:0]
+    @test isempty(directive_lines("""
+        # jetls: disable-next=lowering/unused-argument
+        f(x) = 1
+        """))
+
     # a file may start with a UTF-8 byte order mark
     @test directive_lines("\ufeff# jetls: disable-next=binding/unused/argument\nf(x, y) = x\n") ==
         [["binding/unused/argument"] => 1:1]
@@ -128,6 +137,117 @@ end
             "function f()\n    return sin(1, 2)\n    # jetls: disable-next=call/no-method\nend\n",
             "f(x) = 1  # jetls: disable-next=binding/unused/argument\ng(y) = 2\n")
         @test isempty(directive_lines(text))
+    end
+end
+
+function directive_diagnostics(text::AbstractString)
+    fi = JETLSCore.FileInfo(#=version=#0, text, joinpath(@__DIR__, "testfile_directives.jl"))
+    diagnostics = Diagnostic[]
+    JETLSCore.parse_diagnostic_directives(fi; diagnostics)
+    return diagnostics
+end
+
+# `marked_text` marks the range of the only diagnostic with `│`
+function test_directive_diagnostic(
+        marked_text::AbstractString, message::String;
+        replacement::Union{Nothing,String} = nothing
+    )
+    text, positions = JETLSCore.get_text_and_positions(marked_text)
+    diagnostic = only(directive_diagnostics(text))
+    @test diagnostic.code == JETLSCore.DIRECTIVE_INVALID_CODE
+    @test diagnostic.source == JETLSCore.DIAGNOSTIC_SOURCE_LIVE
+    @test diagnostic.severity == DiagnosticSeverity.Warning
+    @test diagnostic.range == Range(; start = positions[1], var"end" = positions[2])
+    @test diagnostic.message == message
+    if replacement === nothing
+        @test diagnostic.data === nothing
+    else
+        @test diagnostic.data == InvalidDirectiveData(replacement)
+    end
+end
+
+@testset "`directive/invalid`" begin
+    # malformed directives
+    for marked_text in (
+            "│# jetls: disable=call/no-method│\nf() = sin(1, 2)\n",
+            "│# jetls: disable-nxt=call/no-method│\nf() = sin(1, 2)\n",
+            "│# jetls: disable-next call/no-method│\nf() = sin(1, 2)\n",
+            "f() = 1  │# jetls:│\n")
+        test_directive_diagnostic(marked_text,
+            "Invalid diagnostic directive; expected `disable-next=<codes>` or `disable-line=<codes>`")
+    end
+    for marked_text in (
+            "│# jetls: disable-next=│\nf() = sin(1, 2)\n",
+            "│# jetls: disable-next= -- a reason│\nf() = sin(1, 2)\n",
+            "│# jetls: disable-next= , -- a reason│\nf() = sin(1, 2)\n")
+        test_directive_diagnostic(marked_text, "This diagnostic directive lists no diagnostic codes")
+    end
+
+    # codes
+    test_directive_diagnostic("""
+        # jetls: disable-next=│call/nomethod│
+        f() = sin(1, 2)
+        """, "Unknown diagnostic code `call/nomethod`")
+    # without whitespace before `--`, the reason is a part of the code
+    test_directive_diagnostic("""
+        # jetls: disable-next=│call/no-method-- a reason│
+        f() = sin(1, 2)
+        """, "Unknown diagnostic code `call/no-method-- a reason`")
+    test_directive_diagnostic("""
+        f(x) = 1  # jetls: disable-line=binding/unused/argument, │syntax/parse-error│
+        """, "Diagnostic directives cannot suppress `syntax/parse-error` diagnostics")
+    test_directive_diagnostic("""
+        # jetls: disable-next=│directive/invalid│ -- a reason
+        f() = 1
+        """, "Diagnostic directives cannot suppress `directive/invalid` diagnostics")
+    test_directive_diagnostic("""
+        # jetls: disable-next=│lowering/unused-argument│
+        f(x) = 1
+        """, "Legacy diagnostic code `lowering/unused-argument` is not supported; use `binding/unused/argument` instead";
+        replacement = "binding/unused/argument")
+    test_directive_diagnostic("""
+        # jetls: disable-next=│inference/method-error│
+        f() = sin(1, 2)
+        """, "Legacy diagnostic code `inference/method-error` is not supported; its diagnostics are now reported as `call/no-method`, `call/ambiguous-method`, and `call/keyword/unsupported`")
+    let diagnostics = directive_diagnostics("""
+            # jetls: disable-next=call/nomethod, binding/unused/argument ,lowering/unused-local
+            f(x) = 1
+            """)
+        @test length(diagnostics) == 2
+        @test diagnostics[1].message == "Unknown diagnostic code `call/nomethod`"
+        @test diagnostics[2].data == InvalidDirectiveData("binding/unused/local")
+    end
+
+    # placement
+    test_directive_diagnostic("""
+        f(x) = 1  # jetls: │disable-next│=binding/unused/argument
+        g(y) = 2
+        """, "`disable-next` after code has no effect; use `disable-line` to suppress diagnostics on this line";
+        replacement = "disable-line")
+    test_directive_diagnostic("""
+        # jetls: │disable-line│=binding/unused/argument
+        f(x) = 1
+        """, "`disable-line` on a line of its own has no effect; use `disable-next` to suppress diagnostics in the code that follows";
+        replacement = "disable-next")
+    test_directive_diagnostic("""
+        f() = 1
+        │# jetls: disable-next=call/no-method -- a reason│
+        """, "No statement or expression follows this `disable-next` directive")
+    test_directive_diagnostic("""
+        function f()
+            return sin(1, 2)
+            │# jetls: disable-next=call/no-method│
+        end
+        """, "No statement or expression follows this `disable-next` directive")
+
+    # valid directives and other comments
+    for text in (
+            "# jetls: disable-next=call/no-method -- a reason\nf() = sin(1, 2)\n",
+            "f(x, y) = 1  # jetls: disable-line=binding/unused/argument,call/no-method\n",
+            "#= jetls: disable=call/no-method =#\nf() = sin(1, 2)\n",
+            "# JETLS: a note\nf() = sin(1, 2)\n",
+            "s = \"\"\"\n# jetls: disable=call/no-method\n\"\"\"\n")
+        @test isempty(directive_diagnostics(text))
     end
 end
 
@@ -165,6 +285,13 @@ end
         fi = JETLSCore.FileInfo(#=version=#0, text, joinpath(@__DIR__, "testfile_directives.jl"))
         @test length(JETLSCore.apply_diagnostic_directives(diagnostics, fi)) == length(original) - 1
         @test diagnostics == original
+    end
+
+    # `directive/invalid` is reported, but not suppressed by the directive it is reported on
+    let diagnostics = get_live_diagnostics("""
+            f(x) = x  # jetls: disable-line=directive/invalid,call/nomethod
+            """)
+        @test count(d -> d.code == JETLSCore.DIRECTIVE_INVALID_CODE, diagnostics) == 2
     end
 end
 

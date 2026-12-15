@@ -1553,6 +1553,7 @@ end
     for (code, source) in (
             ("test/failure", JETLSCore.DIAGNOSTIC_SOURCE_EXTRA),
             ("syntax/parse-error", JETLSCore.DIAGNOSTIC_SOURCE_LIVE),
+            ("directive/invalid", JETLSCore.DIAGNOSTIC_SOURCE_LIVE),
             ("code-loading/skipped", JETLSCore.DIAGNOSTIC_SOURCE_SAVE))
         code_actions, _, _ = get_disable_diagnostic_code_actions("""
             │f() = sin(1, 2)
@@ -1604,6 +1605,49 @@ end
     edit = only(action.edit.changes[cell2])
     @test edit.range.start == edit.range.var"end" == Position(; line = 1, character = 0)
     @test edit.newText == "    # jetls: disable-next=call/no-method\n"
+end
+
+function get_invalid_directive_code_actions(text::String)
+    diagnostics = get_lowering_diagnostics(text; code = JETLSCore.DIRECTIVE_INVALID_CODE)
+    code_actions = Union{CodeAction,Command}[]
+    JETLSCore.invalid_directive_code_actions!(code_actions, LOWERING_DIAGNOSTICS_URI, diagnostics)
+    return code_actions
+end
+
+function apply_invalid_directive_code_action(text::String, title::String)
+    action = only(get_invalid_directive_code_actions(text))
+    @test action.title == title
+    @test action.kind == CodeActionKind.QuickFix
+    return apply_code_action(text, action, LOWERING_DIAGNOSTICS_URI)
+end
+
+@testset "invalid directive code actions" begin
+    @test apply_invalid_directive_code_action("""
+        # jetls: disable-next=call/no-method, lowering/unused-argument -- a reason
+        f(x) = sin(1, 2)
+        """, "Replace with `binding/unused/argument`") == """
+        # jetls: disable-next=call/no-method, binding/unused/argument -- a reason
+        f(x) = sin(1, 2)
+        """
+    @test apply_invalid_directive_code_action("""
+        f(x) = 1  # jetls: disable-next=binding/unused/argument
+        """, "Replace with `disable-line`") == """
+        f(x) = 1  # jetls: disable-line=binding/unused/argument
+        """
+    @test apply_invalid_directive_code_action("""
+        # jetls: disable-line=binding/unused/argument
+        f(x) = 1
+        """, "Replace with `disable-next`") == """
+        # jetls: disable-next=binding/unused/argument
+        f(x) = 1
+        """
+
+    # not offered
+    for text in (
+            "# jetls: disable-next=call/nomethod\nf() = sin(1, 2)\n",
+            "# jetls: disable-next=inference/method-error\nf() = sin(1, 2)\n")
+        @test isempty(get_invalid_directive_code_actions(text))
+    end
 end
 
 function get_orphaned_docstring_code_actions(text::AbstractString)

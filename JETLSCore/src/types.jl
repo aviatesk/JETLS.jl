@@ -678,6 +678,7 @@ const TEST_FAILURE_CODE = "test/failure"
 const TEST_ALWAYS_FAILING_CODE = "test/always-failing"
 const CONFIG_DEPRECATED_KEY_CODE = "config/deprecated-key"
 const CONFIG_DEPRECATED_VALUE_CODE = "config/deprecated-value"
+const DIRECTIVE_INVALID_CODE = "directive/invalid"
 
 const ALL_DIAGNOSTIC_CODES = Set{String}(String[
     SYNTAX_PARSE_ERROR_CODE,
@@ -728,6 +729,7 @@ const ALL_DIAGNOSTIC_CODES = Set{String}(String[
     TEST_ALWAYS_FAILING_CODE,
     CONFIG_DEPRECATED_KEY_CODE,
     CONFIG_DEPRECATED_VALUE_CODE,
+    DIRECTIVE_INVALID_CODE,
 ])
 
 # Codes that diagnostics had before codes were named after the problem rather than the

@@ -3749,6 +3749,7 @@ function compute_per_file_diagnostics(
     # the last expression of a notebook cell is displayed, so top-level strings are not
     # necessarily orphaned there
     analyze_orphaned_docstrings!(diagnostics, uri, file_info, st0_top; check_toplevel = !soft_scope)
+    parse_diagnostic_directives(file_info; diagnostics)
     (; deprecated_binding_cache) = server.state
     markdown_rendering = supports(server, :textDocument, :diagnostic, :markupMessageSupport)
     iterate_toplevel_tree(st0_top) do st0

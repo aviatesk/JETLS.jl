@@ -95,6 +95,7 @@ and source:
 | [`test/always-failing`](@ref diagnostic/reference/test/always-failing)                                   | `Warning`             | `JETLS/save`               | `@test` or `@test_throws` that always fails                  |
 | [`config/deprecated-key`](@ref diagnostic/reference/config/deprecated-key)                               | `Warning`             | `JETLS/extra`              | Deprecated keys in `.JETLSConfig.toml`                       |
 | [`config/deprecated-value`](@ref diagnostic/reference/config/deprecated-value)                           | `Warning`             | `JETLS/extra`              | Deprecated values in `.JETLSConfig.toml`                     |
+| [`directive/invalid`](@ref diagnostic/reference/directive/invalid)                                       | `Warning`             | `JETLS/live`               | Invalid or misplaced diagnostic directives                   |
 
 Up to the [2026-12-12](@ref 2026-12-12) release, diagnostic codes were named
 after the analysis stage that reported them; see
@@ -195,7 +196,8 @@ unparsable code yields only parse errors. Syntax warnings, by contrast, do not
 prevent the later stages from analyzing the code.
 
 This stage reports the [`syntax/*`](@ref diagnostic/reference/syntax)
-diagnostics.
+diagnostics, and the [`directive/*`](@ref diagnostic/reference/directive)
+diagnostics of [comment directives](@ref diagnostic/configuring/comment-directives).
 
 ### [Lowering](@id diagnostic/stage/lowering)
 
@@ -2574,6 +2576,46 @@ severity = "off"
     split into several codes, such as `inference/method-error`, has no such
     code action.
 
+### [Directive diagnostic (`directive/*`)](@id diagnostic/reference/directive)
+
+Directive diagnostics report problems with
+[comment directives](@ref diagnostic/configuring/comment-directives), found
+by [parsing](@ref diagnostic/stage/parsing).
+
+#### [Invalid diagnostic directive (`directive/invalid`)](@id diagnostic/reference/directive/invalid)
+
+**Default severity**: `Warning`
+
+Reported on a `# jetls:` comment, or a part of it, that JETLS ignores:
+
+- A comment that starts with `# jetls:` but is not written as
+  `disable-next=<codes>` or `disable-line=<codes>`, or that lists no codes.
+- A code that is unknown, a [legacy code](@ref diagnostic/legacy-codes), or
+  the code of diagnostics that directives cannot suppress.
+- A `disable-next` directive after code, a `disable-line` directive on a line
+  of its own, or a `disable-next` directive that no statement or expression
+  follows.
+
+```@diagnostics; codes = ["directive/invalid"]
+# jetls: disable-next=call/nomethod
+f() = sin(1, 2)
+
+g(x) = 1  # jetls: disable-next=binding/unused/argument
+
+# jetls: disable-next=lowering/unused-argument
+h(x) = 1
+```
+
+Directives cannot suppress these diagnostics; use
+[diagnostic patterns](@ref config/diagnostic/patterns) to turn them off.
+
+!!! tip "Code action available"
+    Use the "Replace with `…`" code action to replace a legacy code with its
+    new code, or to switch a `disable-next` directive after code to
+    `disable-line` and a `disable-line` directive on a line of its own to
+    `disable-next`. A legacy code split into several codes, such as
+    `inference/method-error`, has no such code action.
+
 ## [Configuring diagnostics](@id diagnostic/configuring)
 
 JETLS offers two ways to adjust the diagnostics it reports:
@@ -2651,7 +2693,7 @@ end
   directive above a multi-line expression thus covers all of its lines, and a
   directive above a `function` definition covers its whole body. Blank lines
   and other comments may come in between. A `disable-next` directive after
-  code is ignored.
+  code has no effect.
 - `# jetls: disable-line=<codes>`, after code, suppresses the diagnostics on
   its own line.
 
@@ -2659,7 +2701,9 @@ end
 which are matched exactly: patterns and [legacy codes](@ref diagnostic/legacy-codes)
 are not supported. A reason may follow `--` with a space on each side. A
 diagnostic is suppressed when its code is listed and its range starts on one
-of the lines the directive covers.
+of the lines the directive covers. JETLS reports the directives and codes that
+it ignores, such as unknown codes and misplaced directives, as
+[`directive/invalid`](@ref diagnostic/reference/directive/invalid) diagnostics.
 
 Type inference reports a diagnostic at the first line of its statement on
 Julia 1.13 and earlier. On Julia 1.14 and later, it reports the diagnostic at
@@ -2674,6 +2718,8 @@ Directives suppress the [`JETLS/live`](@ref diagnostic/source) and
 [`code-loading/skipped`](@ref diagnostic/reference/code-loading/skipped)
 diagnostics at the top of files, which concern whole files; use
 [diagnostic patterns](@ref config/diagnostic/patterns) with `path` for those.
+Nor do they suppress
+[`directive/invalid`](@ref diagnostic/reference/directive/invalid) diagnostics.
 
 !!! tip "Code action available"
     Use the "Disable `<code>` for this statement" code action to insert a
