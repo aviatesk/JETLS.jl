@@ -1116,7 +1116,20 @@ function new_analysis_result(
                 interp, result.res.toplevel_error_report),
             lookup_file_info)
         # the diagnostics refer to the lines of the analyzed texts, not of the current ones
-        apply_diagnostic_directives!(uri2diagnostics, lookup_file_info)
+        directives_file_info = let texts = interp.analyzed_texts
+            function (uri::URI)
+                text = get(texts, uri, nothing)
+                text isa String && !occursin("jetls:", text) && return nothing
+                return lookup_file_info(uri)
+            end
+        end
+        # an analysis that stops at a top-level error has no diagnostics of the code after it,
+        # and a cancelled one none of the method bodies it did not analyze
+        cancellable_token = execution.request.cancellable_token
+        judged = result.res.toplevel_error_report === nothing &&
+            (cancellable_token === nothing || !is_cancelled(cancellable_token.cancel_flag))
+        apply_diagnostic_directives!(uri2diagnostics, directives_file_info;
+            judged_source = judged ? DIAGNOSTIC_SOURCE_SAVE : nothing)
     end
 
     entry = request.entry
@@ -1585,6 +1598,8 @@ function analyze_package_with_revise(
     jet_inference_error_reports_to_diagnostics!(uri2diagnostics, inference_reports, world, postprocessor)
     lookup_file_info = (uri::URI) -> @something(get_saved_file_info(server.state, uri),
         get_unsynced_file_info!(server.state, uri), Some(nothing))
+    # without the top-level interpretation, this analysis reports neither `code-loading/*`
+    # nor `definition/abstract-field`, so it does not judge the expectations of directives
     apply_diagnostic_directives!(uri2diagnostics, lookup_file_info)
     actual2virtual = pkgmod => pkgmod # No virtual module for Revise-based analysis
 

@@ -3,38 +3,67 @@
 
 const DIAGNOSTIC_DIRECTIVE_PREFIX_REGEX = r"^#[ \t]*jetls:"
 const DIAGNOSTIC_DIRECTIVE_REGEX =
-    r"^#[ \t]*jetls:[ \t]*(disable-next|disable-line)[ \t]*=(.*)$"
+    r"^#[ \t]*jetls:[ \t]*(disable|expect)-(next|line)[ \t]*=(.*)$"
 const DIAGNOSTIC_DIRECTIVE_REASON_REGEX = r"[ \t]--(?:[ \t]|$)"
 # a code of the comma-separated list, without the whitespace around it
 const DIAGNOSTIC_DIRECTIVE_CODE_REGEX = r"[^,\s](?:[^,]*[^,\s])?"
 
 # Parse errors come without the other diagnostics, `test/failure` and `config/*` are not
-# reported on Julia code, and `directive/invalid` would suppress itself.
+# reported on Julia code, and the `directive/*` diagnostics would suppress themselves.
 const DIRECTIVE_UNSUPPRESSIBLE_CODES = (
     SYNTAX_PARSE_ERROR_CODE, TEST_FAILURE_CODE, CONFIG_DEPRECATED_KEY_CODE,
-    CONFIG_DEPRECATED_VALUE_CODE, DIRECTIVE_INVALID_CODE)
+    CONFIG_DEPRECATED_VALUE_CODE, DIRECTIVE_INVALID_CODE, DIRECTIVE_UNFULFILLED_CODE)
 
-const DIRECTIVE_NO_TARGET_MESSAGE = "No statement or expression follows this `disable-next` directive"
+# The codes of `expect-*` directives that live analysis judges, as only it reports them, and
+# those that full analysis judges. Neither judges `binding/undef/global` and
+# `deprecation/method`, since only the diagnostics of both together tell whether a
+# diagnostic of these codes is reported.
+const LIVE_EXPECTED_CODES = Set{String}((
+    SYNTAX_PARSE_WARNING_CODE, LOWERING_ERROR_CODE, LOWERING_MACRO_EXPANSION_ERROR_CODE,
+    LOWERING_INTERNAL_ERROR_CODE, BINDING_UNDEF_LOCAL_CODE, BINDING_UNDEF_EXPORT_CODE,
+    BINDING_UNDEF_IMPORT_CODE, BINDING_UNUSED_ARGUMENT_CODE, BINDING_UNUSED_LOCAL_CODE,
+    BINDING_UNUSED_ASSIGNMENT_CODE, BINDING_STATIC_PARAM_UNCONSTRAINED_CODE,
+    BINDING_CAPTURED_BOX_CODE, BINDING_AMBIGUOUS_SOFT_SCOPE_CODE, IMPORT_UNUSED_CODE,
+    IMPORT_UNSORTED_NAMES_CODE, CONTROL_UNREACHABLE_CODE, CONTROL_INACTIVE_CODE,
+    CONTROL_UNUSED_LABEL_CODE, DOCSTRING_ORPHANED_CODE, DEPRECATION_BINDING_CODE))
+const SAVE_EXPECTED_CODES = Set{String}((
+    CODE_LOADING_ERROR_CODE, CODE_LOADING_MISSING_CONCRETIZATION_CODE,
+    CODE_LOADING_CONCRETIZATION_TIMEOUT_CODE, CODE_LOADING_UNSUPPORTED_FEATURE_CODE,
+    CODE_LOADING_SKIPPED_CODE, CODE_LOADING_STOPPED_CODE, DEFINITION_METHOD_OVERWRITE_CODE,
+    DEFINITION_ABSTRACT_FIELD_CODE, BINDING_UNDEF_STATIC_PARAM_CODE,
+    CONTROL_NON_BOOL_COND_CODE, CALL_NO_METHOD_CODE, CALL_AMBIGUOUS_METHOD_CODE,
+    CALL_INVALID_INVOKE_CODE, CALL_KEYWORD_MISSING_CODE, CALL_KEYWORD_UNSUPPORTED_CODE,
+    CALL_KEYWORD_TYPE_MISMATCH_CODE, TYPE_ASSERTION_FAILURE_CODE, FIELD_READ_MISSING_CODE,
+    FIELD_WRITE_MISSING_CODE, FIELD_WRITE_READONLY_CODE, INDEX_READ_BOUNDS_CODE,
+    TEST_ALWAYS_FAILING_CODE))
 
 """
     DiagnosticDirective
 
-A `# jetls: disable-next=<codes>` or `# jetls: disable-line=<codes>` comment.
+A `# jetls: disable-next=<codes>`, `# jetls: disable-line=<codes>`,
+`# jetls: expect-next=<codes>`, or `# jetls: expect-line=<codes>` comment.
 `disable-next` suppresses `codes` on the lines of the outermost syntax node that starts at
 the first token after the comment, and `disable-line` on the line of the comment.
+`expect-next` and `expect-line` suppress them likewise, and also expect a diagnostic of each
+of them on those lines.
 `lines` are 0-based, as the lines of diagnostic ranges.
 """
 struct DiagnosticDirective
     codes::Vector{String}
+    # byte ranges of `codes` in the comment
+    code_ranges::Vector{UnitRange{Int}}
     lines::UnitRange{Int}
-    # first byte of the token after a `disable-next` comment, where the node it applies to
-    # starts, `0` for `disable-line`
+    # first byte of the token after a `*-next` comment, where the node it applies to
+    # starts, `0` for `*-line`
     target_first_byte::Int
-    # last byte of the code list, after which a code can be appended
-    codes_last_byte::Int
+    comment_range::UnitRange{Int}
+    # byte range of the code list, including the codes that the directive ignores
+    codes_range::UnitRange{Int}
+    expect::Bool
 end
 
-is_disable_next(directive::DiagnosticDirective) = directive.target_first_byte != 0
+is_disable_next(directive::DiagnosticDirective) =
+    !directive.expect && directive.target_first_byte != 0
 
 # a `disable-next` directive whose target node is found in one pass over the tree
 struct PendingDirective
@@ -94,33 +123,39 @@ function parse_diagnostic_directives(
         m = @something match(DIAGNOSTIC_DIRECTIVE_REGEX, comment) begin
             if diagnostics !== nothing && occursin(DIAGNOSTIC_DIRECTIVE_PREFIX_REGEX, comment)
                 push_directive_diagnostic!(diagnostics, fi, comment_range,
-                    "Invalid diagnostic directive; expected `disable-next=<codes>` or " *
-                    "`disable-line=<codes>`")
+                    "Invalid diagnostic directive; expected `disable-next=<codes>`, " *
+                    "`disable-line=<codes>`, `expect-next=<codes>`, or `expect-line=<codes>`")
             end
             continue
         end
-        codes, codes_last_byte = parse_directive_codes!(diagnostics, fi, m, comment_range)
-        name = m.captures[1]::SubString{String}
+        codes, code_ranges, codes_range =
+            parse_directive_codes!(diagnostics, fi, m, comment_range)
+        action = m.captures[1]::SubString{String}
+        placement = m.captures[2]::SubString{String}
+        expect = action == "expect"
+        verb = expect ? "expect" : "suppress"
         name_first_byte = first(comment_range) + m.offsets[1] - 1
-        name_range = name_first_byte:(name_first_byte + ncodeunits(name) - 1)
+        name_last_byte = first(comment_range) + m.offsets[2] + ncodeunits(placement) - 2
+        name_range = name_first_byte:name_last_byte
         own_line = starts_line(textbuf, first(comment_range))
-        if name == "disable-line"
+        if placement == "line"
             if own_line
                 diagnostics === nothing || push_directive_diagnostic!(diagnostics, fi, name_range,
-                    "`disable-line` on a line of its own has no effect; use `disable-next` to " *
-                    "suppress diagnostics in the code that follows"; replacement = "disable-next")
+                    "`$action-line` on a line of its own has no effect; use `$action-next` to " *
+                    "$verb diagnostics in the code that follows"; replacement = "$action-next")
                 continue
             end
             line = offset_to_xy(fi, first(comment_range)).line
-            push!(directives, DiagnosticDirective(codes, line:line, 0, codes_last_byte))
+            push!(directives, DiagnosticDirective(
+                codes, code_ranges, line:line, 0, comment_range, codes_range, expect))
             continue
         end
-        # `disable-next` after code, likely meant as `disable-line`, would silently suppress
-        # the diagnostics of an unrelated statement
+        # `*-next` after code, likely meant as `*-line`, would silently apply to an unrelated
+        # statement
         if !own_line
             diagnostics === nothing || push_directive_diagnostic!(diagnostics, fi, name_range,
-                "`disable-next` after code has no effect; use `disable-line` to suppress " *
-                "diagnostics on this line"; replacement = "disable-line")
+                "`$action-next` after code has no effect; use `$action-line` to $verb " *
+                "diagnostics on this line"; replacement = "$action-line")
             continue
         end
         next_tc = next_tok(tc)
@@ -129,10 +164,11 @@ function parse_diagnostic_directives(
         end
         if next_tc === nothing
             diagnostics === nothing || push_directive_diagnostic!(diagnostics, fi, comment_range,
-                DIRECTIVE_NO_TARGET_MESSAGE)
+                no_directive_target_message(expect))
             continue
         end
-        push!(directives, DiagnosticDirective(codes, 0:-1, -1, codes_last_byte))
+        push!(directives, DiagnosticDirective(
+            codes, code_ranges, 0:-1, -1, comment_range, codes_range, expect))
         push!(pending, PendingDirective(
             length(directives), comment_range, code_last_byte, JS.first_byte(next_tc)))
     end
@@ -145,26 +181,28 @@ function parse_directive_codes!(
         diagnostics::Union{Nothing,Vector{Diagnostic}}, fi::Union{FileInfo,SavedFileInfo},
         m::RegexMatch{String}, comment_range::UnitRange{Int}
     )
-    codes_text = m.captures[2]::SubString{String}
+    codes_text = m.captures[3]::SubString{String}
     reason = findfirst(DIAGNOSTIC_DIRECTIVE_REASON_REGEX, codes_text)
     if reason !== nothing
         codes_text = SubString(codes_text, 1, prevind(codes_text, first(reason)))
     end
     codes_text = rstrip(codes_text)
-    # `m.offsets[2]` is the index of the codes in the comment
-    codes_first_byte = first(comment_range) + m.offsets[2] - 1
+    # `m.offsets[3]` is the index of the codes in the comment
+    codes_first_byte = first(comment_range) + m.offsets[3] - 1
     codes = String[]
+    code_ranges = UnitRange{Int}[]
     has_code = false
     for code_match in eachmatch(DIAGNOSTIC_DIRECTIVE_CODE_REGEX, codes_text)
         has_code = true
         code = code_match.match
+        code_first_byte = codes_first_byte + code_match.offset - 1
+        code_range = code_first_byte:(code_first_byte + ncodeunits(code) - 1)
         problem = directive_code_problem(code)
         if problem === nothing
             push!(codes, String(code))
+            push!(code_ranges, code_range)
         elseif diagnostics !== nothing
             message, replacement = problem
-            code_first_byte = codes_first_byte + code_match.offset - 1
-            code_range = code_first_byte:(code_first_byte + ncodeunits(code) - 1)
             push_directive_diagnostic!(diagnostics, fi, code_range, message; replacement)
         end
     end
@@ -172,9 +210,12 @@ function parse_directive_codes!(
         push_directive_diagnostic!(diagnostics, fi, comment_range,
             "This diagnostic directive lists no diagnostic codes")
     end
-    codes_last_byte = codes_first_byte + ncodeunits(codes_text) - 1
-    return codes, codes_last_byte
+    codes_range = codes_first_byte:(codes_first_byte + ncodeunits(codes_text) - 1)
+    return codes, code_ranges, codes_range
 end
+
+no_directive_target_message(expect::Bool) =
+    "No statement or expression follows this `$(expect ? "expect" : "disable")-next` directive"
 
 # The message on `code` in a directive that cannot suppress it, with the code to replace
 # it with if any, or `nothing` if the directive can suppress it
@@ -237,9 +278,10 @@ function resolve_directive_targets!(
     textbuf = fi.parsed_stream.textbuf
     for (i, p) in enumerate(pending)
         target = targets[i]
+        (; codes, code_ranges, codes_range, expect) = directives[p.index]
         if isempty(target)
             diagnostics === nothing || push_directive_diagnostic!(diagnostics, fi,
-                p.comment_range, DIRECTIVE_NO_TARGET_MESSAGE)
+                p.comment_range, no_directive_target_message(expect))
             continue
         end
         # a node may end with whitespace that reaches the next line, as a row of a matrix
@@ -248,9 +290,9 @@ function resolve_directive_targets!(
         while last_byte > p.token_first_byte && is_whitespace_byte(textbuf[last_byte])
             last_byte -= 1
         end
-        (; codes, codes_last_byte) = directives[p.index]
         lines = offset_to_xy(fi, p.token_first_byte).line:offset_to_xy(fi, last_byte).line
-        directives[p.index] = DiagnosticDirective(codes, lines, p.token_first_byte, codes_last_byte)
+        directives[p.index] = DiagnosticDirective(
+            codes, code_ranges, lines, p.token_first_byte, p.comment_range, codes_range, expect)
     end
     return directives
 end
@@ -265,29 +307,56 @@ function is_suppressed_by_directives(
 end
 
 """
-    apply_diagnostic_directives(diagnostics::Vector{Diagnostic}, fi::Union{FileInfo,SavedFileInfo}) -> Vector{Diagnostic}
+    apply_diagnostic_directives(diagnostics::Vector{Diagnostic}, fi::Union{FileInfo,SavedFileInfo}; judged_source=nothing) -> Vector{Diagnostic}
 
 Remove the diagnostics that the directives of `fi` suppress. `diagnostics` must be the
-diagnostics of the text of `fi`. `diagnostics` itself is never modified, and is returned
-as is when nothing is suppressed.
+diagnostics of the text of `fi`. When `judged_source` (`DIAGNOSTIC_SOURCE_LIVE` or
+`DIAGNOSTIC_SOURCE_SAVE`) is given, `diagnostics` must be all the diagnostics of that
+source, and a `directive/unfulfilled` diagnostic is added for each code of the `expect-*`
+directives that the source judges and that has no diagnostic on the lines of the directive.
+`diagnostics` itself is never modified, and is returned as is when nothing is suppressed or
+added.
 """
 function apply_diagnostic_directives(
-        diagnostics::Vector{Diagnostic}, fi::Union{FileInfo,SavedFileInfo}
+        diagnostics::Vector{Diagnostic}, fi::Union{FileInfo,SavedFileInfo};
+        judged_source::Union{Nothing,String} = nothing
     )
-    isempty(diagnostics) && return diagnostics
+    judged_source === nothing && isempty(diagnostics) && return diagnostics
     directives = @something parse_diagnostic_directives(fi) return diagnostics
-    any(d -> is_suppressed_by_directives(d, directives), diagnostics) || return diagnostics
-    return filter(d -> !is_suppressed_by_directives(d, directives), diagnostics)
+    applied = diagnostics
+    if any(d -> is_suppressed_by_directives(d, directives), diagnostics)
+        applied = filter(d -> !is_suppressed_by_directives(d, directives), diagnostics)
+    end
+    judged_source === nothing && return applied
+    judged_codes = judged_source == DIAGNOSTIC_SOURCE_LIVE ? LIVE_EXPECTED_CODES : SAVE_EXPECTED_CODES
+    for directive in directives
+        directive.expect || continue
+        for (code, code_range) in zip(directive.codes, directive.code_ranges)
+            code in judged_codes || continue
+            any(d -> d.code == code && d.range.start.line in directive.lines, diagnostics) &&
+                continue
+            applied === diagnostics && (applied = copy(diagnostics))
+            push!(applied, Diagnostic(;
+                range = byte_range_to_range(code_range, fi),
+                severity = DiagnosticSeverity.Warning,
+                message = "No `$code` diagnostic is reported where this directive expects one",
+                source = judged_source,
+                code = DIRECTIVE_UNFULFILLED_CODE,
+                codeDescription = diagnostic_code_description(DIRECTIVE_UNFULFILLED_CODE)))
+        end
+    end
+    return applied
 end
 
 function apply_diagnostic_directives!(
-        uri2diagnostics::URI2Diagnostics, lookup_file_info
+        uri2diagnostics::URI2Diagnostics, lookup_file_info;
+        judged_source::Union{Nothing,String} = nothing
     )
     for (uri, diagnostics) in uri2diagnostics
-        isempty(diagnostics) && continue
+        judged_source === nothing && isempty(diagnostics) && continue
         fi = lookup_file_info(uri)
         fi isa FileInfo || fi isa SavedFileInfo || continue
-        uri2diagnostics[uri] = apply_diagnostic_directives(diagnostics, fi)
+        uri2diagnostics[uri] = apply_diagnostic_directives(diagnostics, fi; judged_source)
     end
     return uri2diagnostics
 end

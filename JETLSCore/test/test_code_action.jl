@@ -1540,6 +1540,19 @@ end
             y = sin(x, "a")
         end
         """
+    # but not to an `expect-next` directive, which would expect the code
+    @test apply_disable_diagnostic_code_action("""
+        function f(x)
+            # jetls: expect-next=binding/unused/local
+            y = │sin(x, "a")
+        end
+        """, "call/no-method") == """
+        function f(x)
+            # jetls: expect-next=binding/unused/local
+            # jetls: disable-next=call/no-method
+            y = sin(x, "a")
+        end
+        """
 
     # not offered
     let (code_actions, _, _) = get_disable_diagnostic_code_actions("""
@@ -1554,6 +1567,7 @@ end
             ("test/failure", JETLSCore.DIAGNOSTIC_SOURCE_EXTRA),
             ("syntax/parse-error", JETLSCore.DIAGNOSTIC_SOURCE_LIVE),
             ("directive/invalid", JETLSCore.DIAGNOSTIC_SOURCE_LIVE),
+            ("directive/unfulfilled", JETLSCore.DIAGNOSTIC_SOURCE_SAVE),
             ("code-loading/skipped", JETLSCore.DIAGNOSTIC_SOURCE_SAVE))
         code_actions, _, _ = get_disable_diagnostic_code_actions("""
             │f() = sin(1, 2)
@@ -1641,6 +1655,11 @@ end
         # jetls: disable-next=binding/unused/argument
         f(x) = 1
         """
+    @test apply_invalid_directive_code_action("""
+        f(x) = 1  # jetls: expect-next=binding/unused/argument
+        """, "Replace with `expect-line`") == """
+        f(x) = 1  # jetls: expect-line=binding/unused/argument
+        """
 
     # not offered
     for text in (
@@ -1648,6 +1667,116 @@ end
             "# jetls: disable-next=inference/method-error\nf() = sin(1, 2)\n")
         @test isempty(get_invalid_directive_code_actions(text))
     end
+end
+
+# The code actions for the judged directive diagnostics of `text`, requested after the text
+# has changed to `current_text`
+function get_directive_code_removal_code_actions(
+        text::String, current_text::String = text; document_changes::Bool = false
+    )
+    uri = LOWERING_DIAGNOSTICS_URI
+    server = JETLSCore.Server()
+    if document_changes
+        server.state.init_params = InitializeParams(;
+            processId = getpid(), rootUri = nothing,
+            capabilities = ClientCapabilities(;
+                workspace = WorkspaceClientCapabilities(;
+                    workspaceEdit = WorkspaceEditClientCapabilities(; documentChanges = true))))
+    end
+    fi = JETLSCore.cache_file_info!(server, uri, 1, text)
+    JETLSCore.cache_out_of_scope!(
+        server.state.analysis_manager, uri, JETLSCore.OutOfScope(lowering_module))
+    diagnostics = filter(JETLSCore.is_judged_directive_diagnostic,
+        JETLSCore.compute_live_diagnostics!(
+            JETLSCore.DefUsedNamesCache(), server, uri, fi, #=snapshot=#nothing,
+            JETLSCore.DUMMY_CANCEL_FLAG))
+    if current_text != text
+        fi = JETLSCore.cache_file_info!(server, uri, 2, current_text)
+    end
+    code_actions = Union{CodeAction,Command}[]
+    JETLSCore.directive_code_removal_code_actions!(code_actions, server, uri, fi, diagnostics)
+    return code_actions
+end
+
+function apply_directive_code_removal(text::String, title::String)
+    action = only(get_directive_code_removal_code_actions(text))
+    @test action.title == title
+    @test action.kind == CodeActionKind.QuickFix
+    @test action.isPreferred === true
+    return apply_code_action(text, action, LOWERING_DIAGNOSTICS_URI)
+end
+
+@testset "directive code removal code actions" begin
+    @test apply_directive_code_removal("""
+        # jetls: expect-next=binding/unused/local, binding/unused/argument -- a reason
+        f(x) = 1
+        """, "Remove diagnostic code from directive") == """
+        # jetls: expect-next=binding/unused/argument -- a reason
+        f(x) = 1
+        """
+    @test apply_directive_code_removal("""
+        # jetls: expect-next=binding/unused/argument,binding/unused/local
+        f(x) = 1
+        """, "Remove diagnostic code from directive") == """
+        # jetls: expect-next=binding/unused/argument
+        f(x) = 1
+        """
+    @test apply_directive_code_removal("""
+        # jetls: expect-next=binding/unused/argument,binding/unused/local , binding/unused/assignment -- a reason
+        f(x) = (y = 1; y = 2; y)
+        """, "Remove diagnostic code from directive") == """
+        # jetls: expect-next=binding/unused/argument , binding/unused/assignment -- a reason
+        f(x) = (y = 1; y = 2; y)
+        """
+    # a code that the directive ignores is kept for its `directive/invalid` diagnostic
+    @test apply_directive_code_removal("""
+        # jetls: expect-next=call/nomethod, binding/unused/argument
+        f(x) = x
+        """, "Remove diagnostic code from directive") == """
+        # jetls: expect-next=call/nomethod
+        f(x) = x
+        """
+    @test apply_directive_code_removal("""
+        function f(x)
+            # jetls: expect-next=binding/unused/local -- a reason
+            return x
+        end
+        """, "Remove directive") == """
+        function f(x)
+            return x
+        end
+        """
+    @test apply_directive_code_removal("""
+        f(x) = x  # jetls: expect-line=binding/unused/argument
+        g(x) = x
+        """, "Remove directive") == """
+        f(x) = x
+        g(x) = x
+        """
+
+    # versioned for the text it is computed from, which a client rejects after a change
+    let action = only(get_directive_code_removal_code_actions("""
+            f(x) = x  # jetls: expect-line=binding/unused/argument
+            """; document_changes = true))
+        document_edit = only(action.edit.documentChanges)
+        @test document_edit.textDocument.uri == LOWERING_DIAGNOSTICS_URI
+        @test document_edit.textDocument.version == 1
+    end
+
+    # not offered for a diagnostic that the edits since it was computed have moved, even if
+    # another code of the same length is now at its range
+    @test isempty(get_directive_code_removal_code_actions("""
+        f(x) = x  # jetls: expect-line=binding/unused/argument
+        """, """
+        f(x) = x + 1  # jetls: expect-line=binding/unused/argument
+        """))
+    @test isempty(get_directive_code_removal_code_actions("""
+        # jetls: expect-next=control/unreachable,binding/undef/local
+        f() = 1
+        """, """
+        # jetls: expect-next=binding/undef/local
+        f() = 1
+        """))
 end
 
 function get_orphaned_docstring_code_actions(text::AbstractString)

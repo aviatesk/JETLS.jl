@@ -122,6 +122,20 @@ end
         f(x) = 1
         """))
 
+    # `expect-*` directives apply to the same lines as `disable-*` ones
+    let fi = JETLSCore.FileInfo(#=version=#0, """
+            # jetls: expect-next=call/no-method
+            f() = sin(1, 2)
+            g(x) = 1  # jetls: expect-line=binding/unused/argument
+            h(x) = 1  # jetls: disable-line=binding/unused/argument
+            """, joinpath(@__DIR__, "testfile_directives.jl"))
+        directives = JETLSCore.parse_diagnostic_directives(fi)
+        @test [(d.codes, d.lines, d.expect) for d in directives] == [
+            (["call/no-method"], 1:1, true),
+            (["binding/unused/argument"], 2:2, true),
+            (["binding/unused/argument"], 3:3, false)]
+    end
+
     # a file may start with a UTF-8 byte order mark
     @test directive_lines("\ufeff# jetls: disable-next=binding/unused/argument\nf(x, y) = x\n") ==
         [["binding/unused/argument"] => 1:1]
@@ -172,9 +186,10 @@ end
             "│# jetls: disable=call/no-method│\nf() = sin(1, 2)\n",
             "│# jetls: disable-nxt=call/no-method│\nf() = sin(1, 2)\n",
             "│# jetls: disable-next call/no-method│\nf() = sin(1, 2)\n",
+            "│# jetls: expect=call/no-method│\nf() = sin(1, 2)\n",
             "f() = 1  │# jetls:│\n")
         test_directive_diagnostic(marked_text,
-            "Invalid diagnostic directive; expected `disable-next=<codes>` or `disable-line=<codes>`")
+            "Invalid diagnostic directive; expected `disable-next=<codes>`, `disable-line=<codes>`, `expect-next=<codes>`, or `expect-line=<codes>`")
     end
     for marked_text in (
             "│# jetls: disable-next=│\nf() = sin(1, 2)\n",
@@ -230,6 +245,16 @@ end
         """, "`disable-line` on a line of its own has no effect; use `disable-next` to suppress diagnostics in the code that follows";
         replacement = "disable-next")
     test_directive_diagnostic("""
+        f(x) = 1  # jetls: │expect-next│=binding/unused/argument
+        g(y) = 2
+        """, "`expect-next` after code has no effect; use `expect-line` to expect diagnostics on this line";
+        replacement = "expect-line")
+    test_directive_diagnostic("""
+        # jetls:│expect-line│ = binding/unused/argument
+        f(x) = 1
+        """, "`expect-line` on a line of its own has no effect; use `expect-next` to expect diagnostics in the code that follows";
+        replacement = "expect-next")
+    test_directive_diagnostic("""
         f() = 1
         │# jetls: disable-next=call/no-method -- a reason│
         """, "No statement or expression follows this `disable-next` directive")
@@ -239,11 +264,16 @@ end
             │# jetls: disable-next=call/no-method│
         end
         """, "No statement or expression follows this `disable-next` directive")
+    test_directive_diagnostic("""
+        f() = 1
+        │# jetls: expect-next=call/no-method│
+        """, "No statement or expression follows this `expect-next` directive")
 
     # valid directives and other comments
     for text in (
             "# jetls: disable-next=call/no-method -- a reason\nf() = sin(1, 2)\n",
             "f(x, y) = 1  # jetls: disable-line=binding/unused/argument,call/no-method\n",
+            "# jetls: expect-next=call/no-method\nf() = sin(1, 2)\n",
             "#= jetls: disable=call/no-method =#\nf() = sin(1, 2)\n",
             "# JETLS: a note\nf() = sin(1, 2)\n",
             "s = \"\"\"\n# jetls: disable=call/no-method\n\"\"\"\n")
@@ -251,11 +281,13 @@ end
     end
 end
 
-function get_live_diagnostics(text::AbstractString; apply_directives::Bool = true)
+function get_live_diagnostics(
+        text::AbstractString; apply_directives::Bool = true, context::Bool = true
+    )
     uri = LOWERING_DIAGNOSTICS_URI
     server = JETLSCore.Server()
     fi = JETLSCore.cache_file_info!(server, uri, 1, text)
-    JETLSCore.cache_out_of_scope!(
+    context && JETLSCore.cache_out_of_scope!(
         server.state.analysis_manager, uri, JETLSCore.OutOfScope(lowering_module))
     diagnostics = JETLSCore.compute_live_diagnostics!(
         JETLSCore.DefUsedNamesCache(), server, uri, fi, #=snapshot=#nothing,
@@ -325,6 +357,121 @@ end
             let diagnostics = scan_live_diagnostics!(server, readmsg)[uri].diagnostics
                 @test !any(d -> d.code == JETLSCore.BINDING_UNDEF_GLOBAL_CODE, diagnostics)
                 @test count(d -> d.code == JETLSCore.CALL_NO_METHOD_CODE, diagnostics) == 1
+            end
+        end
+    end
+end
+
+@testset "the codes that `expect-*` directives judge" begin
+    judged = union(JETLSCore.LIVE_EXPECTED_CODES, JETLSCore.SAVE_EXPECTED_CODES)
+    @test isempty(intersect(JETLSCore.LIVE_EXPECTED_CODES, JETLSCore.SAVE_EXPECTED_CODES))
+    @test isempty(intersect(judged, JETLSCore.DIRECTIVE_UNSUPPRESSIBLE_CODES))
+    @test setdiff(JETLSCore.ALL_DIAGNOSTIC_CODES,
+        judged, JETLSCore.DIRECTIVE_UNSUPPRESSIBLE_CODES) ==
+        Set([JETLSCore.BINDING_UNDEF_GLOBAL_CODE, JETLSCore.DEPRECATION_METHOD_CODE])
+end
+
+unfulfilled_diagnostics(diagnostics::Vector{Diagnostic}) =
+    filter(d -> d.code == JETLSCore.DIRECTIVE_UNFULFILLED_CODE, diagnostics)
+
+@testset "`directive/unfulfilled` of live diagnostics" begin
+    let (text, positions) = JETLSCore.get_text_and_positions("""
+            # jetls: expect-next=binding/unused/argument
+            f(x) = 1
+            # jetls: expect-next=│binding/unused/argument│ -- a reason
+            g(x) = x
+            h(x) = 1  # jetls: expect-line=binding/unused/argument, │binding/unused/local│
+            """)
+        diagnostics = get_live_diagnostics(text)
+        @test !any(d -> d.code == JETLSCore.BINDING_UNUSED_ARGUMENT_CODE, diagnostics)
+        unfulfilled = unfulfilled_diagnostics(diagnostics)
+        @test length(unfulfilled) == 2
+        @test all(unfulfilled) do d
+            d.source == JETLSCore.DIAGNOSTIC_SOURCE_LIVE &&
+                d.severity == DiagnosticSeverity.Warning
+        end
+        @test unfulfilled[1].range == Range(; start = positions[1], var"end" = positions[2])
+        @test unfulfilled[1].message ==
+            "No `binding/unused/argument` diagnostic is reported where this directive expects one"
+        @test unfulfilled[2].range == Range(; start = positions[3], var"end" = positions[4])
+        @test unfulfilled[2].message ==
+            "No `binding/unused/local` diagnostic is reported where this directive expects one"
+    end
+
+    # the codes that full analysis reports are not judged by live analysis
+    @test isempty(unfulfilled_diagnostics(get_live_diagnostics("""
+        # jetls: expect-next=call/no-method, binding/undef/global, deprecation/method
+        f(x) = x
+        """)))
+
+    # nor are any codes without the module context of full analysis
+    let text = """
+        # jetls: expect-next=binding/unused/argument
+        f(x) = x
+        """
+        @test length(unfulfilled_diagnostics(get_live_diagnostics(text))) == 1
+        @test isempty(unfulfilled_diagnostics(get_live_diagnostics(text; context = false)))
+    end
+
+    # directives cannot suppress `directive/unfulfilled`
+    let diagnostics = get_live_diagnostics("""
+            f(x) = x  # jetls: expect-line=binding/unused/argument, directive/unfulfilled
+            """)
+        @test length(unfulfilled_diagnostics(diagnostics)) == 1
+        @test count(d -> d.code == JETLSCore.DIRECTIVE_INVALID_CODE, diagnostics) == 1
+    end
+end
+
+@testset "`directive/unfulfilled` of full-analysis diagnostics" begin
+    let script_code = """
+        function f()
+            # jetls: expect-next=call/no-method
+            return sin(1, "a")
+        end
+        # jetls: expect-next=call/no-method, binding/unused/argument
+        g(x) = sin(1)
+        """
+        withscript(script_code) do script_path
+            uri = filepath2uri(script_path)
+            withserver() do (; server, writereadmsg, readmsg)
+                (; raw_res) = writereadmsg(make_DidOpenTextDocumentNotification(uri, script_code))
+                @test raw_res isa PublishDiagnosticsNotification
+                let diagnostics = raw_res.params.diagnostics
+                    @test !any(d -> d.code == JETLSCore.CALL_NO_METHOD_CODE, diagnostics)
+                    unfulfilled = only(unfulfilled_diagnostics(diagnostics))
+                    @test unfulfilled.source == JETLSCore.DIAGNOSTIC_SOURCE_SAVE
+                    @test unfulfilled.range.start == Position(; line = 4, character = 21)
+                    @test unfulfilled.message ==
+                        "No `call/no-method` diagnostic is reported where this directive expects one"
+                end
+                # live analysis judges `binding/unused/argument`, which it reports
+                let diagnostics = scan_live_diagnostics!(server, readmsg)[uri].diagnostics
+                    @test !any(d -> d.code == JETLSCore.BINDING_UNUSED_ARGUMENT_CODE, diagnostics)
+                    @test only(unfulfilled_diagnostics(diagnostics)).source ==
+                        JETLSCore.DIAGNOSTIC_SOURCE_SAVE
+                end
+            end
+        end
+    end
+
+    # an analysis that stops at a top-level error does not judge
+    let script_code = """
+        # jetls: expect-next=call/no-method
+        f() = sin(1)
+        struct ToplevelError
+            x::Unexisting
+        end
+        """
+        withscript(script_code) do script_path
+            uri = filepath2uri(script_path)
+            withserver() do (; server, writereadmsg, readmsg)
+                (; raw_res) = writereadmsg(make_DidOpenTextDocumentNotification(uri, script_code))
+                @test raw_res isa PublishDiagnosticsNotification
+                let diagnostics = raw_res.params.diagnostics
+                    @test any(d -> d.code == JETLSCore.CODE_LOADING_ERROR_CODE, diagnostics)
+                    @test isempty(unfulfilled_diagnostics(diagnostics))
+                end
+                settle_live_diagnostics!(server, readmsg)
             end
         end
     end

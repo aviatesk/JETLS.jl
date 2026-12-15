@@ -96,6 +96,7 @@ and source:
 | [`config/deprecated-key`](@ref diagnostic/reference/config/deprecated-key)                               | `Warning`             | `JETLS/extra`              | Deprecated keys in `.JETLSConfig.toml`                       |
 | [`config/deprecated-value`](@ref diagnostic/reference/config/deprecated-value)                           | `Warning`             | `JETLS/extra`              | Deprecated values in `.JETLSConfig.toml`                     |
 | [`directive/invalid`](@ref diagnostic/reference/directive/invalid)                                       | `Warning`             | `JETLS/live`               | Invalid or misplaced diagnostic directives                   |
+| [`directive/unfulfilled`](@ref diagnostic/reference/directive/unfulfilled)                               | `Warning`             | `JETLS/live`, `JETLS/save` | Unfulfilled `expect-*` diagnostic directives                 |
 
 Up to the [2026-12-12](@ref 2026-12-12) release, diagnostic codes were named
 after the analysis stage that reported them; see
@@ -196,7 +197,7 @@ unparsable code yields only parse errors. Syntax warnings, by contrast, do not
 prevent the later stages from analyzing the code.
 
 This stage reports the [`syntax/*`](@ref diagnostic/reference/syntax)
-diagnostics, and the [`directive/*`](@ref diagnostic/reference/directive)
+diagnostics, and the [`directive/invalid`](@ref diagnostic/reference/directive/invalid)
 diagnostics of [comment directives](@ref diagnostic/configuring/comment-directives).
 
 ### [Lowering](@id diagnostic/stage/lowering)
@@ -2579,8 +2580,11 @@ severity = "off"
 ### [Directive diagnostic (`directive/*`)](@id diagnostic/reference/directive)
 
 Directive diagnostics report problems with
-[comment directives](@ref diagnostic/configuring/comment-directives), found
-by [parsing](@ref diagnostic/stage/parsing).
+[comment directives](@ref diagnostic/configuring/comment-directives).
+[Parsing](@ref diagnostic/stage/parsing) reports
+[`directive/invalid`](@ref diagnostic/reference/directive/invalid), and the
+stages that report the diagnostics a directive expects report
+[`directive/unfulfilled`](@ref diagnostic/reference/directive/unfulfilled).
 
 #### [Invalid diagnostic directive (`directive/invalid`)](@id diagnostic/reference/directive/invalid)
 
@@ -2588,13 +2592,14 @@ by [parsing](@ref diagnostic/stage/parsing).
 
 Reported on a `# jetls:` comment, or a part of it, that JETLS ignores:
 
-- A comment that starts with `# jetls:` but is not written as
-  `disable-next=<codes>` or `disable-line=<codes>`, or that lists no codes.
+- A comment that starts with `# jetls:` but is not written as one of the
+  [comment directives](@ref diagnostic/configuring/comment-directives), or
+  that lists no codes.
 - A code that is unknown, a [legacy code](@ref diagnostic/legacy-codes), or
   the code of diagnostics that directives cannot suppress.
-- A `disable-next` directive after code, a `disable-line` directive on a line
-  of its own, or a `disable-next` directive that no statement or expression
-  follows.
+- A `disable-next` or `expect-next` directive after code or with no statement
+  or expression after it, or a `disable-line` or `expect-line` directive on a
+  line of its own.
 
 ```@diagnostics; codes = ["directive/invalid"]
 # jetls: disable-next=call/nomethod
@@ -2613,8 +2618,59 @@ Directives cannot suppress these diagnostics; use
     Use the "Replace with `…`" code action to replace a legacy code with its
     new code, or to switch a `disable-next` directive after code to
     `disable-line` and a `disable-line` directive on a line of its own to
-    `disable-next`. A legacy code split into several codes, such as
-    `inference/method-error`, has no such code action.
+    `disable-next`, and likewise for `expect-next` and `expect-line`. A legacy
+    code split into several codes, such as `inference/method-error`, has no
+    such code action.
+
+#### [Unfulfilled expectation (`directive/unfulfilled`)](@id diagnostic/reference/directive/unfulfilled)
+
+**Default severity**: `Warning`
+
+Reported on a code of an `expect-next` or `expect-line`
+[comment directive](@ref diagnostic/configuring/comment-directives) when no
+diagnostic of the code is reported on the lines that the directive covers, such
+as after the code that caused it has been fixed, or when JETLS no longer
+reports a false positive there:
+
+```@diagnostics; codes = ["directive/unfulfilled"]
+# jetls: expect-next=binding/unused/argument
+f(x) = x
+
+# jetls: expect-next=call/no-method
+g(x) = sin(x)
+```
+
+Use `expect-*` directives for diagnostics that you want to know when they go
+away, such as a false positive that JETLS may fix later. For other
+diagnostics, use `disable-*` directives. This includes a diagnostic that only
+some environments report, such as some Julia versions, since an `expect-*`
+directive for it is unfulfilled in the others.
+
+The analysis that reports the diagnostics of a code judges whether they are
+reported:
+
+- The codes of `JETLS/live` diagnostics are judged as you edit (source:
+  `JETLS/live`), except while live analysis uses the fallback module context,
+  which lacks the diagnostics that depend on the module context (see
+  [Files without full analysis](@ref analysis/live/fallback)).
+- The codes of `JETLS/save` diagnostics are judged when
+  [full analysis](@ref analysis/full) completes (source: `JETLS/save`), but not
+  when it stops at a
+  [top-level error](@ref diagnostic/reference/code-loading/error), since the
+  code after the error is not analyzed, or when you cancel it.
+
+[`binding/undef/global`](@ref diagnostic/reference/binding/undef/global) and
+[`deprecation/method`](@ref diagnostic/reference/deprecation/method), which
+both lowering and type inference report, each for some of the cases, are not
+judged: an `expect-*` directive only suppresses their diagnostics.
+
+Directives cannot suppress these diagnostics; use
+[diagnostic patterns](@ref config/diagnostic/patterns) to turn them off.
+
+!!! tip "Code action available"
+    Use the "Remove diagnostic code from directive" code action to remove the
+    code from the directive, or the "Remove directive" code action to remove
+    the directive when it lists no other code.
 
 ## [Configuring diagnostics](@id diagnostic/configuring)
 
@@ -2625,7 +2681,7 @@ JETLS offers two ways to adjust the diagnostics it reports:
 | Written in  | `.JETLSConfig.toml` or your editor's settings                                         | `# jetls:` comments in your code                                     |
 | Scope       | All files, or the files that a `path` glob matches                                    | The code after the comment, or the line of the comment               |
 | Matches     | Diagnostic codes or the first lines of messages, literally or by a regular expression | Diagnostic codes, exactly                                            |
-| Effect      | Changes the [severity](@ref diagnostic/severity), or turns them off                   | Suppresses them                                                      |
+| Effect      | Changes the [severity](@ref diagnostic/severity), or turns them off                   | Suppresses them, optionally expecting them to be reported            |
 | Diagnostics | All [sources](@ref diagnostic/source)                                                 | `JETLS/live` and `JETLS/save`                                        |
 
 Use [diagnostic patterns](@ref diagnostic/configuring/patterns) to adapt the
@@ -2697,6 +2753,13 @@ end
 - `# jetls: disable-line=<codes>`, after code, suppresses the diagnostics on
   its own line.
 
+`# jetls: expect-next=<codes>` and `# jetls: expect-line=<codes>` suppress
+diagnostics in the same way, and also expect them: when no diagnostic of a
+listed code is reported on the lines that the directive covers, JETLS reports
+[`directive/unfulfilled`](@ref diagnostic/reference/directive/unfulfilled) on
+the code. Use them to learn when a directive is no longer needed, such as when
+JETLS stops reporting a false positive.
+
 `<codes>` is a comma-separated list of the [diagnostic codes](@ref diagnostic/code),
 which are matched exactly: patterns and [legacy codes](@ref diagnostic/legacy-codes)
 are not supported. A reason may follow `--` with a space on each side. A
@@ -2709,19 +2772,20 @@ Type inference reports a diagnostic at the first line of its statement on
 Julia 1.13 and earlier. On Julia 1.14 and later, it reports the diagnostic at
 the code that causes it, except for most code within macro calls, which it
 reports at line granularity (see [Sources and analysis stages](@ref diagnostic/source)).
-A `disable-next` directive above the statement suppresses the diagnostic in
-all of these cases, while a `disable-line` directive may not.
+A `disable-next` or `expect-next` directive above the statement applies to the
+diagnostic in all of these cases, while a `disable-line` or `expect-line`
+directive may not.
 
 Directives suppress the [`JETLS/live`](@ref diagnostic/source) and
-[`JETLS/save`](@ref diagnostic/source) diagnostics, except
-[`syntax/parse-error`](@ref diagnostic/reference/syntax/parse-error) and the
-[`code-loading/skipped`](@ref diagnostic/reference/code-loading/skipped)
-diagnostics at the top of files, which concern whole files; use
-[diagnostic patterns](@ref config/diagnostic/patterns) with `path` for those.
-Nor do they suppress
-[`directive/invalid`](@ref diagnostic/reference/directive/invalid) diagnostics.
+[`JETLS/save`](@ref diagnostic/source) diagnostics, except:
 
-[Completion](@ref features/completion/comments) offers the directive and the
+- [`syntax/parse-error`](@ref diagnostic/reference/syntax/parse-error) and the
+  [`code-loading/skipped`](@ref diagnostic/reference/code-loading/skipped)
+  diagnostics at the top of files, which concern whole files; use
+  [diagnostic patterns](@ref config/diagnostic/patterns) with `path` for those.
+- The [`directive/*`](@ref diagnostic/reference/directive) diagnostics.
+
+[Completion](@ref features/completion/comments) offers the directives and the
 diagnostic codes as you write a `# jetls:` comment.
 
 !!! tip "Code action available"

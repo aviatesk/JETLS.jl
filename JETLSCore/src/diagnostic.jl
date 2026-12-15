@@ -4302,8 +4302,8 @@ end
 
 # Computes the raw live diagnostics of a file. Falls back to parsed-stream diagnostics
 # when the file has parse errors, otherwise runs the lowering-based analyses and reports
-# any parse warnings alongside them, without those that diagnostic directives suppress
-# unless `apply_directives=false`.
+# any parse warnings alongside them, without those that diagnostic directives suppress and
+# with the unfulfilled expectations of the directives unless `apply_directives=false`.
 function compute_live_diagnostics!(
         def_used_names_cache::DefUsedNamesCache, server::Server, uri::URI, fi::FileInfo,
         snapshot::Union{Nothing,DocumentSnapshot}, cancel_flag::CancelFlag;
@@ -4317,7 +4317,11 @@ function compute_live_diagnostics!(
         diagnostics = append!(parsed_stream_to_diagnostics(fi), diagnostics)
     end
     apply_directives || return diagnostics
-    return apply_diagnostic_directives(diagnostics, fi)
+    # without the module context of full analysis, live analysis skips the analyses that
+    # need it and cannot expand macros, so its diagnostics do not tell what it would report
+    judged = !is_cancelled(cancel_flag) && has_analyzed_context(server.state, uri; lookup_func)
+    return apply_diagnostic_directives(diagnostics, fi;
+        judged_source = judged ? DIAGNOSTIC_SOURCE_LIVE : nothing)
 end
 
 # Rescans the workspace, recomputes the files whose fingerprint moved, and republishes
