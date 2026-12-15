@@ -74,6 +74,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - [`field/write/missing`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/field/write/missing) is now also reported for writes to missing fields of immutable structs, for modifications of missing fields with `@atomic`, such as `@atomic x.a += 1`, and for each type that the receiver may be: `x.a = 1` where `x::Union{Nothing,T}` reports the `Nothing` case, as [`field/read/missing`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/field/read/missing) does for `x.a`.
 
+### Fixed
+
+- Fixed [`docstring/orphaned`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/docstring/orphaned) being reported on a field docstring separated from its field by blank lines or comments, which Julia still attaches to the field.
+  Such field docstrings are now also listed among the discarded ones when the struct itself has no docstring.
+
 ## 2026-12-12
 
 - Commit: [`3157c3f`](https://github.com/aviatesk/JETLS.jl/commit/3157c3f)
