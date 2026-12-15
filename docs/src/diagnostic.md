@@ -1595,7 +1595,9 @@ literal as a docstring only when:
 - it appears at the top level, in a `module` body, in a `begin` block, or in a
   `struct` body (as a field docstring)
 - the documented expression starts on the next line, without blank lines or
-  comments in between
+  comments in between (field docstrings in a `struct` body are the exception:
+  they are attached to the next field even with blank lines or comments in
+  between)
 - it is a plain string literal, not a string macro such as `raw"..."`
 
 Elsewhere, docstrings must be written with `@doc`, and docstrings in local

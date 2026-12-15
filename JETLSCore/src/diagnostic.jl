@@ -2747,8 +2747,10 @@ end
 
 # JuliaSyntax attaches a string literal as a docstring only inside top-level, `module`,
 # `begin`/`quote` and `struct` bodies, and only when the documented expression starts on
-# the next line. A string literal anywhere else in a position whose value is discarded
-# documents nothing. `raw"..."` strings are never attached without `@doc`.
+# the next line. Field docstrings in `struct` bodies are the exception: `@doc` attaches
+# them to the next field even across blank lines and comments. A string literal
+# anywhere else in a position whose value is discarded documents nothing. `raw"..."`
+# strings are never attached without `@doc`.
 # Strings in `begin` blocks passed to macros are not reported, since macros like
 # `ArgParse.@add_arg_table!` give them a meaning.
 function analyze_orphaned_docstrings!(
@@ -2839,18 +2841,14 @@ function check_orphaned_docstrings!(
         is_raw = is_macrocall_st0(st0, "@raw_str")
         is_string_literal(st0) || JS.head(st0) === :string || is_raw || continue
         next = i < JS.numchildren(stmts) ? stmts[i+1] : nothing
-        if (context === :struct && !is_raw && next !== nothing &&
-            count_gap_newlines(fi, st0, next) ≤ 1)
-            continue
-        end
+        context === :struct && !is_raw && next !== nothing && continue
         reason = context === :local ? "docstrings are not recognized in local scope" :
             next === nothing ? "no expression follows it" :
             is_raw ? "`raw` strings are recognized as docstrings only with `@doc`" :
             context === :block ? "docstrings in this block are recognized only with `@doc`" :
             "the documented expression must start on the next line"
         attach_edits = nothing
-        fixable = context === :docstring || context === :block ||
-            (context === :struct && !is_raw)
+        fixable = context === :docstring || context === :block
         if fixable && (i > 1 || fix_first) && next !== nothing && is_documentable0(next)
             attach_edits = orphaned_docstring_attach_edits(fi, st0, next;
                 insert_doc = is_raw || context === :block)
@@ -2865,11 +2863,6 @@ function check_orphaned_docstrings!(
             data = attach_edits === nothing ? nothing : OrphanedDocstringData(attach_edits)))
     end
     return diagnostics
-end
-
-function count_gap_newlines(fi::FileInfo, st0::SyntaxTree, next::SyntaxTree)
-    gap = JS.last_byte(st0)+1:JS.first_byte(next)-1
-    return count(==(UInt8('\n')), @view fi.parsed_stream.textbuf[gap])
 end
 
 function is_documentable0(st0::SyntaxTree)
@@ -2927,7 +2920,6 @@ function check_undocumented_struct_fields!(
         doc = body[i]
         is_string_literal(doc) || JS.head(doc) === :string || continue
         field_name = @something struct_field_name_node(body[i+1]) continue
-        count_gap_newlines(fi, doc, body[i+1]) <= 1 || continue
         push!(relatedInformation, DiagnosticRelatedInformation(;
             location = Location(uri, jsobj_to_range(doc, fi)),
             message = "Discarded docstring of field `$(JS.sourcetext(field_name))`"))

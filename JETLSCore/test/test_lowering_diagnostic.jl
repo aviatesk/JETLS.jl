@@ -5105,6 +5105,7 @@ orphaned_docstring_message(reason::AbstractString) =
     end
 
     @testset "struct fields" begin
+        # field docstrings are attached across blank lines and comments
         let diagnostics = get_orphaned_docstring_diagnostics("""
                 "Foo"
                 struct Foo
@@ -5115,14 +5116,20 @@ orphaned_docstring_message(reason::AbstractString) =
                     y::Int
                     "doc" # comment
                     z::Int
+                    "doc"
+                    # comment
+                    w::Int
+                    "doc"
+                    # comment
+
+                    v::Int
                     "trailing"
                 end
                 """)
-            @test length(diagnostics) == 2
-            @test diagnostics[1].range.start.line == 2
-            @test diagnostics[1].data isa JETLSCore.OrphanedDocstringData
-            @test diagnostics[2].range.start.line == 9
-            @test diagnostics[2].message == orphaned_docstring_message("no expression follows it")
+            d = only(diagnostics)
+            @test d.range.start.line == 16
+            @test d.message == orphaned_docstring_message("no expression follows it")
+            @test isnothing(d.data)
         end
     end
 
@@ -5134,7 +5141,8 @@ orphaned_docstring_message(reason::AbstractString) =
                     y::Int
                     │"doc of z"│ # comment
                     const z::Int
-                    "orphaned"
+                    │"doc of w"│
+                    # comment
 
                     w::Int
                     "doc of the constructor"
@@ -5142,20 +5150,21 @@ orphaned_docstring_message(reason::AbstractString) =
                 end
                 """)
             diagnostics = get_orphaned_docstring_diagnostics(text)
-            @test length(diagnostics) == 2
-            d = diagnostics[findfirst(d -> d.range.start == positions[1], diagnostics)]
+            d = only(diagnostics)
             @test d.code == JETLSCore.DOCSTRING_ORPHANED_CODE
             @test d.severity == LSP.DiagnosticSeverity.Information
             @test d.message == "Field docstrings of `Foo` are discarded because `Foo` has no docstring"
-            @test d.range.var"end" == positions[2]
+            @test d.range == LSP.Range(; start = positions[1], var"end" = positions[2])
             @test isnothing(d.data)
             related = d.relatedInformation
-            @test length(related) == 2
+            @test length(related) == 3
             @test related[1].location.uri == ORPHANED_DOCSTRING_TEST_URI
             @test related[1].location.range == LSP.Range(; start = positions[3], var"end" = positions[4])
             @test related[1].message == "Discarded docstring of field `x`"
             @test related[2].location.range == LSP.Range(; start = positions[5], var"end" = positions[6])
             @test related[2].message == "Discarded docstring of field `z`"
+            @test related[3].location.range == LSP.Range(; start = positions[7], var"end" = positions[8])
+            @test related[3].message == "Discarded docstring of field `w`"
         end
 
         # `@kwdef` keeps field docstrings only for documented structs

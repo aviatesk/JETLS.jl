@@ -1469,24 +1469,6 @@ end
             """
     end
 
-    let text = """
-            "Foo"
-            struct Foo
-                "field doc"
-
-                x::Int
-            end
-            """
-        (code_actions, uri) = get_orphaned_docstring_code_actions(text)
-        @test apply_code_action(text, only(code_actions), uri) == """
-            "Foo"
-            struct Foo
-                "field doc"
-                x::Int
-            end
-            """
-    end
-
     let text = "const x = 1\r\n\"doc\"\r\n\r\nfoo() = 1\r\n"
         (code_actions, uri) = get_orphaned_docstring_code_actions(text)
         @test apply_code_action(text, only(code_actions), uri) =="const x = 1\r\n\"doc\"\r\nfoo() = 1\r\n"
