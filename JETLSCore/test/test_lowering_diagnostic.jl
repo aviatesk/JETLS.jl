@@ -5167,6 +5167,23 @@ orphaned_docstring_message(reason::AbstractString) =
             @test related[3].message == "Discarded docstring of field `w`"
         end
 
+        let diagnostics = get_orphaned_docstring_diagnostics("""
+                mutable struct Foo
+                    "doc of x"
+                    @atomic x::Int
+                    "doc of y"
+                    Base.@atomic y::Int
+                    "doc of z"
+                    const @atomic z::Int
+                end
+                """)
+            d = only(diagnostics)
+            @test [r.message for r in d.relatedInformation] == [
+                "Discarded docstring of field `x`",
+                "Discarded docstring of field `y`",
+                "Discarded docstring of field `z`"]
+        end
+
         # `@kwdef` keeps field docstrings only for documented structs
         let diagnostics = get_orphaned_docstring_diagnostics("""
                 Base.@kwdef struct Foo

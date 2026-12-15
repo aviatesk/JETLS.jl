@@ -2942,6 +2942,8 @@ function struct_field_name_node(st0::SyntaxTree)
     kind = JS.head(st0)
     if kind in (:const, :(=), :(::)) && JS.numchildren(st0) >= 1
         return struct_field_name_node(st0[1])
+    elseif is_macrocall_st0(st0, "@atomic", "Base.@atomic") && JS.numchildren(st0) == 2
+        return struct_field_name_node(st0[2])
     end
     return kind === :identifier ? st0 : nothing
 end
