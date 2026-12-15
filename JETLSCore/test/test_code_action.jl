@@ -1568,6 +1568,7 @@ end
             ("syntax/parse-error", JETLSCore.DIAGNOSTIC_SOURCE_LIVE),
             ("directive/invalid", JETLSCore.DIAGNOSTIC_SOURCE_LIVE),
             ("directive/unfulfilled", JETLSCore.DIAGNOSTIC_SOURCE_SAVE),
+            ("directive/unused", JETLSCore.DIAGNOSTIC_SOURCE_LIVE),
             ("code-loading/skipped", JETLSCore.DIAGNOSTIC_SOURCE_SAVE))
         code_actions, _, _ = get_disable_diagnostic_code_actions("""
             │f() = sin(1, 2)
@@ -1748,6 +1749,21 @@ end
         """
     @test apply_directive_code_removal("""
         f(x) = x  # jetls: expect-line=binding/unused/argument
+        g(x) = x
+        """, "Remove directive") == """
+        f(x) = x
+        g(x) = x
+        """
+    # `directive/unused`
+    @test apply_directive_code_removal("""
+        # jetls: disable-next=binding/unused/local, binding/unused/argument -- a reason
+        f(x) = 1
+        """, "Remove diagnostic code from directive") == """
+        # jetls: disable-next=binding/unused/argument -- a reason
+        f(x) = 1
+        """
+    @test apply_directive_code_removal("""
+        f(x) = x  # jetls: disable-line=binding/unused/argument
         g(x) = x
         """, "Remove directive") == """
         f(x) = x

@@ -187,10 +187,10 @@ function disable_diagnostic_edit(
 end
 
 is_judged_directive_diagnostic(diagnostic::Diagnostic) =
-    diagnostic.code == DIRECTIVE_UNFULFILLED_CODE
+    diagnostic.code == DIRECTIVE_UNFULFILLED_CODE || diagnostic.code == DIRECTIVE_UNUSED_CODE
 
-# Offers to remove the code of each `directive/unfulfilled` diagnostic from its
-# directive. The edit is computed from the current text, as a
+# Offers to remove the code of each `directive/unfulfilled` or `directive/unused`
+# diagnostic from its directive. The edit is computed from the current text, as a
 # diagnostic of full analysis is stale after the edits since the last save, and is not
 # offered when the range of the diagnostic no longer holds the code that its message names.
 function directive_code_removal_code_actions!(
