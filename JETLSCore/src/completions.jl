@@ -745,7 +745,7 @@ end
 
 const DIRECTIVE_NAME_PREFIX_REGEX = r"^#[ \t]*jetls:([ \t]*)([a-z-]*)$"
 const DIRECTIVE_CODES_PREFIX_REGEX =
-    r"^#[ \t]*jetls:[ \t]*(?:disable-next|disable-line)[ \t]*=(.*)$"
+    r"^#[ \t]*jetls:[ \t]*(?:disable|expect)-(?:next|line)[ \t]*=(.*)$"
 
 function directive_completions!(
         items::Dict{String,CompletionItem}, comp_ctx::CompletionCtx,
@@ -759,23 +759,26 @@ function directive_completions!(
 
     m = match(DIRECTIVE_NAME_PREFIX_REGEX, prefix)
     if m !== nothing
-        # `disable-line` on a line of its own and `disable-next` after code have no effect
-        name = starts_line(textbuf, first(comment_range)) ? "disable-next" : "disable-line"
+        # `*-line` on a line of its own and `*-next` after code have no effect
+        placement = starts_line(textbuf, first(comment_range)) ? "next" : "line"
         # don't duplicate the `=` that follows, as when changing `disable-line` to `disable-next`
         rest = @view textbuf[offset:last(comment_range)]
         i = findfirst(c -> c != UInt8(' ') && c != UInt8('\t'), rest)
-        label = i !== nothing && rest[i] == UInt8('=') ? name : name * "="
+        suffix = i !== nothing && rest[i] == UInt8('=') ? "" : "="
         typed = m.captures[2]::SubString{String}
         space = isempty(m.captures[1]::SubString{String}) && isempty(typed) ? " " : ""
         range = completion_edit_range(comp_ctx, Range(;
             start = offset_to_xy(fi, offset - ncodeunits(typed)),
             var"end" = pos))
-        items[label] = CompletionItem(;
-            label,
-            labelDetails = CompletionItemLabelDetails(; description = "directive"),
-            kind = CompletionItemKind.Keyword,
-            filterText = label,
-            textEdit = TextEdit(; range, newText = space * label))
+        for action in ("disable", "expect")
+            label = action * "-" * placement * suffix
+            items[label] = CompletionItem(;
+                label,
+                labelDetails = CompletionItemLabelDetails(; description = "directive"),
+                kind = CompletionItemKind.Keyword,
+                filterText = label,
+                textEdit = TextEdit(; range, newText = space * label))
+        end
         return #=isIncomplete=#false
     end
 

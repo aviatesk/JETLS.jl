@@ -1641,27 +1641,26 @@ trigger_context(c::String) = CompletionContext(;
     end
 
     @testset "directive names" begin
+        directive_item(result, label) = only(item for item in result.items if item.label == label)
         let result = single_completion_result("# jetls:│\nfoo()", trigger_context(":"))
-            item = only(result.items)
-            @test item.label == "disable-next="
-            @test item.textEdit.newText == " disable-next="
+            @test Set(item.label for item in result.items) == Set(["disable-next=", "expect-next="])
+            @test directive_item(result, "disable-next=").textEdit.newText == " disable-next="
+            @test directive_item(result, "expect-next=").textEdit.newText == " expect-next="
         end
         let result = single_completion_result("# jetls: disab│\nfoo()", invoked_context)
-            item = only(result.items)
-            @test item.label == "disable-next="
+            item = directive_item(result, "disable-next=")
             @test item.textEdit.newText == "disable-next="
             @test item.textEdit.range.start.character == sizeof("# jetls: ")
             @test item.textEdit.range.var"end".character == sizeof("# jetls: disab")
         end
         let result = single_completion_result(
                 "# jetls: disable-│=call/no-method\nfoo()", invoked_context)
-            item = only(result.items)
-            @test item.label == "disable-next"
-            @test item.textEdit.newText == "disable-next"
+            @test Set(item.label for item in result.items) == Set(["disable-next", "expect-next"])
+            @test directive_item(result, "disable-next").textEdit.newText == "disable-next"
         end
-        # `disable-line` after code, where `disable-next` has no effect
+        # `*-line` after code, where `*-next` has no effect
         let result = single_completion_result("foo()  # jetls: │", trigger_context(" "))
-            @test only(result.items).label == "disable-line="
+            @test Set(item.label for item in result.items) == Set(["disable-line=", "expect-line="])
         end
         let result = single_completion_result("#= jetls: │ =#", trigger_context(" "))
             @test isempty(result.items)
@@ -1680,6 +1679,12 @@ trigger_context(c::String) = CompletionContext(;
         let result = single_completion_result(
                 "foo()  # jetls: disable-line=│", trigger_context("="))
             @test any(item -> item.label == "call/no-method", result.items)
+        end
+        let result = single_completion_result(
+                "# jetls: expect-next=│\nfoo()", trigger_context("="))
+            labels = Set(item.label for item in result.items)
+            @test "call/no-method" in labels
+            @test "directive/unfulfilled" ∉ labels
         end
         # filtered server-side by the code at the cursor
         let result = single_completion_result(

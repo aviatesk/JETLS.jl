@@ -55,7 +55,9 @@ function handle_CodeActionRequest(
         quickfix_code_actions!(code_actions, server, uri, diagnostics)
     end
     wants_disable_actions = wants_quickfix_actions && any(is_disableable_diagnostic, diagnostics)
-    if wants_kindless_actions || wants_disable_actions
+    wants_directive_code_removal_actions =
+        wants_quickfix_actions && any(is_judged_directive_diagnostic, diagnostics)
+    if wants_kindless_actions || wants_disable_actions || wants_directive_code_removal_actions
         result = get_file_info(server.state, uri, cancel_flag)
         if result isa ResponseError
             return send(server, CodeActionResponse(; id = msg.id, result = nothing, error = result))
@@ -63,6 +65,9 @@ function handle_CodeActionRequest(
             fi = result
             if wants_disable_actions
                 disable_diagnostic_code_actions!(code_actions, server, uri, fi, diagnostics)
+            end
+            if wants_directive_code_removal_actions
+                directive_code_removal_code_actions!(code_actions, server, uri, fi, diagnostics)
             end
             if wants_kindless_actions
                 range = adjust_range(server.state, uri, msg.params.range)
@@ -166,7 +171,7 @@ function disable_diagnostic_edit(
     if i !== nothing
         directive = directives[i]
         code in directive.codes && return nothing
-        pos = offset_to_xy(fi, directive.codes_last_byte + 1)
+        pos = offset_to_xy(fi, last(directive.codes_range) + 1)
         return TextEdit(; range = Range(; start = pos, var"end" = pos), newText = ",$code")
     end
     textbuf = fi.parsed_stream.textbuf
@@ -179,6 +184,84 @@ function disable_diagnostic_edit(
     return TextEdit(;
         range = Range(; start = pos, var"end" = pos),
         newText = "$indent# jetls: disable-next=$code\n")
+end
+
+is_judged_directive_diagnostic(diagnostic::Diagnostic) =
+    diagnostic.code == DIRECTIVE_UNFULFILLED_CODE
+
+# Offers to remove the code of each `directive/unfulfilled` diagnostic from its
+# directive. The edit is computed from the current text, as a
+# diagnostic of full analysis is stale after the edits since the last save, and is not
+# offered when the range of the diagnostic no longer holds the code that its message names.
+function directive_code_removal_code_actions!(
+        code_actions::Vector{Union{CodeAction,Command}}, server::Server, uri::URI,
+        fi::FileInfo, diagnostics::Vector{Diagnostic}
+    )
+    directives = @something parse_diagnostic_directives(fi) return code_actions
+    for diagnostic in diagnostics
+        is_judged_directive_diagnostic(diagnostic) || continue
+        range = adjust_range(server.state, uri, diagnostic.range)
+        message = diagnostic.message
+        message isa String || (message = message.value)
+        for directive in directives, (code, code_range) in zip(directive.codes, directive.code_ranges)
+            byte_range_to_range(code_range, fi) == range && occursin("`$code`", message) || continue
+            title, delete_range = directive_code_deletion(directive, code_range, fi)
+            edit_uri, edit_range =
+                unadjust_range(server.state, uri, byte_range_to_range(delete_range, fi))
+            # the version lets the client reject the edit if this request has overtaken a
+            # change; that of a notebook is not the version of its cells
+            version = get_notebook_uri_for_cell(server.state, edit_uri) === nothing ?
+                fi.version : null
+            push!(code_actions, CodeAction(;
+                title,
+                kind = CodeActionKind.QuickFix,
+                diagnostics = Diagnostic[diagnostic],
+                isPreferred = true,
+                edit = text_document_workspace_edit(server, edit_uri, version,
+                    TextEdit(; range = edit_range, newText = ""))))
+            break
+        end
+    end
+    return code_actions
+end
+
+# The bytes to delete to remove the code at `code_range` from `directive`: the code with the
+# comma between it and the previous code, or the next one if it is the first, or the whole
+# directive if it lists no other code, valid or not.
+function directive_code_deletion(
+        directive::DiagnosticDirective, code_range::UnitRange{Int}, fi::FileInfo
+    )
+    textbuf = fi.parsed_stream.textbuf
+    (; comment_range, codes_range) = directive
+    prev_last_byte = next_first_byte = 0
+    for m in eachmatch(DIAGNOSTIC_DIRECTIVE_CODE_REGEX, String(textbuf[codes_range]))
+        first_byte = first(codes_range) + m.offset - 1
+        if first_byte < first(code_range)
+            prev_last_byte = first_byte + ncodeunits(m.match) - 1
+        elseif first_byte > first(code_range)
+            next_first_byte = first_byte
+            break
+        end
+    end
+    title = "Remove diagnostic code from directive"
+    prev_last_byte == 0 || return title, (prev_last_byte + 1):last(code_range)
+    next_first_byte == 0 || return title, first(code_range):(next_first_byte - 1)
+    first_byte, last_byte = first(comment_range), last(comment_range)
+    if directive.target_first_byte == 0
+        # a `*-line` directive follows code on its line
+        while textbuf[first_byte-1] == UInt8(' ') || textbuf[first_byte-1] == UInt8('\t')
+            first_byte -= 1
+        end
+    else
+        # a `*-next` directive is on a line of its own
+        while first_byte > first_text_byte(textbuf) && textbuf[first_byte-1] != UInt8('\n')
+            first_byte -= 1
+        end
+        while last_byte < length(textbuf) && textbuf[last_byte] != UInt8('\n')
+            last_byte += 1
+        end
+    end
+    return "Remove directive", first_byte:last_byte
 end
 
 first_syntax_node(nodes::SyntaxList) = isempty(nodes) ? nothing : nodes[1]
