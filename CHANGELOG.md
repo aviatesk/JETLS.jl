@@ -70,7 +70,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Added [comment directives](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/configuring/comment-directives) that suppress diagnostics at specific places in your code:
   `# jetls: disable-next=<codes>` on a line of its own suppresses them in the code that follows, such as a statement or an argument, and `# jetls: disable-line=<codes>` after code suppresses them on its line.
-  `<codes>` is a comma-separated list of diagnostic codes, and a reason may follow ` -- `, e.g. `# jetls: disable-next=call/no-method,binding/undef/global -- defined by an extension`.
+  `<codes>` is a comma-separated list of diagnostic codes, and a reason may follow `--` with a space on each side, e.g. `# jetls: disable-next=call/no-method,binding/undef/global -- defined by an extension`.
   They apply to the `JETLS/live` and `JETLS/save` diagnostics, and a new "Disable `<code>` for this statement" quick fix inserts one above the statement of a diagnostic, or adds the code to the one already there.
   (Closed https://github.com/aviatesk/JETLS.jl/issues/414)
 

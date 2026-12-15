@@ -2578,18 +2578,18 @@ severity = "off"
 
 JETLS offers two ways to adjust the diagnostics it reports:
 
-|             | [Diagnostic patterns](@ref diagnostic/configuring/patterns)          | [Comment directives](@ref diagnostic/configuring/comment-directives) |
-| ----------- | -------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| Written in  | `.JETLSConfig.toml` or your editor's settings                        | `# jetls:` comments in your code                                     |
-| Scope       | All files, or the files that a `path` glob matches                   | The code after the comment, or the line of the comment               |
-| Matches     | Diagnostic codes or messages, literally or by a regular expression   | Diagnostic codes, exactly                                            |
-| Effect      | Changes the [severity](@ref diagnostic/severity), or turns them off  | Suppresses them                                                      |
-| Diagnostics | All [sources](@ref diagnostic/source)                                | `JETLS/live` and `JETLS/save`                                        |
+|             | [Diagnostic patterns](@ref diagnostic/configuring/patterns)                           | [Comment directives](@ref diagnostic/configuring/comment-directives) |
+| ----------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Written in  | `.JETLSConfig.toml` or your editor's settings                                         | `# jetls:` comments in your code                                     |
+| Scope       | All files, or the files that a `path` glob matches                                    | The code after the comment, or the line of the comment               |
+| Matches     | Diagnostic codes or the first lines of messages, literally or by a regular expression | Diagnostic codes, exactly                                            |
+| Effect      | Changes the [severity](@ref diagnostic/severity), or turns them off                   | Suppresses them                                                      |
+| Diagnostics | All [sources](@ref diagnostic/source)                                                 | `JETLS/live` and `JETLS/save`                                        |
 
 Use [diagnostic patterns](@ref diagnostic/configuring/patterns) to adapt the
 diagnostics to your project's coding standards and preferences, across the
 project or for groups of files such as tests, and
-[Comment directives](@ref diagnostic/configuring/comment-directives) for a known
+[comment directives](@ref diagnostic/configuring/comment-directives) for a known
 false positive or an intentional construct at a specific place.
 
 ### [Diagnostic patterns](@id diagnostic/configuring/patterns)
@@ -2597,9 +2597,9 @@ false positive or an intentional construct at a specific place.
 Diagnostic patterns are `[[diagnostic.patterns]]` entries of the
 configuration, written in [`.JETLSConfig.toml`](@ref config/file-based-config)
 or in [your editor's settings](@ref config/lsp-config). Each matches
-diagnostics by their code or message, literally or by a regular expression,
-optionally only in the files that its `path` glob matches, and sets their
-severity, where `"off"` turns them off:
+diagnostics by their code or the first line of their message, literally or by
+a regular expression, optionally only in the files that its `path` glob
+matches, and sets their severity, where `"off"` turns them off:
 
 ```toml
 # Show the diagnostics of unused bindings as hints in test files
@@ -2657,9 +2657,9 @@ end
 
 `<codes>` is a comma-separated list of the [diagnostic codes](@ref diagnostic/code),
 which are matched exactly: patterns and [legacy codes](@ref diagnostic/legacy-codes)
-are not supported. A reason may follow ` -- `. A diagnostic is suppressed when
-its code is listed and its range starts on one of the lines the directive
-covers.
+are not supported. A reason may follow `--` with a space on each side. A
+diagnostic is suppressed when its code is listed and its range starts on one
+of the lines the directive covers.
 
 Type inference reports a diagnostic at the first line of its statement on
 Julia 1.13 and earlier. On Julia 1.14 and later, it reports the diagnostic at
