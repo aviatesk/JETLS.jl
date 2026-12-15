@@ -90,13 +90,14 @@ function quickfix_code_actions!(
     orphaned_docstring_code_actions!(code_actions, uri, diagnostics)
     abstract_ref_field_code_actions!(code_actions, uri, diagnostics)
     missing_concretization_code_actions!(code_actions, server, diagnostics)
+    invalid_directive_code_actions!(code_actions, uri, diagnostics)
     return code_actions
 end
 
 is_disableable_diagnostic(diagnostic::Diagnostic) =
     (diagnostic.source == DIAGNOSTIC_SOURCE_LIVE || diagnostic.source == DIAGNOSTIC_SOURCE_SAVE) &&
     diagnostic.code isa String &&
-    diagnostic.code != SYNTAX_PARSE_ERROR_CODE && diagnostic.code != CODE_LOADING_SKIPPED_CODE
+    diagnostic.code ∉ DIRECTIVE_UNSUPPRESSIBLE_CODES && diagnostic.code != CODE_LOADING_SKIPPED_CODE
 
 # Offers to suppress each diagnostic with a `# jetls: disable-next=<code>` comment above the
 # innermost statement containing it, or by appending the code to such a comment if any.
@@ -455,6 +456,26 @@ function sort_imports_code_actions!(
             edit = WorkspaceEdit(;
                 changes = Dict{URI,Vector{TextEdit}}(
                     uri => TextEdit[TextEdit(; range=diagnostic.range, newText=data.new_text)]))))
+    end
+    return code_actions
+end
+
+function invalid_directive_code_actions!(
+        code_actions::Vector{Union{CodeAction,Command}}, uri::URI,
+        diagnostics::Vector{Diagnostic}
+    )
+    for diagnostic in diagnostics
+        diagnostic.code == DIRECTIVE_INVALID_CODE || continue
+        data = diagnostic.data
+        data isa InvalidDirectiveData || continue
+        push!(code_actions, CodeAction(;
+            title = "Replace with `$(data.replacement)`",
+            kind = CodeActionKind.QuickFix,
+            diagnostics = Diagnostic[diagnostic],
+            isPreferred = true,
+            edit = WorkspaceEdit(;
+                changes = Dict{URI,Vector{TextEdit}}(
+                    uri => TextEdit[TextEdit(; range=diagnostic.range, newText=data.replacement)]))))
     end
     return code_actions
 end
