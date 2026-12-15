@@ -97,6 +97,7 @@ and source:
 | [`config/deprecated-value`](@ref diagnostic/reference/config/deprecated-value)                           | `Warning`             | `JETLS/extra`              | Deprecated values in `.JETLSConfig.toml`                     |
 | [`directive/invalid`](@ref diagnostic/reference/directive/invalid)                                       | `Warning`             | `JETLS/live`               | Invalid or misplaced diagnostic directives                   |
 | [`directive/unfulfilled`](@ref diagnostic/reference/directive/unfulfilled)                               | `Warning`             | `JETLS/live`, `JETLS/save` | Unfulfilled `expect-*` diagnostic directives                 |
+| [`directive/unused`](@ref diagnostic/reference/directive/unused)                                         | `Information`         | `JETLS/live`, `JETLS/save` | `disable-*` diagnostic directives that suppress nothing      |
 
 Up to the [2026-12-12](@ref 2026-12-12) release, diagnostic codes were named
 after the analysis stage that reported them; see
@@ -2580,11 +2581,34 @@ severity = "off"
 ### [Directive diagnostic (`directive/*`)](@id diagnostic/reference/directive)
 
 Directive diagnostics report problems with
-[comment directives](@ref diagnostic/configuring/comment-directives).
-[Parsing](@ref diagnostic/stage/parsing) reports
-[`directive/invalid`](@ref diagnostic/reference/directive/invalid), and the
-stages that report the diagnostics a directive expects report
-[`directive/unfulfilled`](@ref diagnostic/reference/directive/unfulfilled).
+[comment directives](@ref diagnostic/configuring/comment-directives):
+[`directive/invalid`](@ref diagnostic/reference/directive/invalid) reports the
+directives and codes that JETLS ignores, and
+[`directive/unfulfilled`](@ref diagnostic/reference/directive/unfulfilled) and
+[`directive/unused`](@ref diagnostic/reference/directive/unused) report the
+codes of `expect-*` and `disable-*` directives, respectively, that no
+diagnostic is reported for.
+
+[Parsing](@ref diagnostic/stage/parsing) reports `directive/invalid`. For
+`directive/unfulfilled` and `directive/unused`, the analysis that reports the
+diagnostics of a code judges whether any is reported for the code:
+
+- The codes of `JETLS/live` diagnostics are judged as you edit (source:
+  `JETLS/live`), except while live analysis uses the fallback module context,
+  which lacks the diagnostics that depend on the module context (see
+  [Files without full analysis](@ref analysis/live/fallback)).
+- The codes of `JETLS/save` diagnostics are judged when
+  [full analysis](@ref analysis/full) completes (source: `JETLS/save`), but not
+  when it stops at a
+  [top-level error](@ref diagnostic/reference/code-loading/error), since the
+  code after the error is not analyzed, or when you cancel it.
+
+[`binding/undef/global`](@ref diagnostic/reference/binding/undef/global) and
+[`deprecation/method`](@ref diagnostic/reference/deprecation/method), which
+both lowering and type inference report, each for some of the cases, are not
+judged. Neither are the directives that cover `@static` code, of which the
+analysis drops the branches not taken in the current environment (see
+[`control/inactive`](@ref diagnostic/reference/control/inactive)).
 
 #### [Invalid diagnostic directive (`directive/invalid`)](@id diagnostic/reference/directive/invalid)
 
@@ -2642,30 +2666,50 @@ g(x) = sin(x)
 
 Use `expect-*` directives for diagnostics that you want to know when they go
 away, such as a false positive that JETLS may fix later. For other
-diagnostics, use `disable-*` directives. This includes a diagnostic that only
-some environments report, such as some Julia versions, since an `expect-*`
-directive for it is unfulfilled in the others.
-
-The analysis that reports the diagnostics of a code judges whether they are
-reported:
-
-- The codes of `JETLS/live` diagnostics are judged as you edit (source:
-  `JETLS/live`), except while live analysis uses the fallback module context,
-  which lacks the diagnostics that depend on the module context (see
-  [Files without full analysis](@ref analysis/live/fallback)).
-- The codes of `JETLS/save` diagnostics are judged when
-  [full analysis](@ref analysis/full) completes (source: `JETLS/save`), but not
-  when it stops at a
-  [top-level error](@ref diagnostic/reference/code-loading/error), since the
-  code after the error is not analyzed, or when you cancel it.
-
-[`binding/undef/global`](@ref diagnostic/reference/binding/undef/global) and
-[`deprecation/method`](@ref diagnostic/reference/deprecation/method), which
-both lowering and type inference report, each for some of the cases, are not
-judged: an `expect-*` directive only suppresses their diagnostics.
+diagnostics, use `disable-*` directives, for which JETLS reports
+[`directive/unused`](@ref diagnostic/reference/directive/unused) at the
+`Information` severity instead of this warning. This includes a diagnostic
+that only some environments report, such as some Julia versions, since an
+`expect-*` directive for it is unfulfilled in the others.
 
 Directives cannot suppress these diagnostics; use
 [diagnostic patterns](@ref config/diagnostic/patterns) to turn them off.
+
+!!! tip "Code action available"
+    Use the "Remove diagnostic code from directive" code action to remove the
+    code from the directive, or the "Remove directive" code action to remove
+    the directive when it lists no other code.
+
+#### [Unused diagnostic directive (`directive/unused`)](@id diagnostic/reference/directive/unused)
+
+**Default severity**: `Information`
+
+Reported on a code of a `disable-next` or `disable-line`
+[comment directive](@ref diagnostic/configuring/comment-directives) when no
+diagnostic of the code is reported on the lines that the directive covers, so
+that you can remove the code from the directive. The code is marked with the
+`Unnecessary` tag.[^unnecessary_tag]
+
+```@diagnostics; codes = ["directive/unused"]
+# jetls: disable-next=binding/unused/argument
+f(x) = x
+
+# jetls: disable-next=call/no-method
+g(x) = sin(x)
+```
+
+Unlike
+[`directive/unfulfilled`](@ref diagnostic/reference/directive/unfulfilled) for
+`expect-*` directives, this diagnostic is at the `Information` severity, since
+a `disable-*` directive does not expect the diagnostic, and so it does not
+fail [`jetls check`](@ref cli-check/options/exit-severity) at its default
+severity. Use an `expect-*` directive instead where you want to know when the
+diagnostic goes away.
+
+A directive for a diagnostic that only some environments report, such as some
+Julia versions, is reported in the others; turn this diagnostic off with
+[diagnostic patterns](@ref config/diagnostic/patterns) where you don't need
+it. Directives cannot suppress these diagnostics.
 
 !!! tip "Code action available"
     Use the "Remove diagnostic code from directive" code action to remove the
@@ -2756,9 +2800,12 @@ end
 `# jetls: expect-next=<codes>` and `# jetls: expect-line=<codes>` suppress
 diagnostics in the same way, and also expect them: when no diagnostic of a
 listed code is reported on the lines that the directive covers, JETLS reports
-[`directive/unfulfilled`](@ref diagnostic/reference/directive/unfulfilled) on
-the code. Use them to learn when a directive is no longer needed, such as when
-JETLS stops reporting a false positive.
+[`directive/unfulfilled`](@ref diagnostic/reference/directive/unfulfilled), a
+warning, on the code. For `disable-*` directives, it reports
+[`directive/unused`](@ref diagnostic/reference/directive/unused) at the
+`Information` severity instead. Use `expect-*` directives where the diagnostic
+must be reported, such as for a false positive that you want to know when JETLS
+fixes, and `disable-*` directives otherwise.
 
 `<codes>` is a comma-separated list of the [diagnostic codes](@ref diagnostic/code),
 which are matched exactly: patterns and [legacy codes](@ref diagnostic/legacy-codes)

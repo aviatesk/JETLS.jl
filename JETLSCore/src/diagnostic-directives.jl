@@ -12,13 +12,14 @@ const DIAGNOSTIC_DIRECTIVE_CODE_REGEX = r"[^,\s](?:[^,]*[^,\s])?"
 # reported on Julia code, and the `directive/*` diagnostics would suppress themselves.
 const DIRECTIVE_UNSUPPRESSIBLE_CODES = (
     SYNTAX_PARSE_ERROR_CODE, TEST_FAILURE_CODE, CONFIG_DEPRECATED_KEY_CODE,
-    CONFIG_DEPRECATED_VALUE_CODE, DIRECTIVE_INVALID_CODE, DIRECTIVE_UNFULFILLED_CODE)
+    CONFIG_DEPRECATED_VALUE_CODE, DIRECTIVE_INVALID_CODE, DIRECTIVE_UNFULFILLED_CODE,
+    DIRECTIVE_UNUSED_CODE)
 
-# The codes of `expect-*` directives that live analysis judges, as only it reports them, and
-# those that full analysis judges. Neither judges `binding/undef/global` and
-# `deprecation/method`, since only the diagnostics of both together tell whether a
-# diagnostic of these codes is reported.
-const LIVE_EXPECTED_CODES = Set{String}((
+# The codes whose directives live analysis judges, i.e. tells whether their diagnostics are
+# reported, as only it reports them, and those whose directives full analysis judges.
+# Neither judges `binding/undef/global` and `deprecation/method`, since only the
+# diagnostics of both together tell whether a diagnostic of these codes is reported.
+const LIVE_JUDGED_CODES = Set{String}((
     SYNTAX_PARSE_WARNING_CODE, LOWERING_ERROR_CODE, LOWERING_MACRO_EXPANSION_ERROR_CODE,
     LOWERING_INTERNAL_ERROR_CODE, BINDING_UNDEF_LOCAL_CODE, BINDING_UNDEF_EXPORT_CODE,
     BINDING_UNDEF_IMPORT_CODE, BINDING_UNUSED_ARGUMENT_CODE, BINDING_UNUSED_LOCAL_CODE,
@@ -26,7 +27,7 @@ const LIVE_EXPECTED_CODES = Set{String}((
     BINDING_CAPTURED_BOX_CODE, BINDING_AMBIGUOUS_SOFT_SCOPE_CODE, IMPORT_UNUSED_CODE,
     IMPORT_UNSORTED_NAMES_CODE, CONTROL_UNREACHABLE_CODE, CONTROL_INACTIVE_CODE,
     CONTROL_UNUSED_LABEL_CODE, DOCSTRING_ORPHANED_CODE, DEPRECATION_BINDING_CODE))
-const SAVE_EXPECTED_CODES = Set{String}((
+const SAVE_JUDGED_CODES = Set{String}((
     CODE_LOADING_ERROR_CODE, CODE_LOADING_MISSING_CONCRETIZATION_CODE,
     CODE_LOADING_CONCRETIZATION_TIMEOUT_CODE, CODE_LOADING_UNSUPPORTED_FEATURE_CODE,
     CODE_LOADING_SKIPPED_CODE, CODE_LOADING_STOPPED_CODE, DEFINITION_METHOD_OVERWRITE_CODE,
@@ -312,8 +313,9 @@ end
 Remove the diagnostics that the directives of `fi` suppress. `diagnostics` must be the
 diagnostics of the text of `fi`. When `judged_source` (`DIAGNOSTIC_SOURCE_LIVE` or
 `DIAGNOSTIC_SOURCE_SAVE`) is given, `diagnostics` must be all the diagnostics of that
-source, and a `directive/unfulfilled` diagnostic is added for each code of the `expect-*`
-directives that the source judges and that has no diagnostic on the lines of the directive.
+source, and for each code of the directives that the source judges and that has no
+diagnostic on the lines of the directive, a `directive/unfulfilled` diagnostic is added for
+an `expect-*` directive and a `directive/unused` one for a `disable-*` directive.
 `diagnostics` itself is never modified, and is returned as is when nothing is suppressed or
 added.
 """
@@ -328,24 +330,74 @@ function apply_diagnostic_directives(
         applied = filter(d -> !is_suppressed_by_directives(d, directives), diagnostics)
     end
     judged_source === nothing && return applied
-    judged_codes = judged_source == DIAGNOSTIC_SOURCE_LIVE ? LIVE_EXPECTED_CODES : SAVE_EXPECTED_CODES
+    judged_codes = judged_source == DIAGNOSTIC_SOURCE_LIVE ? LIVE_JUDGED_CODES : SAVE_JUDGED_CODES
+    static_lines = nothing
     for directive in directives
-        directive.expect || continue
         for (code, code_range) in zip(directive.codes, directive.code_ranges)
             code in judged_codes || continue
             any(d -> d.code == code && d.range.start.line in directive.lines, diagnostics) &&
                 continue
+            # the branches that `@static` drops depend on the environment
+            static_lines = @something static_lines static_macrocall_lines(fi)
+            any(lines -> !isempty(intersect(lines, directive.lines)), static_lines) && break
             applied === diagnostics && (applied = copy(diagnostics))
-            push!(applied, Diagnostic(;
-                range = byte_range_to_range(code_range, fi),
-                severity = DiagnosticSeverity.Warning,
-                message = "No `$code` diagnostic is reported where this directive expects one",
-                source = judged_source,
-                code = DIRECTIVE_UNFULFILLED_CODE,
-                codeDescription = diagnostic_code_description(DIRECTIVE_UNFULFILLED_CODE)))
+            push!(applied, judged_directive_diagnostic(
+                directive, code, code_range, fi, judged_source))
         end
     end
     return applied
+end
+
+function judged_directive_diagnostic(
+        directive::DiagnosticDirective, code::String, code_range::UnitRange{Int},
+        fi::Union{FileInfo,SavedFileInfo}, source::String
+    )
+    range = byte_range_to_range(code_range, fi)
+    if directive.expect
+        return Diagnostic(;
+            range,
+            severity = DiagnosticSeverity.Warning,
+            message = "No `$code` diagnostic is reported where this directive expects one",
+            source,
+            code = DIRECTIVE_UNFULFILLED_CODE,
+            codeDescription = diagnostic_code_description(DIRECTIVE_UNFULFILLED_CODE))
+    end
+    return Diagnostic(;
+        range,
+        severity = DiagnosticSeverity.Information,
+        message = "This directive suppresses no `$code` diagnostic",
+        source,
+        code = DIRECTIVE_UNUSED_CODE,
+        codeDescription = diagnostic_code_description(DIRECTIVE_UNUSED_CODE),
+        tags = DiagnosticTag.Ty[DiagnosticTag.Unnecessary])
+end
+
+# The 0-based lines of the `@static` macro calls of `fi`. `ps.output` lists the nodes in
+# post-order, so the first macro call after the `@static` name that contains it is its call.
+function static_macrocall_lines(fi::Union{FileInfo,SavedFileInfo})
+    textbuf = fi.parsed_stream.textbuf
+    lines = UnitRange{Int}[]
+    static_names = UnitRange{Int}[]
+    next_byte = 1
+    for node in fi.parsed_stream.output
+        if !JS.is_non_terminal(node)
+            next_byte += Int(node.byte_span)
+            continue
+        end
+        range = (next_byte - Int(node.byte_span)):(next_byte - 1)
+        if JS.kind(node) === JS.K"macro_name"
+            # `Base.@static` has the macro name `@static`, but `@Base.static` has `@Base.static`
+            name = @view textbuf[range]
+            (name == b"@static" || name == b"@Base.static") && push!(static_names, range)
+        elseif JS.kind(node) === JS.K"macrocall" && !isempty(static_names)
+            n = length(static_names)
+            filter!(name -> !(first(range) ≤ first(name) && last(name) ≤ last(range)), static_names)
+            if length(static_names) < n
+                push!(lines, offset_to_xy(fi, first(range)).line:offset_to_xy(fi, last(range)).line)
+            end
+        end
+    end
+    return lines
 end
 
 function apply_diagnostic_directives!(

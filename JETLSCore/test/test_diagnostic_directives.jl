@@ -362,9 +362,9 @@ end
     end
 end
 
-@testset "the codes that `expect-*` directives judge" begin
-    judged = union(JETLSCore.LIVE_EXPECTED_CODES, JETLSCore.SAVE_EXPECTED_CODES)
-    @test isempty(intersect(JETLSCore.LIVE_EXPECTED_CODES, JETLSCore.SAVE_EXPECTED_CODES))
+@testset "the codes whose directives are judged" begin
+    judged = union(JETLSCore.LIVE_JUDGED_CODES, JETLSCore.SAVE_JUDGED_CODES)
+    @test isempty(intersect(JETLSCore.LIVE_JUDGED_CODES, JETLSCore.SAVE_JUDGED_CODES))
     @test isempty(intersect(judged, JETLSCore.DIRECTIVE_UNSUPPRESSIBLE_CODES))
     @test setdiff(JETLSCore.ALL_DIAGNOSTIC_CODES,
         judged, JETLSCore.DIRECTIVE_UNSUPPRESSIBLE_CODES) ==
@@ -373,6 +373,8 @@ end
 
 unfulfilled_diagnostics(diagnostics::Vector{Diagnostic}) =
     filter(d -> d.code == JETLSCore.DIRECTIVE_UNFULFILLED_CODE, diagnostics)
+unused_diagnostics(diagnostics::Vector{Diagnostic}) =
+    filter(d -> d.code == JETLSCore.DIRECTIVE_UNUSED_CODE, diagnostics)
 
 @testset "`directive/unfulfilled` of live diagnostics" begin
     let (text, positions) = JETLSCore.get_text_and_positions("""
@@ -422,7 +424,64 @@ unfulfilled_diagnostics(diagnostics::Vector{Diagnostic}) =
     end
 end
 
-@testset "`directive/unfulfilled` of full-analysis diagnostics" begin
+@testset "`directive/unused` of live diagnostics" begin
+    let (text, positions) = JETLSCore.get_text_and_positions("""
+            # jetls: disable-next=binding/unused/argument
+            f(x) = 1
+            # jetls: disable-next=│binding/unused/argument│, call/no-method -- a reason
+            g(x) = x
+            """)
+        diagnostics = get_live_diagnostics(text)
+        @test !any(d -> d.code == JETLSCore.BINDING_UNUSED_ARGUMENT_CODE, diagnostics)
+        @test isempty(unfulfilled_diagnostics(diagnostics))
+        unused = only(unused_diagnostics(diagnostics))
+        @test unused.source == JETLSCore.DIAGNOSTIC_SOURCE_LIVE
+        @test unused.severity == DiagnosticSeverity.Information
+        @test unused.tags == [DiagnosticTag.Unnecessary]
+        @test unused.range == Range(; start = positions[1], var"end" = positions[2])
+        @test unused.message == "This directive suppresses no `binding/unused/argument` diagnostic"
+    end
+
+    # not judged without the module context of full analysis
+    let text = """
+        # jetls: disable-next=binding/unused/argument
+        f(x) = x
+        """
+        @test length(unused_diagnostics(get_live_diagnostics(text))) == 1
+        @test isempty(unused_diagnostics(get_live_diagnostics(text; context = false)))
+    end
+end
+
+@testset "directives on `@static` code are not judged" begin
+    diagnostics = get_live_diagnostics("""
+        @static if Sys.iswindows()
+            # jetls: disable-next=binding/unused/argument
+            f(x) = x
+        else
+            # jetls: expect-next=binding/unused/argument
+            f(x) = x
+        end
+        # jetls: expect-next=binding/unused/argument
+        Base.@static if true
+            g(x) = x
+        end
+        @Base.static if Sys.iswindows()
+            k(x) = x  # jetls: disable-line=binding/unused/argument
+        end
+        @inline function m(x)
+            @static if VERSION < v"1.0"
+                # jetls: disable-next=binding/unused/local
+                y = x
+            end
+            return x  # jetls: disable-line=binding/unused/argument
+        end
+        h(x) = x  # jetls: disable-line=binding/unused/argument
+        """)
+    @test isempty(unfulfilled_diagnostics(diagnostics))
+    @test sort!([d.range.start.line for d in unused_diagnostics(diagnostics)]) == [19, 21]
+end
+
+@testset "judged directives of full-analysis diagnostics" begin
     let script_code = """
         function f()
             # jetls: expect-next=call/no-method
@@ -430,6 +489,8 @@ end
         end
         # jetls: expect-next=call/no-method, binding/unused/argument
         g(x) = sin(1)
+        # jetls: disable-next=call/no-method
+        h() = sin(1)
         """
         withscript(script_code) do script_path
             uri = filepath2uri(script_path)
@@ -443,6 +504,9 @@ end
                     @test unfulfilled.range.start == Position(; line = 4, character = 21)
                     @test unfulfilled.message ==
                         "No `call/no-method` diagnostic is reported where this directive expects one"
+                    unused = only(unused_diagnostics(diagnostics))
+                    @test unused.source == JETLSCore.DIAGNOSTIC_SOURCE_SAVE
+                    @test unused.range.start == Position(; line = 6, character = 22)
                 end
                 # live analysis judges `binding/unused/argument`, which it reports
                 let diagnostics = scan_live_diagnostics!(server, readmsg)[uri].diagnostics
