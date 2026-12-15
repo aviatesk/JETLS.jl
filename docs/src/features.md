@@ -765,6 +765,16 @@ REPL.
 </table>
 ```
 
+### [Completion in comments](@id features/completion/comments)
+
+In comments, completion offers only
+[LaTeX and emoji completion](@ref features/completion/latex-emoji) and the
+completion of [comment directives](@ref diagnostic/configuring/comment-directives).
+After `# jetls:`, it offers `disable-next=` on a line of its own and
+`disable-line=` after code. After the `=` or a `,` of a directive, it offers
+the diagnostic codes that directives can suppress, except those already
+listed.
+
 ## [Signature help](@id features/signature-help)
 
 Method signatures are displayed as you type function arguments. Methods are
