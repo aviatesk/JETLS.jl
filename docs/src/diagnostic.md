@@ -2721,6 +2721,9 @@ diagnostics at the top of files, which concern whole files; use
 Nor do they suppress
 [`directive/invalid`](@ref diagnostic/reference/directive/invalid) diagnostics.
 
+[Completion](@ref features/completion/comments) offers the directive and the
+diagnostic codes as you write a `# jetls:` comment.
+
 !!! tip "Code action available"
     Use the "Disable `<code>` for this statement" code action to insert a
     `# jetls: disable-next=<code>` comment above the innermost statement that

@@ -72,6 +72,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   `# jetls: disable-next=<codes>` on a line of its own suppresses them in the code that follows, such as a statement or an argument, and `# jetls: disable-line=<codes>` after code suppresses them on its line.
   `<codes>` is a comma-separated list of diagnostic codes, and a reason may follow `--` with a space on each side, e.g. `# jetls: disable-next=call/no-method,binding/undef/global -- defined by an extension`.
   They apply to the `JETLS/live` and `JETLS/save` diagnostics, and a new "Disable `<code>` for this statement" quick fix inserts one above the statement of a diagnostic, or adds the code to the one already there.
+  Completion in a `# jetls:` comment offers the directive that applies where the comment is, and the diagnostic codes that directives can suppress.
   Directives and codes that JETLS ignores, such as unknown or legacy codes and a `disable-next` directive after code, are reported as [`directive/invalid`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/directive/invalid).
   (Closed https://github.com/aviatesk/JETLS.jl/issues/414)
 
@@ -80,6 +81,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Changed
 
 - [`field/write/missing`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/field/write/missing) is now also reported for writes to missing fields of immutable structs, for modifications of missing fields with `@atomic`, such as `@atomic x.a += 1`, and for each type that the receiver may be: `x.a = 1` where `x::Union{Nothing,T}` reports the `Nothing` case, as [`field/read/missing`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/field/read/missing) does for `x.a`.
+
+- Completion in comments now offers only LaTeX symbols, emojis, and the names and codes of `# jetls:` directives.
 
 ### Fixed
 
