@@ -13,14 +13,10 @@ JuliaSyntax = "02a177f8-2b16-5240-a0b4-02ed40703cda"
 BaseSyntax = "bfd32023-066c-5f76-8dc3-939c60a69aeb"
 
 [sources.JuliaSyntax]
-subdir = "vendor/JuliaSyntax"
-rev = "852ec0d2b7904fec00495acd18c43286f342e6c5"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../JuliaSyntax"
 
 [sources.BaseSyntax]
-subdir = "vendor/BaseSyntax"
-rev = "852ec0d2b7904fec00495acd18c43286f342e6c5"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../BaseSyntax"
 
 [targets]
 test = ["Test", "Markdown", "REPL"]

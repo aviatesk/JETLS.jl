@@ -10,24 +10,16 @@ JuliaInterpreter = "87c368a4-672f-5de1-91ff-3cc7fc652fab"
 PrecompileTools = "32931bc0-5014-5544-84d5-53636ff9f6c5"
 
 [sources.Compiler]
-subdir = "vendor/Compiler"
-rev = "852ec0d2b7904fec00495acd18c43286f342e6c5"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../Compiler"
 
 [sources.CodeTracking]
-subdir = "vendor/CodeTracking"
-rev = "852ec0d2b7904fec00495acd18c43286f342e6c5"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../CodeTracking"
 
 [sources.JuliaInterpreter]
-subdir = "vendor/JuliaInterpreter"
-rev = "852ec0d2b7904fec00495acd18c43286f342e6c5"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../JuliaInterpreter"
 
 [sources.PrecompileTools]
-subdir = "vendor/PrecompileTools"
-rev = "852ec0d2b7904fec00495acd18c43286f342e6c5"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../PrecompileTools"
 
 [compat]
 Compiler = "0.1"
