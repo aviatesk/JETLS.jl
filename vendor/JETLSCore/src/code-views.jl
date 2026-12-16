@@ -33,7 +33,7 @@ function macro_expansion_content_uri(source_uri::URI, node::SyntaxTree; toplevel
 end
 
 function find_macrocall_by_range(st0_top::SyntaxTree, range::UnitRange{<:Integer})
-    return traverse(st0_top) do st::SyntaxTree
+    return traverse(st0_top) do st
         JS.head(st) === :macrocall || return nothing
         JS.byte_range(st) == range || return nothing
         return TraversalReturn(st; terminate=true)
@@ -41,7 +41,7 @@ function find_macrocall_by_range(st0_top::SyntaxTree, range::UnitRange{<:Integer
 end
 
 function find_toplevel_tree_by_range(st0_top::SyntaxTree, range::UnitRange{<:Integer})
-    return iterate_toplevel_tree(st0_top) do st0::SyntaxTree
+    return iterate_toplevel_tree(st0_top) do st0
         JS.byte_range(st0) == range || return nothing
         return TraversalReturn(st0; terminate=true)
     end

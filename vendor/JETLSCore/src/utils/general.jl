@@ -195,7 +195,7 @@ macro tryinvokelatest(ex)
     @static JETLS_TEST_MODE && return callex
 
     arglist = Any[f, args..., kwargs...]
-    callargs = map(1:length(arglist)) do i::Int
+    callargs = map(1:length(arglist)) do i
         arg = arglist[i]
         name = Symbol("argtype", i)
         Expr(:(=), name, Expr(:call, GlobalRef(Core,:typeof), arg))
@@ -244,7 +244,7 @@ macro define_eq_overloads(Tyname)
     hash_func = :(function Base.hash(x::$Tyname, h::UInt); $hash_body; end)
     eq_body = foldr(fld2typs; init = true) do fld2typ, x
         fld, typ = fld2typ
-        if (typ in _EGAL_TYPES_)::Bool
+        if CC.contains_is(_EGAL_TYPES_, typ)
             eq_ex = :(x1.$fld === x2.$fld)
         else
             eq_ex = :((x1.$fld == x2.$fld)::Bool)

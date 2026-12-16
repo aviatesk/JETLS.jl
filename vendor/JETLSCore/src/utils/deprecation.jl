@@ -74,7 +74,7 @@ end
 # The roots of a method hold the literals of its compressed code, such as the name `depwarn`
 # of `Base.depwarn` and the message passed to it
 has_depwarn_root(m::Method) =
-    isdefined(m, :roots) && any(@nospecialize(root) -> root === :depwarn, m.roots)
+    isdefined(m, :roots) && CC.contains_is(m.roots, :depwarn)
 
 # A method that `@deprecate` defines with keyword arguments, as it does without a signature,
 # prints the warning in its body function `#name#N`, whose name is in the roots of the method,

@@ -658,7 +658,7 @@ end
     @testset "binding resolution preserves provenance" begin
         # The whole point of the new-style stub: identifiers inside the
         # expansion must keep accurate byte ranges so that downstream LSP
-        # analyses (notably `lowering/undef-global-var`) can accept them via
+        # analyses (notably `binding/undef/global`) can accept them via
         # `is_from_user_ast`. With the old-style macro the inner `xxx` ends up
         # with a `0:0` byte range and gets filtered out.
         let res = jlresolve("spawnfunc() = Threads.@spawn :default sin(xxx)")
@@ -2751,20 +2751,20 @@ end
                 @test JS.byte_range(st1[1]) == source_range(code, taken)
             end
             d = only(diags)
-            @test d.code == JETLSCore.LOWERING_INACTIVE_CODE
+            @test d.code == JETLSCore.CONTROL_INACTIVE_CODE
             @test occursin(dropped, JS.sourcetext(d.node))
         end
     end
 
     @testset "inactive branch hints" begin
-        # Each dropped branch is reported as `lowering/inactive-code` at Hint
+        # Each dropped branch is reported as `control/inactive` at Hint
         # severity so clients can gray it out.
         let diags = collect_macro_diagnostics() do
                 jlexpand("@static if false; aaa; else; bbb; end")
             end
             d = only(diags)
             @test d.severity == JETLSCore.LSP.DiagnosticSeverity.Hint
-            @test d.code == JETLSCore.LOWERING_INACTIVE_CODE
+            @test d.code == JETLSCore.CONTROL_INACTIVE_CODE
             @test occursin("Inactive `@static` branch", d.msg)
             @test occursin("`false`", d.msg)
             @test occursin("aaa", JS.sourcetext(d.node))
@@ -2774,7 +2774,7 @@ end
                 jlexpand("@static if true; aaa; else; bbb; end")
             end
             d = only(diags)
-            @test d.code == JETLSCore.LOWERING_INACTIVE_CODE
+            @test d.code == JETLSCore.CONTROL_INACTIVE_CODE
             @test occursin("`true`", d.msg)
             @test !occursin("aaa", JS.sourcetext(d.node))
             @test occursin("bbb", JS.sourcetext(d.node))
@@ -2809,7 +2809,7 @@ end
                 jlexpand("@static if true; aaa; elseif undefined_var_xyz; bbb; end")
             end
             d = only(diags)
-            @test d.code == JETLSCore.LOWERING_INACTIVE_CODE
+            @test d.code == JETLSCore.CONTROL_INACTIVE_CODE
             @test occursin("undefined_var_xyz", JS.sourcetext(d.node))
             @test occursin("bbb", JS.sourcetext(d.node))
         end
