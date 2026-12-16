@@ -2660,8 +2660,8 @@ reports a false positive there:
 # jetls: expect-next=binding/unused/argument
 f(x) = x
 
-# jetls: expect-next=call/no-method
-g(x) = sin(x)
+# jetls: expect-next=call/no-method,binding/unused/argument
+g(x, y) = sin(x)
 ```
 
 Use `expect-*` directives for diagnostics that you want to know when they go
@@ -2694,8 +2694,8 @@ that you can remove the code from the directive. The code is marked with the
 # jetls: disable-next=binding/unused/argument
 f(x) = x
 
-# jetls: disable-next=call/no-method
-g(x) = sin(x)
+# jetls: disable-next=call/no-method,binding/unused/argument
+g(x, y) = sin(x)
 ```
 
 Unlike

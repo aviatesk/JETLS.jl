@@ -100,9 +100,10 @@ function quickfix_code_actions!(
 end
 
 is_disableable_diagnostic(diagnostic::Diagnostic) =
-    (diagnostic.source == DIAGNOSTIC_SOURCE_LIVE || diagnostic.source == DIAGNOSTIC_SOURCE_SAVE) &&
-    diagnostic.code isa String &&
-    diagnostic.code ∉ DIRECTIVE_UNSUPPRESSIBLE_CODES && diagnostic.code != CODE_LOADING_SKIPPED_CODE
+    ((diagnostic.source == DIAGNOSTIC_SOURCE_LIVE ||
+      diagnostic.source == DIAGNOSTIC_SOURCE_SAVE) &&
+     diagnostic.code isa String && diagnostic.code ∉ DIRECTIVE_UNSUPPRESSIBLE_CODES &&
+     diagnostic.code != CODE_LOADING_SKIPPED_CODE)
 
 # Offers to suppress each diagnostic with a `# jetls: disable-next=<code>` comment above the
 # innermost statement containing it, or by appending the code to such a comment if any.

@@ -245,9 +245,14 @@ function analyze_diagnostics_block(
                 append!(diagnostics, testrunner_diagnostics(server, uri, code, source))
             end
             diagnostics = select_diagnostics!(diagnostics, root, codes, absent_codes, source)
+            fi = JETLSCore.get_file_info(server.state, uri)::JETLSCore.FileInfo
+            # without the "Disable `<code>` for this statement" quick fix, which nearly every
+            # diagnostic has
             code_actions = map(diagnostics) do diagnostic
-                return JETLSCore.quickfix_code_actions!(
-                    Union{CodeAction,Command}[], server, uri, Diagnostic[diagnostic])
+                actions = Union{CodeAction,Command}[]
+                JETLSCore.quickfix_code_actions!(actions, server, uri, Diagnostic[diagnostic])
+                JETLSCore.directive_code_removal_code_actions!(actions, server, uri, fi, Diagnostic[diagnostic])
+                return actions
             end
             return diagnostics, code_actions
         finally
