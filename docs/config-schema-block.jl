@@ -163,7 +163,7 @@ let rows = Union{Nothing, SchemaRow}[
         default_entry(:diagnostic, :patterns; comment = "array of tables", validate = false),
         nothing,
         array_header("diagnostic.patterns"; comment = "table, an entry of the patterns array above"),
-        example_entry("diagnostic.patterns.pattern", "\"lowering/unused-.*\""; comment = "string, required"),
+        example_entry("diagnostic.patterns.pattern", "\"binding/unused/.*\""; comment = "string, required"),
         example_entry("diagnostic.patterns.match_by", "\"code\""; comment = "\"code\"/\"message\", required"),
         example_entry("diagnostic.patterns.match_type", "\"regex\""; comment = "\"literal\"/\"regex\", required"),
         example_entry("diagnostic.patterns.severity", "\"hint\""; comment = "\"error\"/\"warning\"/\"info\"/\"hint\"/\"off\" or 0-4, required"),

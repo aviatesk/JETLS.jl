@@ -632,7 +632,7 @@ end
 
 function has_any_parse_errors(server::Server, execution::AnalysisExecution)
     prev_result = @something execution.prev_result return false
-    return any(analyzed_file_uris(prev_result)) do uri::URI
+    return any(analyzed_file_uris(prev_result)) do uri
         (; parsed_stream) = @something (isunsaveduri(uri) ?
             get_file_info(server.state, uri) :
             get_saved_file_info(server.state, uri)) return false
@@ -894,12 +894,12 @@ function update_analysis_cache!(
         for uri in analyzed_uris
             info = get(cache, uri, nothing)
             if (info isa AnalysisResult && info.entry != analysis_result.entry &&
-                !any(result -> result === info, displaced))
+                !CC.contains_is(displaced, info))
                 push!(displaced, info)
             end
             new_cache[uri] = analysis_result
         end
-        superseded = filter(displaced) do result::AnalysisResult
+        superseded = filter(displaced) do result
             !any(values(new_cache)) do info
                 info isa AnalysisResult && info.entry == result.entry
             end
@@ -980,7 +980,7 @@ function execute_analysis(server::Server, execution::AnalysisExecution)
         result = if env_path === nothing
             analyze_package_with_revise(server, execution, entry.pkgid)
         else
-            activate_with_early_release(env_path) do activation_done::Base.Event
+            activate_with_early_release(env_path) do activation_done
                 analyze_package_with_revise(server, execution, entry.pkgid, activation_done)
             end::AnalysisResult
         end
@@ -990,15 +990,15 @@ function execute_analysis(server::Server, execution::AnalysisExecution)
     interp, result = if entry isa ScriptAnalysisEntry
         analyze_parsed_if_exist(server, execution)
     elseif entry isa ScriptInEnvAnalysisEntry
-        activate_with_early_release(entry.env_path) do activation_done::Base.Event
+        activate_with_early_release(entry.env_path) do activation_done
             analyze_parsed_if_exist(server, execution; activation_done)
         end::Tuple{LSInterpreter,JET.JETToplevelResult}
     elseif entry isa PackageSourceAnalysisEntry
-        activate_with_early_release(entry.env_path) do activation_done::Base.Event
+        activate_with_early_release(entry.env_path) do activation_done
             analyze_parsed_if_exist(server, execution, entry.pkgid; activation_done)
         end::Tuple{LSInterpreter,JET.JETToplevelResult}
     elseif entry isa PackageTestAnalysisEntry
-        activate_with_early_release(entry.env_path) do activation_done::Base.Event
+        activate_with_early_release(entry.env_path) do activation_done
             analyze_parsed_if_exist(server, execution; activation_done)
         end::Tuple{LSInterpreter,JET.JETToplevelResult}
     else error("Unsupported analysis entry $entry") end
@@ -1104,17 +1104,32 @@ function new_analysis_result(
     else
         uri2diagnostics = URI2Diagnostics(uri => Diagnostic[] for uri in keys(analyzed_file_infos))
         postprocessor = JET.PostProcessor(result.res.actual2virtual)
-        toplevel_warning_reports_to_diagnostics!(uri2diagnostics, interp.warning_reports, interp.server, postprocessor)
-        file_info = let state = interp.server.state, infos = analyzed_file_infos, texts = interp.analyzed_texts
+        lookup_file_info = let state = interp.server.state, infos = analyzed_file_infos, texts = interp.analyzed_texts
             uri::URI -> haskey(infos, uri) ? analyzed_file_info!(texts, state, uri) : nothing
         end
+        toplevel_warning_reports_to_diagnostics!(uri2diagnostics, interp.warning_reports, interp.server, postprocessor;
+            lookup_file_info)
         jet_result_to_diagnostics!(uri2diagnostics, result, result_world, postprocessor;
             markdown_rendering = supports(interp.server, :textDocument, :diagnostic, :markupMessageSupport),
             displaysize = interp.server.state.cli_mode ? cli_message_displaysize() : nothing,
             ignore_toplevel_error_report = is_parse_error_recovery_report(
                 interp, result.res.toplevel_error_report),
-            file_info)
-        uri2diagnostics
+            lookup_file_info)
+        # the diagnostics refer to the lines of the analyzed texts, not of the current ones
+        directives_file_info = let texts = interp.analyzed_texts
+            function (uri::URI)
+                text = get(texts, uri, nothing)
+                text isa String && !occursin("jetls:", text) && return nothing
+                return lookup_file_info(uri)
+            end
+        end
+        # an analysis that stops at a top-level error has no diagnostics of the code after it,
+        # and a cancelled one none of the method bodies it did not analyze
+        cancellable_token = execution.request.cancellable_token
+        judged = result.res.toplevel_error_report === nothing &&
+            (cancellable_token === nothing || !is_cancelled(cancellable_token.cancel_flag))
+        apply_diagnostic_directives!(uri2diagnostics, directives_file_info;
+            judged_source = judged ? DIAGNOSTIC_SOURCE_SAVE : nothing)
     end
 
     entry = request.entry
@@ -1175,7 +1190,7 @@ function affected_by_config_changes(
     # An ongoing analysis may have read the old patterns for only some of its files
     (analyzing || unit_uris === nothing) && return true
     globs = tracker.changed_concretization_globs
-    return any(unit_uris) do uri::URI
+    return any(unit_uris) do uri
         filename = uri2filename(uri)
         path_for_glob = @something relative_workspace_path_for_config(server, filename) return false
         return any(glob -> concretization_glob_matches(glob, path_for_glob), globs)
@@ -1340,7 +1355,7 @@ end
 # A keyword-forwarding method like `f(; kws...) = g(; kws...)` has the user-facing
 # signature `Tuple{typeof(f)}`, at which inference specializes `kws` to the *empty* set.
 # The forwarded call then looks like it omits `g`'s required keywords, producing spurious
-# `inference/undef-keyword` reports even though the keyword comes from `f`'s own caller.
+# `call/keyword/missing` reports even though the keyword comes from `f`'s own caller.
 # Analyze the keyword sorter `Core.kwcall(::NamedTuple, ::typeof(f), ...)` instead, so `kws`
 # is an abstract `NamedTuple` ("any keywords") — the keyword analogue of how a positional
 # `args::T...` stays `Vararg{T}` rather than collapsing to zero arguments.
@@ -1581,6 +1596,11 @@ function analyze_package_with_revise(
     inference_reports = collect_displayable_reports(progress.reports, keys(uri2diagnostics))
     unique!(JET.aggregation_policy(analyzer), inference_reports)
     jet_inference_error_reports_to_diagnostics!(uri2diagnostics, inference_reports, world, postprocessor)
+    lookup_file_info = (uri::URI) -> @something(get_saved_file_info(server.state, uri),
+        get_unsynced_file_info!(server.state, uri), Some(nothing))
+    # without the top-level interpretation, this analysis reports neither `code-loading/*`
+    # nor `definition/abstract-field`, so it does not judge the expectations of directives
+    apply_diagnostic_directives!(uri2diagnostics, lookup_file_info)
     actual2virtual = pkgmod => pkgmod # No virtual module for Revise-based analysis
 
     newanalyzer = update_analyzer_world(analyzer, world)

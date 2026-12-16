@@ -9,6 +9,7 @@ const COMPLETION_TRIGGER_CHARACTERS = [
     "^",  # LaTeX superscript completion (e.g. `\^a`)
     ":",  # emoji completion
     ";",  # keyword argument completion
+    "=",  # diagnostic code completion in `# jetls:` directives (e.g. `# jetls: disable-next=`)
     ".",  # property / module-member completion
     METHOD_COMPLETION_TRIGGER_CHARACTERS...,
     NUMERIC_CHARACTERS..., # allow these characters to be recognized by `CompletionContext.triggerCharacter`
@@ -367,7 +368,7 @@ function global_completions!(
         end
     end
     resolver_id = unique_id("GlobalCompletionResolverInfo_resovler_id")
-    store!(state.completion_resolver_info, context_module) do _, ctx_mod::Module
+    store!(state.completion_resolver_info, context_module) do _, ctx_mod
         GlobalCompletionResolverInfo(resolver_id, ctx_mod, world, postprocessor), nothing
     end
 
@@ -488,7 +489,7 @@ function live_global_names(comp_ctx::CompletionCtx, context_module::Module)
         is_cancelled(cancel_flag) && break
         fi = uri == snapshot.cache_uri ? snapshot.fi :
             @something get_file_info(state, uri) continue
-        iterate_toplevel_tree(build_syntax_tree(fi)) do st0::SyntaxTree
+        iterate_toplevel_tree(build_syntax_tree(fi)) do st0
             is_cancelled(cancel_flag) && return traversal_terminator
             binding_occurrences = @something get_binding_occurrences!(state, uri, fi, st0) return
             for (binfo, occurrences) in binding_occurrences
@@ -689,17 +690,123 @@ function is_subsequence(typed::String, key::String)
     return false
 end
 
-# `^` is registered as a trigger character solely so that clients reopen the
-# completion menu right after `\^` (LaTeX superscript completion): most clients
-# dismiss the menu when `^` is typed since it is not an identifier character.
-# When a `^`-triggered request was not consumed by `add_emoji_latex_completions!`,
-# the cursor is after a plain `^` (e.g. `x^│`): suppress the remaining completion
-# kinds so that typing the exponentiation operator doesn't pop up an unrelated menu.
-function suppress_plain_caret_trigger(context::Union{Nothing,CompletionContext})
+# `^` and `=` are registered as trigger characters solely so that clients request completions
+# right after `\^` (LaTeX superscript completion) and after the `=` of a `# jetls:` directive,
+# which most clients don't do for these non-identifier characters otherwise. When a request
+# they trigger was not consumed by `add_emoji_latex_completions!` or `comment_completions!`,
+# the cursor is after an operator (e.g. `x^│`, `x =│`): suppress the remaining completion
+# kinds so that typing an operator doesn't pop up an unrelated menu.
+function suppress_operator_trigger(context::Union{Nothing,CompletionContext})
     context === nothing && return nothing
     context.triggerKind == CompletionTriggerKind.TriggerCharacter || return nothing
-    context.triggerCharacter == "^" || return nothing
+    context.triggerCharacter in ("^", "=") || return nothing
     return #=isIncomplete=#false
+end
+
+# comment completions
+# ===================
+
+# The byte range of the comment that the cursor at `offset` is in, or `nothing`. The cursor
+# at the end of a line comment is in it, while the cursor right after the `=#` of a block
+# comment is not.
+# This walks `ps.output` instead of using `token_before_offset`, which allocates an array of
+# all the tokens: this runs on every completion request, including those that `=` triggers.
+function cursor_comment_range(ps::JS.ParseStream, offset::Int)
+    offset ≥ 2 || return nothing
+    next_byte = 1
+    for node in ps.output
+        JS.is_non_terminal(node) && continue
+        next_byte += Int(node.byte_span)
+        # the token that contains the byte before the cursor
+        next_byte ≥ offset || continue
+        range = (next_byte - Int(node.byte_span)):(next_byte - 1)
+        if JS.kind(node) === JS.K"Comment"
+            is_block = length(range) ≥ 2 && ps.textbuf[first(range)+1] == UInt8('=')
+            is_block && offset > last(range) && return nothing
+            return range
+        elseif JS.kind(node) === JS.K"ErrorEofMultiComment"
+            return range
+        end
+        return nothing
+    end
+    return nothing
+end
+
+# In comments, only LaTeX and emoji completions (by `add_emoji_latex_completions!`) and
+# `# jetls:` directive completions are offered. Returns `nothing` when the cursor is not in
+# a comment, otherwise the `isIncomplete` flag.
+function comment_completions!(
+        items::Dict{String,CompletionItem}, comp_ctx::CompletionCtx,
+    )
+    ps = comp_ctx.snapshot.fi.parsed_stream
+    comment_range = @something cursor_comment_range(ps, comp_ctx.offset) return nothing
+    return something(directive_completions!(items, comp_ctx, comment_range), #=isIncomplete=#false)
+end
+
+const DIRECTIVE_NAME_PREFIX_REGEX = r"^#[ \t]*jetls:([ \t]*)([a-z-]*)$"
+const DIRECTIVE_CODES_PREFIX_REGEX =
+    r"^#[ \t]*jetls:[ \t]*(?:disable|expect)-(?:next|line)[ \t]*=(.*)$"
+
+function directive_completions!(
+        items::Dict{String,CompletionItem}, comp_ctx::CompletionCtx,
+        comment_range::UnitRange{Int}
+    )
+    (; pos, offset) = comp_ctx
+    fi = comp_ctx.snapshot.fi
+    textbuf = fi.parsed_stream.textbuf
+    prefix = String(textbuf[first(comment_range):offset-1])
+    isvalid(prefix) || return nothing
+
+    m = match(DIRECTIVE_NAME_PREFIX_REGEX, prefix)
+    if m !== nothing
+        # `*-line` on a line of its own and `*-next` after code have no effect
+        placement = starts_line(textbuf, first(comment_range)) ? "next" : "line"
+        # don't duplicate the `=` that follows, as when changing `disable-line` to `disable-next`
+        rest = @view textbuf[offset:last(comment_range)]
+        i = findfirst(c -> c != UInt8(' ') && c != UInt8('\t'), rest)
+        suffix = i !== nothing && rest[i] == UInt8('=') ? "" : "="
+        typed = m.captures[2]::SubString{String}
+        space = isempty(m.captures[1]::SubString{String}) && isempty(typed) ? " " : ""
+        range = completion_edit_range(comp_ctx, Range(;
+            start = offset_to_xy(fi, offset - ncodeunits(typed)),
+            var"end" = pos))
+        for action in ("disable", "expect")
+            label = action * "-" * placement * suffix
+            items[label] = CompletionItem(;
+                label,
+                labelDetails = CompletionItemLabelDetails(; description = "directive"),
+                kind = CompletionItemKind.Keyword,
+                filterText = label,
+                textEdit = TextEdit(; range, newText = space * label))
+        end
+        return #=isIncomplete=#false
+    end
+
+    m = @something match(DIRECTIVE_CODES_PREFIX_REGEX, prefix) return nothing
+    codes_text = m.captures[1]::SubString{String}
+    occursin(DIAGNOSTIC_DIRECTIVE_REASON_REGEX, codes_text) && return nothing
+    sep = something(findlast(==(','), codes_text), 0)
+    typed = lstrip(SubString(codes_text, nextind(codes_text, sep)))
+    any(isspace, typed) && return nothing
+    listed = Set{String}(code.match for code in
+        eachmatch(DIAGNOSTIC_DIRECTIVE_CODE_REGEX, SubString(codes_text, 1, sep)))
+    range = completion_edit_range(comp_ctx, Range(;
+        start = offset_to_xy(fi, offset - ncodeunits(typed)),
+        var"end" = pos))
+    # Filter server-side for the same reason as `add_emoji_latex_completions!`:
+    # codes contain `/` and `-`, which clients may not include in their filter query.
+    typed_str = String(typed)
+    for code in ALL_DIAGNOSTIC_CODES
+        (code in DIRECTIVE_UNSUPPRESSIBLE_CODES || code in listed) && continue
+        is_subsequence(typed_str, code) || continue
+        items[code] = CompletionItem(;
+            label = code,
+            labelDetails = CompletionItemLabelDetails(; description = "diagnostic code"),
+            kind = CompletionItemKind.Value,
+            filterText = code,
+            textEdit = TextEdit(; range, newText = code))
+    end
+    return #=isIncomplete=#true
 end
 
 # keyword completions
@@ -1145,7 +1252,7 @@ function resolve_global_completion_item(
                 obj = statetyp isa Core.Const ? statetyp.val : nothing
             end
             if obj isa Type
-                if obj in builtin_types
+                if CC.contains_is(builtin_types, obj)
                     detail = "[builtin type]"
                     kind = CompletionItemKind.Constant
                 else
@@ -1153,7 +1260,7 @@ function resolve_global_completion_item(
                     kind = CompletionItemKind.Struct
                 end
             elseif obj isa Function
-                if obj isa Core.Builtin && obj in builtin_functions
+                if obj isa Core.Builtin && CC.contains_is(builtin_functions, obj)
                     detail = "[builtin function]"
                     kind = CompletionItemKind.Constant
                 else
@@ -1245,7 +1352,8 @@ function get_completion_items(comp_ctx::CompletionCtx)
     # order matters; see local_completions!
     isIncomplete = @something(
         add_emoji_latex_completions!(items, comp_ctx),
-        suppress_plain_caret_trigger(context),
+        comment_completions!(items, comp_ctx),
+        suppress_operator_trigger(context),
         call_completions!(items, comp_ctx),
         global_completions!(items, comp_ctx),
         local_completions!(items, comp_ctx),

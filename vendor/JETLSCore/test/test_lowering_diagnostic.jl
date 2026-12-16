@@ -102,7 +102,7 @@ end
                     return :([x + 1 for x in 1:2])
                 end
                 """)
-            diagnostics = get_lowering_diagnostics(src; code = JETLSCore.LOWERING_UNUSED_ARGUMENT_CODE)
+            diagnostics = get_lowering_diagnostics(src; code = JETLSCore.BINDING_UNUSED_ARGUMENT_CODE)
             @test length(diagnostics) == 1
             @test only(diagnostics).message == "Unused argument `x`"
         end
@@ -128,7 +128,7 @@ end
         """)
         @test length(diagnostics) == 1
         diagnostic = only(diagnostics)
-        @test diagnostic.code == JETLSCore.LOWERING_UNUSED_LOCAL_CODE
+        @test diagnostic.code == JETLSCore.BINDING_UNUSED_LOCAL_CODE
         @test diagnostic.message ==
             "Local binding `str` is not read; consider `return str` to return it explicitly"
         @test diagnostic.severity == DiagnosticSeverity.Information
@@ -225,7 +225,7 @@ end
                 """)
             clean_text, positions = JETLSCore.get_text_and_positions(text)
             diagnostics = get_lowering_diagnostics(clean_text;
-                code = JETLSCore.LOWERING_UNUSED_LOCAL_CODE)
+                code = JETLSCore.BINDING_UNUSED_LOCAL_CODE)
             @test length(diagnostics) == 1
             diagnostic = only(diagnostics)
             @test diagnostic.message == "Unused local binding `x`"
@@ -256,7 +256,7 @@ end
                 end
                 """)
             @test isempty(get_lowering_diagnostics(text;
-                code = JETLSCore.LOWERING_UNUSED_LOCAL_CODE))
+                code = JETLSCore.BINDING_UNUSED_LOCAL_CODE))
         end
 
         # `return x` would return `n` converted to `Float64`, not the value of the
@@ -265,7 +265,7 @@ end
                 function f(n)
                     x::Float64 = n
                 end
-                """; code = JETLSCore.LOWERING_UNUSED_LOCAL_CODE))
+                """; code = JETLSCore.BINDING_UNUSED_LOCAL_CODE))
             @test diagnostic.message == "Unused local binding `x`"
             data = diagnostic.data
             @test data isa JETLSCore.UnusedVariableData
@@ -445,7 +445,7 @@ end
                     return h(cond)
                 end
                 """;
-                code = JETLSCore.LOWERING_UNUSED_LOCAL_CODE)
+                code = JETLSCore.BINDING_UNUSED_LOCAL_CODE)
             @test isempty(diagnostics)
         end
         # Same for an argument used only in a dropped branch.
@@ -457,7 +457,7 @@ end
                     return nothing
                 end
                 """;
-                code = JETLSCore.LOWERING_UNUSED_ARGUMENT_CODE)
+                code = JETLSCore.BINDING_UNUSED_ARGUMENT_CODE)
             @test isempty(diagnostics)
         end
         # A debug-only `@warn` guarded by `@static DEV_MODE` (short-circuit `&&` form):
@@ -472,7 +472,7 @@ end
                     end
                 end
                 """;
-                code = JETLSCore.LOWERING_UNUSED_LOCAL_CODE,
+                code = JETLSCore.BINDING_UNUSED_LOCAL_CODE,
                 context_module = static_dev_mode_module)
             @test isempty(diagnostics)
         end
@@ -487,7 +487,7 @@ end
                     return h(cond)
                 end
                 """;
-                code = JETLSCore.LOWERING_UNUSED_LOCAL_CODE)
+                code = JETLSCore.BINDING_UNUSED_LOCAL_CODE)
             @test length(diagnostics) == 1
             @test only(diagnostics).message == "Unused local binding `y`"
         end
@@ -794,7 +794,7 @@ end
         expected_message(n) = "Method definition declares type variable `$n` but does not use it in the type of any function parameter"
         let diagnostics = get_lowering_diagnostics("""
             f(::T) where {T,S} = S
-            """; code = JETLSCore.LOWERING_UNCONSTRAINED_STATIC_PARAMETER_CODE)
+            """; code = JETLSCore.BINDING_STATIC_PARAM_UNCONSTRAINED_CODE)
             @test length(diagnostics) == 1
             diagnostic = only(diagnostics)
             @test diagnostic.severity == DiagnosticSeverity.Warning
@@ -805,31 +805,31 @@ end
         end
         let diagnostics = get_lowering_diagnostics("""
             f(::T, ::S) where {T,S} = S
-            """; code = JETLSCore.LOWERING_UNCONSTRAINED_STATIC_PARAMETER_CODE)
+            """; code = JETLSCore.BINDING_STATIC_PARAM_UNCONSTRAINED_CODE)
             @test isempty(diagnostics)
         end
         let diagnostics = get_lowering_diagnostics("""
             f(::T) where {S,T<:S} = S
-            """; code = JETLSCore.LOWERING_UNCONSTRAINED_STATIC_PARAMETER_CODE)
+            """; code = JETLSCore.BINDING_STATIC_PARAM_UNCONSTRAINED_CODE)
             @test isempty(diagnostics)
         end
         let diagnostics = get_lowering_diagnostics("""
             f(::T) where {T,S<:T} = S
-            """; code = JETLSCore.LOWERING_UNCONSTRAINED_STATIC_PARAMETER_CODE)
+            """; code = JETLSCore.BINDING_STATIC_PARAM_UNCONSTRAINED_CODE)
             @test length(diagnostics) == 1
             @test only(diagnostics).message == expected_message("S")
         end
         # bounds constrain transitively
         let diagnostics = get_lowering_diagnostics("""
             f(::T) where {R,S<:R,T<:S} = R
-            """; code = JETLSCore.LOWERING_UNCONSTRAINED_STATIC_PARAMETER_CODE)
+            """; code = JETLSCore.BINDING_STATIC_PARAM_UNCONSTRAINED_CODE)
             @test isempty(diagnostics)
         end
         # a bound reference does not constrain a later declaration
         # (Julia itself warns on this definition)
         let diagnostics = get_lowering_diagnostics("""
             f(::T) where {T<:S,S} = S
-            """; code = JETLSCore.LOWERING_UNCONSTRAINED_STATIC_PARAMETER_CODE)
+            """; code = JETLSCore.BINDING_STATIC_PARAM_UNCONSTRAINED_CODE)
             @test length(diagnostics) == 1
             @test only(diagnostics).message == expected_message("S")
         end
@@ -837,14 +837,14 @@ end
         # mirroring `JL.select_used_typevars` (and Julia's warning behavior)
         let diagnostics = get_lowering_diagnostics("""
             f(::T) where {S,T>:S} = S
-            """; code = JETLSCore.LOWERING_UNCONSTRAINED_STATIC_PARAMETER_CODE)
+            """; code = JETLSCore.BINDING_STATIC_PARAM_UNCONSTRAINED_CODE)
             @test isempty(diagnostics)
         end
         let diagnostics = get_lowering_diagnostics("""
             function f(x::T)::S where {T,S}
                 return x
             end
-            """; code = JETLSCore.LOWERING_UNCONSTRAINED_STATIC_PARAMETER_CODE)
+            """; code = JETLSCore.BINDING_STATIC_PARAM_UNCONSTRAINED_CODE)
             @test length(diagnostics) == 1
             @test only(diagnostics).message == expected_message("S")
         end
@@ -852,7 +852,7 @@ end
             struct Box{T}
                 Box{T}() where T = new{T}()
             end
-            """; code = JETLSCore.LOWERING_UNCONSTRAINED_STATIC_PARAMETER_CODE)
+            """; code = JETLSCore.BINDING_STATIC_PARAM_UNCONSTRAINED_CODE)
             @test isempty(diagnostics)
         end
         let diagnostics = get_lowering_diagnostics("""
@@ -860,7 +860,7 @@ end
             function (::Callable{T})(x) where {T,S}
                 S
             end
-            """; code = JETLSCore.LOWERING_UNCONSTRAINED_STATIC_PARAMETER_CODE)
+            """; code = JETLSCore.BINDING_STATIC_PARAM_UNCONSTRAINED_CODE)
             @test length(diagnostics) == 1
             @test only(diagnostics).message == expected_message("S")
         end
@@ -869,62 +869,62 @@ end
             function (x::T) where {T,S}
                 S
             end
-            """; code = JETLSCore.LOWERING_UNCONSTRAINED_STATIC_PARAMETER_CODE)
+            """; code = JETLSCore.BINDING_STATIC_PARAM_UNCONSTRAINED_CODE)
             @test length(diagnostics) == 1
             @test only(diagnostics).message == expected_message("S")
         end
         # the analysis runs post-macro-expansion
         let diagnostics = get_lowering_diagnostics("""
             f(@nospecialize(x::T)) where T = x
-            """; code = JETLSCore.LOWERING_UNCONSTRAINED_STATIC_PARAMETER_CODE)
+            """; code = JETLSCore.BINDING_STATIC_PARAM_UNCONSTRAINED_CODE)
             @test isempty(diagnostics)
         end
         let diagnostics = get_lowering_diagnostics("""
             @inline f(::T) where {T,S} = S
-            """; code = JETLSCore.LOWERING_UNCONSTRAINED_STATIC_PARAMETER_CODE)
+            """; code = JETLSCore.BINDING_STATIC_PARAM_UNCONSTRAINED_CODE)
             @test length(diagnostics) == 1
             @test only(diagnostics).message == expected_message("S")
         end
         # a qualified name does not constrain a same-named type variable
         let diagnostics = get_lowering_diagnostics("""
             f(x::Base.RefValue) where {RefValue} = RefValue
-            """; code = JETLSCore.LOWERING_UNCONSTRAINED_STATIC_PARAMETER_CODE)
+            """; code = JETLSCore.BINDING_STATIC_PARAM_UNCONSTRAINED_CODE)
             @test length(diagnostics) == 1
             @test only(diagnostics).message == expected_message("RefValue")
         end
         # quoted method definitions are data, not methods
         let diagnostics = get_lowering_diagnostics("""
             ex = :(f(::T) where {T,S} = S)
-            """; code = JETLSCore.LOWERING_UNCONSTRAINED_STATIC_PARAMETER_CODE)
+            """; code = JETLSCore.BINDING_STATIC_PARAM_UNCONSTRAINED_CODE)
             @test isempty(diagnostics)
         end
         let diagnostics = get_lowering_diagnostics("""
             @eval f(::T) where {T,S} = S
-            """; code = JETLSCore.LOWERING_UNCONSTRAINED_STATIC_PARAMETER_CODE)
+            """; code = JETLSCore.BINDING_STATIC_PARAM_UNCONSTRAINED_CODE)
             @test isempty(diagnostics)
         end
         # a keyword argument type constrains the static parameter (via the body method)
         let diagnostics = get_lowering_diagnostics("""
             f(; x::T) where T = x
-            """; code = JETLSCore.LOWERING_UNCONSTRAINED_STATIC_PARAMETER_CODE)
+            """; code = JETLSCore.BINDING_STATIC_PARAM_UNCONSTRAINED_CODE)
             @test isempty(diagnostics)
         end
         # lowering generates multiple methods here; the report is deduplicated
         let diagnostics = get_lowering_diagnostics("""
             f(::T; kw=1) where {T,S} = S
-            """; code = JETLSCore.LOWERING_UNCONSTRAINED_STATIC_PARAMETER_CODE)
+            """; code = JETLSCore.BINDING_STATIC_PARAM_UNCONSTRAINED_CODE)
             @test length(diagnostics) == 1
             @test only(diagnostics).message == expected_message("S")
         end
         let diagnostics = get_lowering_diagnostics("""
             f(x::T, y=1) where {T,S} = S
-            """; code = JETLSCore.LOWERING_UNCONSTRAINED_STATIC_PARAMETER_CODE)
+            """; code = JETLSCore.BINDING_STATIC_PARAM_UNCONSTRAINED_CODE)
             @test length(diagnostics) == 1
             @test only(diagnostics).message == expected_message("S")
         end
         let diagnostics = get_lowering_diagnostics("""
             f(::T) where {T,_} = T
-            """; code = JETLSCore.LOWERING_UNCONSTRAINED_STATIC_PARAMETER_CODE)
+            """; code = JETLSCore.BINDING_STATIC_PARAM_UNCONSTRAINED_CODE)
             @test isempty(diagnostics)
         end
         # the inner `where`'s `T` is a different type variable from the outer one
@@ -932,7 +932,7 @@ end
             function f(x::(Vector{T} where T)) where T
                 T
             end
-            """; code = JETLSCore.LOWERING_UNCONSTRAINED_STATIC_PARAMETER_CODE)
+            """; code = JETLSCore.BINDING_STATIC_PARAM_UNCONSTRAINED_CODE)
             @test length(diagnostics) == 1
             @test only(diagnostics).message == expected_message("T")
         end
@@ -989,7 +989,7 @@ end
                 func(xxx) = `echo \$xxx \$│yyy│`
                 """)
             diagnostic = only(get_lowering_diagnostics(text))
-            @test diagnostic.code == JETLSCore.LOWERING_UNDEF_GLOBAL_VAR_CODE
+            @test diagnostic.code == JETLSCore.BINDING_UNDEF_GLOBAL_CODE
             @test diagnostic.range == Range(; start=positions[1], var"end"=positions[2])
         end
     end
@@ -1008,14 +1008,14 @@ end
             @testset "case: \$(i)" for (i, x) in ((1, 2), (3, 4))
                 @test x > 0
             end
-            """; context_module=Test, code=JETLSCore.LOWERING_UNUSED_LOCAL_CODE)
+            """; context_module=Test, code=JETLSCore.BINDING_UNUSED_LOCAL_CODE)
             @test isempty(diagnostics)
         end
         let diagnostics = get_lowering_diagnostics("""
             @testset "case" for (i, x) in ((1, 2), (3, 4))
                 @test x > 0
             end
-            """; context_module=Test, code=JETLSCore.LOWERING_UNUSED_LOCAL_CODE)
+            """; context_module=Test, code=JETLSCore.BINDING_UNUSED_LOCAL_CODE)
             @test length(diagnostics) == 1
             @test only(diagnostics).message == "Unused local binding `i`"
         end
@@ -1243,7 +1243,7 @@ end
             @generated function foo(x)
                 return :( :(\$x) )
             end
-            """; code = JETLSCore.LOWERING_UNUSED_ARGUMENT_CODE)
+            """; code = JETLSCore.BINDING_UNUSED_ARGUMENT_CODE)
             @test isempty(diagnostics)
         end
     end
@@ -1389,7 +1389,7 @@ end
                 sin(x::Undefined)
             \"\"\"
             sin(x::Undefined)
-            """; code = JETLSCore.LOWERING_UNDEF_GLOBAL_VAR_CODE)
+            """; code = JETLSCore.BINDING_UNDEF_GLOBAL_CODE)
         @test length(diagnostics) == 1
         @test occursin("Undefined", only(diagnostics).message)
     end
@@ -1824,7 +1824,7 @@ end
                 d.severity == LSP.DiagnosticSeverity.Error
         end == 1
         undef_msgs = String[d.message for d in diagnostics
-                            if d.code == JETLSCore.LOWERING_UNDEF_GLOBAL_VAR_CODE]
+                            if d.code == JETLSCore.BINDING_UNDEF_GLOBAL_CODE]
         @test length(undef_msgs) == 2
         @test any(m -> occursin("undef_a", m), undef_msgs)
         @test any(m -> occursin("undef_b", m), undef_msgs)
@@ -1855,7 +1855,7 @@ end
             diagnostics = get_lowering_diagnostics(code; context_module = @__MODULE__)
             @test any(d -> d.code == JETLSCore.LOWERING_ERROR_CODE, diagnostics)
             @test any(diagnostics) do d
-                d.code == JETLSCore.LOWERING_UNDEF_GLOBAL_VAR_CODE && occursin("undef_a", d.message)
+                d.code == JETLSCore.BINDING_UNDEF_GLOBAL_CODE && occursin("undef_a", d.message)
             end
         end
     end
@@ -1874,7 +1874,7 @@ end
                 d.range.var"end" == Position(; line = 1, character = 13)
         end == 1
         @test any(diagnostics) do d
-            d.code == JETLSCore.LOWERING_UNDEF_GLOBAL_VAR_CODE && occursin("undef_a", d.message)
+            d.code == JETLSCore.BINDING_UNDEF_GLOBAL_CODE && occursin("undef_a", d.message)
         end
     end
 
@@ -1939,7 +1939,7 @@ end
         @test length(diagnostics) == 1
         diagnostic = only(diagnostics)
         @test diagnostic.source == JETLSCore.DIAGNOSTIC_SOURCE_LIVE
-        @test diagnostic.code == JETLSCore.LOWERING_UNDEF_GLOBAL_VAR_CODE
+        @test diagnostic.code == JETLSCore.BINDING_UNDEF_GLOBAL_CODE
         @test diagnostic.message == "`$(@__MODULE__).undeffunc` is not defined"
         @test diagnostic.range.start.line == 1
         @test diagnostic.range.start.character == 4
@@ -1966,7 +1966,7 @@ end
     let diagnostics = get_lowering_diagnostics("f() = undef_imported";
             context_module=TestLoweringUndefImportedGlobal)
         diagnostic = only(diagnostics)
-        @test diagnostic.code == JETLSCore.LOWERING_UNDEF_GLOBAL_VAR_CODE
+        @test diagnostic.code == JETLSCore.BINDING_UNDEF_GLOBAL_CODE
         @test diagnostic.message == "`Base.undef_imported` is not defined"
     end
 
@@ -1983,7 +1983,7 @@ end
         macro implicit_macro_args(ex)
             return Expr(:block, __source__, __module__, esc(ex))
         end
-        """; context_module=@__MODULE__, code=JETLSCore.LOWERING_UNDEF_GLOBAL_VAR_CODE))
+        """; context_module=@__MODULE__, code=JETLSCore.BINDING_UNDEF_GLOBAL_CODE))
 
     # Globals defined by another top-level statement count as defined.
     @test isempty(get_lowering_diagnostics("""
@@ -2009,7 +2009,7 @@ end
         TestLoweringUndefGlobalBinding.qualified_def() = nothing
         """; context_module=TestLoweringUndefGlobalBinding)
         diagnostic = only(diagnostics)
-        @test diagnostic.code == JETLSCore.LOWERING_UNDEF_GLOBAL_VAR_CODE
+        @test diagnostic.code == JETLSCore.BINDING_UNDEF_GLOBAL_CODE
         @test diagnostic.message ==
             "`$(TestLoweringUndefGlobalBinding).qualified_def` is not defined"
         @test diagnostic.range.start.line == 0
@@ -2024,7 +2024,7 @@ end
         """; context_module=@__MODULE__)
         @test length(diagnostics) == 1
         diagnostic = only(diagnostics)
-        @test diagnostic.code == JETLSCore.LOWERING_UNDEF_GLOBAL_VAR_CODE
+        @test diagnostic.code == JETLSCore.BINDING_UNDEF_GLOBAL_CODE
         @test diagnostic.message == "`$(@__MODULE__).undef_doc_interp` is not defined"
         @test diagnostic.range.start.line == 1
         @test diagnostic.range.start.character == 2
@@ -2037,7 +2037,7 @@ end
             context_module=@__MODULE__)
         @test length(diagnostics) == 1
         diagnostic = only(diagnostics)
-        @test diagnostic.code == JETLSCore.LOWERING_UNDEF_GLOBAL_VAR_CODE
+        @test diagnostic.code == JETLSCore.BINDING_UNDEF_GLOBAL_CODE
         @test diagnostic.message == "`$(@__MODULE__).undef_lazy_interp` is not defined"
         @test diagnostic.range.start.line == 0
         @test diagnostic.range.start.character == length("lazy\"interpolated: \$(")
@@ -2053,7 +2053,7 @@ end
             @test_throws UndefVarError undef_in_test_throws
             @test_throws UndefTestThrowsError sin(1)
         end
-        """; context_module=@__MODULE__, code=JETLSCore.LOWERING_UNDEF_GLOBAL_VAR_CODE)
+        """; context_module=@__MODULE__, code=JETLSCore.BINDING_UNDEF_GLOBAL_CODE)
         diagnostic = only(diagnostics)
         @test diagnostic.message == "`$(@__MODULE__).UndefTestThrowsError` is not defined"
     end
@@ -2069,7 +2069,7 @@ end
         diagnostics = get_lowering_diagnostics(code; context_module=@__MODULE__)
         @test length(diagnostics) == 1
         diagnostic = only(diagnostics)
-        @test diagnostic.code == JETLSCore.LOWERING_UNDEF_GLOBAL_VAR_CODE
+        @test diagnostic.code == JETLSCore.BINDING_UNDEF_GLOBAL_CODE
         @test diagnostic.message ==
             "`$(@__MODULE__).undef_lazy_triple_interp` is not defined"
         @test diagnostic.range.start.line == 3
@@ -2106,7 +2106,7 @@ end
 
                 params = scan_live_diagnostics!(server, readmsg)[uri]
                 undef_global_diags = filter(params.diagnostics) do d
-                    d.code == JETLSCore.LOWERING_UNDEF_GLOBAL_VAR_CODE
+                    d.code == JETLSCore.BINDING_UNDEF_GLOBAL_CODE
                 end
                 @test length(undef_global_diags) == 1
                 diagnostic = only(undef_global_diags)
@@ -2136,7 +2136,7 @@ end
                 end
                 undef_global_diagnostics() =
                     filter(scan_live_diagnostics!(server, readmsg)[uri].diagnostics) do d
-                        d.code == JETLSCore.LOWERING_UNDEF_GLOBAL_VAR_CODE
+                        d.code == JETLSCore.BINDING_UNDEF_GLOBAL_CODE
                     end
                 diagnostic = only(undef_global_diagnostics())
                 @test diagnostic.message == "`ImportedGlobalScript.Sub.later_func` is not defined"
@@ -2173,7 +2173,7 @@ end
             """; context_module=TestLoweringUndefGlobalMacroFirst)
         @test length(diagnostics) == 1
         diagnostic = only(diagnostics)
-        @test diagnostic.code == JETLSCore.LOWERING_UNDEF_GLOBAL_VAR_CODE
+        @test diagnostic.code == JETLSCore.BINDING_UNDEF_GLOBAL_CODE
         @test diagnostic.message == "`$(TestLoweringUndefGlobalMacroFirst).undeffunc` is not defined"
         @test diagnostic.range.start.line == 2
         @test diagnostic.range.start.character == 4
@@ -2189,7 +2189,7 @@ end
             end
             """; context_module=TestLoweringUndefGlobalMacroFirst)
         @test length(diagnostics) == 2
-        @test all(d -> d.code == JETLSCore.LOWERING_UNDEF_GLOBAL_VAR_CODE, diagnostics)
+        @test all(d -> d.code == JETLSCore.BINDING_UNDEF_GLOBAL_CODE, diagnostics)
         @test [d.range.start.line for d in diagnostics] == [1, 2]
     end
 end
@@ -2218,7 +2218,7 @@ end
             public sin, sub_exported, │undef_public│
             """)
         diagnostics = get_lowering_diagnostics(text;
-            context_module=TestUndefExport, code=JETLSCore.LOWERING_UNDEF_EXPORT_CODE)
+            context_module=TestUndefExport, code=JETLSCore.BINDING_UNDEF_EXPORT_CODE)
         @test length(diagnostics) == 3
         @test all(diagnostics) do diagnostic
             diagnostic.source == JETLSCore.DIAGNOSTIC_SOURCE_LIVE &&
@@ -2239,7 +2239,7 @@ end
         macro later_macro() end
         struct LaterType end
         const later_const = 1
-        """; context_module=TestUndefExport, code=JETLSCore.LOWERING_UNDEF_EXPORT_CODE))
+        """; context_module=TestUndefExport, code=JETLSCore.BINDING_UNDEF_EXPORT_CODE))
 
     # Nested statements are reported only when full analysis has run them
     let diagnostics = get_lowering_diagnostics("""
@@ -2258,7 +2258,7 @@ end
             quote
                 export undef_in_quote
             end
-            """; context_module=TestUndefExport, code=JETLSCore.LOWERING_UNDEF_EXPORT_CODE)
+            """; context_module=TestUndefExport, code=JETLSCore.BINDING_UNDEF_EXPORT_CODE)
         @test length(diagnostics) == 2
         @test diagnostics[1].message == "`$(TestUndefExport).undef_in_block` is exported but not defined"
         @test diagnostics[2].message == "`$(TestUndefExport).undef_in_active_branch` is exported but not defined"
@@ -2266,7 +2266,7 @@ end
 
     # Reported only once full analysis establishes the module context
     @test isempty(get_lowering_diagnostics("export undef_func";
-        context_module=nothing, code=JETLSCore.LOWERING_UNDEF_EXPORT_CODE))
+        context_module=nothing, code=JETLSCore.BINDING_UNDEF_EXPORT_CODE))
 
     @testset "nested statements run by full analysis" begin
         script = """
@@ -2289,7 +2289,7 @@ end
 
                 params = scan_live_diagnostics!(server, readmsg)[uri]
                 diagnostics = filter(params.diagnostics) do d
-                    d.code == JETLSCore.LOWERING_UNDEF_EXPORT_CODE
+                    d.code == JETLSCore.BINDING_UNDEF_EXPORT_CODE
                 end
                 @test length(diagnostics) == 2
                 @test [d.range.start.line for d in diagnostics] == [1, 3]
@@ -2327,7 +2327,7 @@ end
             import Base: Docs.Binding, Docs.│undef_docs│
             """)
         diagnostics = get_lowering_diagnostics(text;
-            context_module=TestUndefImport, code=JETLSCore.LOWERING_UNDEF_IMPORT_CODE)
+            context_module=TestUndefImport, code=JETLSCore.BINDING_UNDEF_IMPORT_CODE)
         @test length(diagnostics) == 6
         @test all(diagnostics) do diagnostic
             diagnostic.source == JETLSCore.DIAGNOSTIC_SOURCE_LIVE &&
@@ -2366,7 +2366,7 @@ end
                 using .Src: undef_in_quote
             end
             @eval using .Src: undef_in_eval
-            """; context_module=TestUndefImport, code=JETLSCore.LOWERING_UNDEF_IMPORT_CODE)
+            """; context_module=TestUndefImport, code=JETLSCore.BINDING_UNDEF_IMPORT_CODE)
         @test length(diagnostics) == 3
         @test diagnostics[1].message == "`$(TestUndefImport.Src).undef_in_block` is imported but not defined"
         @test diagnostics[2].message == "`$(TestUndefImport.Src).undef_in_active_branch` is imported but not defined"
@@ -2379,7 +2379,7 @@ end
 
     # Reported only once full analysis establishes the module context
     @test isempty(get_lowering_diagnostics("using Base: undef_base";
-        context_module=nothing, code=JETLSCore.LOWERING_UNDEF_IMPORT_CODE))
+        context_module=nothing, code=JETLSCore.BINDING_UNDEF_IMPORT_CODE))
 
     @testset "statements run by full analysis" begin
         script = """
@@ -2410,7 +2410,7 @@ end
                 end
                 undef_import_diagnostics() =
                     filter(scan_live_diagnostics!(server, readmsg)[uri].diagnostics) do d
-                        d.code == JETLSCore.LOWERING_UNDEF_IMPORT_CODE
+                        d.code == JETLSCore.BINDING_UNDEF_IMPORT_CODE
                     end
                 diagnostics = undef_import_diagnostics()
                 @test [d.range.start.line for d in diagnostics] == [4, 6, 8, 13]
@@ -2556,7 +2556,7 @@ end
 
 get_deprecated_binding_diagnostics(text::AbstractString, context_module::Module) =
     get_lowering_diagnostics(text;
-        code = JETLSCore.LOWERING_DEPRECATED_BINDING_CODE, context_module)
+        code = JETLSCore.DEPRECATION_BINDING_CODE, context_module)
 
 # Resolving a deprecated macro binding warns with `--depwarn=yes`, both when the macro is
 # expanded and when JETLS looks up the macro object, which it does in quoted code as well
@@ -2731,13 +2731,13 @@ get_deprecated_macro_diagnostics(text::AbstractString, context_module::Module) =
     end
 
     @testset "before full-analysis" begin
-        @test isempty(get_lowering_diagnostics("f() = old_value"; code = JETLSCore.LOWERING_DEPRECATED_BINDING_CODE, context_module = nothing))
+        @test isempty(get_lowering_diagnostics("f() = old_value"; code = JETLSCore.DEPRECATION_BINDING_CODE, context_module = nothing))
     end
 end
 
 get_deprecated_function_diagnostics(text::AbstractString, context_module::Module) =
     get_lowering_diagnostics(text;
-        code = JETLSCore.LOWERING_DEPRECATED_FUNCTION_CODE, context_module)
+        code = JETLSCore.DEPRECATION_METHOD_CODE, context_module)
 
 @testset HierarchicalTestSet "deprecated function detection" begin
     @testset "function whose methods are all deprecated" begin
@@ -2818,13 +2818,13 @@ end
             """)
             @test length(diagnostics) == 2
             undef_diag = diagnostics[findfirst(
-                d -> d.code == JETLSCore.LOWERING_UNDEF_LOCAL_VAR_CODE,
+                d -> d.code == JETLSCore.BINDING_UNDEF_LOCAL_CODE,
                 diagnostics)]
             @test undef_diag.severity == DiagnosticSeverity.Warning
             @test undef_diag.message == "Variable `y` is used before it is defined"
             @test undef_diag.range.start.line == 1
             dead_store_diag = diagnostics[findfirst(
-                d -> d.code == JETLSCore.LOWERING_UNUSED_ASSIGNMENT_CODE,
+                d -> d.code == JETLSCore.BINDING_UNUSED_ASSIGNMENT_CODE,
                 diagnostics)]
             @test dead_store_diag.severity == DiagnosticSeverity.Information
             @test dead_store_diag.message ==
@@ -2859,7 +2859,7 @@ end
             """)
             @test length(diagnostics) == 1
             diagnostic = only(diagnostics)
-            @test diagnostic.code == JETLSCore.LOWERING_UNDEF_LOCAL_VAR_CODE
+            @test diagnostic.code == JETLSCore.BINDING_UNDEF_LOCAL_CODE
             @test diagnostic.severity == DiagnosticSeverity.Information
             @test diagnostic.message == "Variable `y` may be used before it is defined"
         end
@@ -2877,7 +2877,7 @@ end
             """)
             @test length(diagnostics) == 1
             diagnostic = only(diagnostics)
-            @test diagnostic.code == JETLSCore.LOWERING_UNDEF_LOCAL_VAR_CODE
+            @test diagnostic.code == JETLSCore.BINDING_UNDEF_LOCAL_CODE
             @test diagnostic.severity == DiagnosticSeverity.Information
         end
     end
@@ -2964,7 +2964,7 @@ end
                 return x
             end
             """)
-            undef_diags = filter(d -> d.code == JETLSCore.LOWERING_UNDEF_LOCAL_VAR_CODE, diagnostics)
+            undef_diags = filter(d -> d.code == JETLSCore.BINDING_UNDEF_LOCAL_CODE, diagnostics)
             @test length(undef_diags) == 1
             diagnostic = only(undef_diags)
             @test diagnostic.severity == DiagnosticSeverity.Information
@@ -3005,7 +3005,7 @@ end
             """)
             @test length(diagnostics) == 1
             diagnostic = only(diagnostics)
-            @test diagnostic.code == JETLSCore.LOWERING_UNDEF_LOCAL_VAR_CODE
+            @test diagnostic.code == JETLSCore.BINDING_UNDEF_LOCAL_CODE
             @test diagnostic.severity == DiagnosticSeverity.Information
             @test diagnostic.range.start.line == 6  # println(z) in the second if block
         end
@@ -3022,7 +3022,7 @@ end
             end
             """)
             undef_diags = filter(
-                d -> d.code == JETLSCore.LOWERING_UNDEF_LOCAL_VAR_CODE, diagnostics)
+                d -> d.code == JETLSCore.BINDING_UNDEF_LOCAL_CODE, diagnostics)
             @test length(undef_diags) == 2
             @test undef_diags[1].range.start.line == 4
             @test undef_diags[2].range.start.line == 5
@@ -3077,7 +3077,7 @@ end
             end
             """)
             diagnostic = only(diagnostics)
-            @test diagnostic.code == JETLSCore.LOWERING_UNDEF_LOCAL_VAR_CODE
+            @test diagnostic.code == JETLSCore.BINDING_UNDEF_LOCAL_CODE
             @test diagnostic.severity == DiagnosticSeverity.Information
             ri = only(something(diagnostic.relatedInformation))
             @test ri.location.range.start.line == 6
@@ -3096,7 +3096,7 @@ end
             end
             """)
             diagnostic = only(diagnostics)
-            @test diagnostic.code == JETLSCore.LOWERING_UNDEF_LOCAL_VAR_CODE
+            @test diagnostic.code == JETLSCore.BINDING_UNDEF_LOCAL_CODE
             @test diagnostic.message == "Variable `v` may be used before it is defined"
             @test diagnostic.range.start.line == 4
         end
@@ -3118,7 +3118,7 @@ end
             """)
             @test length(diagnostics) == 1
             diagnostic = only(diagnostics)
-            @test diagnostic.code == JETLSCore.LOWERING_UNUSED_ASSIGNMENT_CODE
+            @test diagnostic.code == JETLSCore.BINDING_UNUSED_ASSIGNMENT_CODE
             @test diagnostic.severity == DiagnosticSeverity.Information
             @test diagnostic.message ==
                 "Value assigned to `z` is returned implicitly; consider `return z` to return the binding explicitly"
@@ -3136,7 +3136,7 @@ end
             """)
             @test length(diagnostics) == 1
             diagnostic = only(diagnostics)
-            @test diagnostic.code == JETLSCore.LOWERING_UNUSED_ASSIGNMENT_CODE
+            @test diagnostic.code == JETLSCore.BINDING_UNUSED_ASSIGNMENT_CODE
             @test diagnostic.message == "Value assigned to `z` is never used"
             @test diagnostic.range.start.line == 1
             data = diagnostic.data
@@ -3170,7 +3170,7 @@ end
                 end
                 return nothing
             end
-            """; code = JETLSCore.LOWERING_UNUSED_ASSIGNMENT_CODE))
+            """; code = JETLSCore.BINDING_UNUSED_ASSIGNMENT_CODE))
     end
 
     @testset "multiple dead stores" begin
@@ -3213,7 +3213,7 @@ end
                 end
                 str *= ")"
             end
-            """; code=JETLSCore.LOWERING_UNUSED_ASSIGNMENT_CODE)
+            """; code=JETLSCore.BINDING_UNUSED_ASSIGNMENT_CODE)
             @test length(diagnostics) == 1
             diagnostic = only(diagnostics)
             @test diagnostic.message ==
@@ -3231,7 +3231,7 @@ end
                 println(x)
                 x = 2n
             end
-            """; code=JETLSCore.LOWERING_UNUSED_ASSIGNMENT_CODE)
+            """; code=JETLSCore.BINDING_UNUSED_ASSIGNMENT_CODE)
             @test length(diagnostics) == 1
             diagnostic = only(diagnostics)
             @test diagnostic.message == "Value assigned to `x` is never used"
@@ -3281,7 +3281,7 @@ end
             """)
             # x is captured by a closure, so dead store analysis skips it.
             # The only diagnostic should be the captured-boxed-variable one.
-            @test all(d -> d.code != JETLSCore.LOWERING_UNUSED_ASSIGNMENT_CODE, diagnostics)
+            @test all(d -> d.code != JETLSCore.BINDING_UNUSED_ASSIGNMENT_CODE, diagnostics)
         end
     end
 
@@ -3295,7 +3295,7 @@ end
             end
             """)
             @test length(diagnostics) == 1
-            @test only(diagnostics).code == JETLSCore.LOWERING_UNREACHABLE_CODE
+            @test only(diagnostics).code == JETLSCore.CONTROL_UNREACHABLE_CODE
         end
     end
 
@@ -3321,7 +3321,7 @@ end
         @test length(diagnostics) == 1
         diagnostic = only(diagnostics)
         @test diagnostic.message == "`x` is captured and boxed"
-        @test diagnostic.code == JETLSCore.LOWERING_CAPTURED_BOXED_VARIABLE_CODE
+        @test diagnostic.code == JETLSCore.BINDING_CAPTURED_BOX_CODE
         @test diagnostic.severity == DiagnosticSeverity.Information
         @test diagnostic.range.start.line == 1
         @test diagnostic.range.var"end".line == 1
@@ -3345,7 +3345,7 @@ end
         end
         """)
         @test length(diagnostics) == 2
-        @test all(d -> d.code == JETLSCore.LOWERING_CAPTURED_BOXED_VARIABLE_CODE, diagnostics)
+        @test all(d -> d.code == JETLSCore.BINDING_CAPTURED_BOX_CODE, diagnostics)
         names = Set(match(r"`(\w+)`", d.message).captures[1] for d in diagnostics)
         @test names == Set(["a", "b"])
     end
@@ -3467,7 +3467,7 @@ end
             x = 1
             return f
         end
-        """; code = JETLSCore.LOWERING_CAPTURED_BOXED_VARIABLE_CODE)
+        """; code = JETLSCore.BINDING_CAPTURED_BOX_CODE)
         diagnostic = only(diagnostics)
         @test diagnostic.message == "`x` is captured and boxed"
         @test diagnostic.range.start.line == 2
@@ -3556,7 +3556,7 @@ end
             walk(5)
         end
         """; context_module=Test)
-        ds = filter(d -> d.code == JETLSCore.LOWERING_CAPTURED_BOXED_VARIABLE_CODE, diagnostics)
+        ds = filter(d -> d.code == JETLSCore.BINDING_CAPTURED_BOX_CODE, diagnostics)
         @test length(ds) == 1
         d = only(ds)
         @test d.message == "`walk` is captured and boxed"
@@ -3574,13 +3574,13 @@ end
 
 is_unsorted_import_names_diagnostic(diagnostic) =
     diagnostic.message == "Names are not sorted alphabetically" &&
-    diagnostic.code == JETLSCore.LOWERING_UNSORTED_IMPORT_NAMES_CODE &&
+    diagnostic.code == JETLSCore.IMPORT_UNSORTED_NAMES_CODE &&
     diagnostic.severity == JETLSCore.DiagnosticSeverity.Hint &&
     diagnostic.data isa UnsortedImportData
 
 function get_unsorted_import_diagnostics(text::AbstractString)
     return get_lowering_diagnostics(text;
-        code = JETLSCore.LOWERING_UNSORTED_IMPORT_NAMES_CODE)
+        code = JETLSCore.IMPORT_UNSORTED_NAMES_CODE)
 end
 
 @testset "unsorted import names" begin
@@ -3663,7 +3663,7 @@ end
 
 function get_unused_import_diagnostics(text::AbstractString)
     return get_lowering_diagnostics(text;
-        code = JETLSCore.LOWERING_UNUSED_IMPORT_CODE)
+        code = JETLSCore.IMPORT_UNUSED_CODE)
 end
 
 @testset HierarchicalTestSet "unused imports detection" begin
@@ -3932,7 +3932,7 @@ end
 
                 params = scan_live_diagnostics!(server, readmsg)[uri]
                 unused_import_diags = filter(params.diagnostics) do d
-                    d.code == JETLSCore.LOWERING_UNUSED_IMPORT_CODE
+                    d.code == JETLSCore.IMPORT_UNUSED_CODE
                 end
                 @test length(unused_import_diags) == 1
                 diagnostic = only(unused_import_diags)
@@ -3997,7 +3997,7 @@ end
 
                 params = scan_live_diagnostics!(server, readmsg)[uri]
                 unused_import_diags = filter(params.diagnostics) do d
-                    d.code == JETLSCore.LOWERING_UNUSED_IMPORT_CODE
+                    d.code == JETLSCore.IMPORT_UNUSED_CODE
                 end
                 @test length(unused_import_diags) == 2
                 @test Set((d.range.start.line, d.message) for d in unused_import_diags) ==
@@ -4019,7 +4019,7 @@ end
             x = 2
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test length(unreachable) == 1
         @test only(unreachable).message == "Unreachable code"
         @test only(unreachable).range.start.line == 2
@@ -4033,7 +4033,7 @@ end
             y = 3
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test length(unreachable) == 1
         @test only(unreachable).range.start.line == 2
         @test only(unreachable).range.var"end".line == 3
@@ -4046,7 +4046,7 @@ end
             x = 2
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test length(unreachable) == 1
         @test only(unreachable).range.start.line == 2
     end
@@ -4058,7 +4058,7 @@ end
             x = 2
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test length(unreachable) == 1
         @test only(unreachable).range.start.line == 2
     end
@@ -4070,7 +4070,7 @@ end
             return x
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test length(unreachable) == 1
         @test only(unreachable).range.start.line == 2
     end
@@ -4082,7 +4082,7 @@ end
             println(y)
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test length(unreachable) == 1
         @test only(unreachable).range.start.line == 2
     end
@@ -4098,7 +4098,7 @@ end
             end
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test length(unreachable) == 1
         @test only(unreachable).range.start.line == 5
     end
@@ -4110,7 +4110,7 @@ end
             x = 2
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test length(unreachable) == 1
         @test only(unreachable).range.start.line == 2
     end
@@ -4122,7 +4122,7 @@ end
             return x
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test isempty(unreachable)
     end
 
@@ -4135,7 +4135,7 @@ end
             return 0
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test isempty(unreachable)
     end
 
@@ -4145,7 +4145,7 @@ end
             return 1
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test isempty(unreachable)
     end
 
@@ -4162,7 +4162,7 @@ end
             println("fallback")
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test length(unreachable) == 1
         @test only(unreachable).range.start.line == 8
     end
@@ -4178,7 +4178,7 @@ end
             println("unreachable")
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test length(unreachable) == 1
         @test only(unreachable).range.start.line == 6
     end
@@ -4194,7 +4194,7 @@ end
             println("unreachable")
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test length(unreachable) == 1
         @test only(unreachable).range.start.line == 6
     end
@@ -4210,7 +4210,7 @@ end
             println("reachable")
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test isempty(unreachable)
     end
 
@@ -4227,7 +4227,7 @@ end
             println("unreachable")
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test length(unreachable) == 1
         @test only(unreachable).range.start.line == 8
     end
@@ -4245,7 +4245,7 @@ end
             println("reachable")
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test isempty(unreachable)
     end
 
@@ -4260,7 +4260,7 @@ end
             println("unreachable")
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test length(unreachable) == 1
     end
 
@@ -4275,7 +4275,7 @@ end
             println("reachable")
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test isempty(unreachable)
     end
 
@@ -4292,7 +4292,7 @@ end
             println("unreachable")
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test length(unreachable) == 1
         @test unreachable[1].range.start.line == 8
     end
@@ -4313,7 +4313,7 @@ end
             end
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test length(unreachable) == 1
         r = unreachable[1].range
         @test r.start.line == 6 && r.start.character == 8
@@ -4334,7 +4334,7 @@ end
             end
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test isempty(unreachable)
     end
 
@@ -4351,7 +4351,7 @@ end
             end
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test length(unreachable) == 1
         @test unreachable[1].range.start.line == 2
     end
@@ -4367,7 +4367,7 @@ end
             println("unreachable")
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test length(unreachable) == 1
     end
 
@@ -4382,7 +4382,7 @@ end
             println("reachable")
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test isempty(unreachable)
     end
 
@@ -4395,7 +4395,7 @@ end
             end
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test length(unreachable) == 1
     end
 
@@ -4408,7 +4408,7 @@ end
             end
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test length(unreachable) == 1
     end
 
@@ -4425,7 +4425,7 @@ end
             end
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test length(unreachable) == 1
     end
 
@@ -4442,7 +4442,7 @@ end
             end
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test isempty(unreachable)
     end
 
@@ -4455,7 +4455,7 @@ end
             end
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test length(unreachable) == 1
     end
 
@@ -4468,7 +4468,7 @@ end
             println("unreachable")
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test length(unreachable) == 1
         @test unreachable[1].range.start.line == 4
     end
@@ -4484,7 +4484,7 @@ end
             end
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test length(unreachable) == 1
     end
 
@@ -4497,7 +4497,7 @@ end
             end
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test length(unreachable) == 1
     end
 
@@ -4515,7 +4515,7 @@ end
             println("after")
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test length(unreachable) == 1
         d = only(unreachable)
         # The diagnostic's range must end at line 3 (`println("unreachable")`),
@@ -4538,7 +4538,7 @@ end
             end
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         # Without the filter this would be 2 (println + the iterate-step whose provenance
         # is `i = 1:10`).
         @test length(unreachable) == 1
@@ -4557,7 +4557,7 @@ end
             println("Fallback")
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test isempty(unreachable)
     end
 
@@ -4572,7 +4572,7 @@ end
             println("Hit")
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test isempty(unreachable)
     end
 
@@ -4590,7 +4590,7 @@ end
             return @something parse_thing(env) return nothing
         end
         """)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test isempty(unreachable)
     end
 
@@ -4616,7 +4616,7 @@ end
                 @test true
             end
             """; context_module=Test)
-        unreachable = filter(d -> d.code == JETLSCore.LOWERING_UNREACHABLE_CODE, diagnostics)
+        unreachable = filter(d -> d.code == JETLSCore.CONTROL_UNREACHABLE_CODE, diagnostics)
         @test isempty(unreachable) == reachable
     end
 end
@@ -4632,7 +4632,7 @@ macro m_static_branches()
 end
 
 @testset HierarchicalTestSet "inactive code detection" begin
-    # A dropped `@static` branch surfaces as `lowering/inactive-code` at Hint
+    # A dropped `@static` branch surfaces as `control/inactive` at Hint
     # severity with the `Unnecessary` tag so editors gray out the region.
     diagnostics = get_lowering_diagnostics("""
     function f()
@@ -4642,7 +4642,7 @@ end
             active_call()
         end
     end
-    """; code = JETLSCore.LOWERING_INACTIVE_CODE)
+    """; code = JETLSCore.CONTROL_INACTIVE_CODE)
     d = only(diagnostics)
     @test d.severity == DiagnosticSeverity.Hint
     @test d.tags == [DiagnosticTag.Unnecessary]
@@ -4661,7 +4661,7 @@ end
             end
             """)
         @test isempty(get_lowering_diagnostics(src;
-            context_module = @__MODULE__, code = JETLSCore.LOWERING_INACTIVE_CODE))
+            context_module = @__MODULE__, code = JETLSCore.CONTROL_INACTIVE_CODE))
     end
 
     # Such unreported dropped branches still suppress unused reports.
@@ -4674,7 +4674,7 @@ end
             end
         end
         """; context_module = @__MODULE__)
-        @test !any(d -> d.code == JETLSCore.LOWERING_UNUSED_ARGUMENT_CODE, diagnostics)
+        @test !any(d -> d.code == JETLSCore.BINDING_UNUSED_ARGUMENT_CODE, diagnostics)
     end
 end
 
@@ -4688,16 +4688,16 @@ end
             x = 2
         end
         """; context_module=soft_scope_module)
-        ds = filter(d -> d.code == JETLSCore.LOWERING_AMBIGUOUS_SOFT_SCOPE_CODE, diagnostics)
+        ds = filter(d -> d.code == JETLSCore.BINDING_AMBIGUOUS_SOFT_SCOPE_CODE, diagnostics)
         @test length(ds) == 1
         d = only(ds)
         @test d.severity == DiagnosticSeverity.Warning
         @test contains(d.message, "`x`")
         @test d.data isa AmbiguousSoftScopeData
         @test d.data.name == "x"
-        # lowering/unused-local should also be reported
+        # `binding/unused/local` should also be reported
         unused = filter(
-            d -> d.code == JETLSCore.LOWERING_UNUSED_LOCAL_CODE && contains(d.message, "`x`"),
+            d -> d.code == JETLSCore.BINDING_UNUSED_LOCAL_CODE && contains(d.message, "`x`"),
             diagnostics)
         @test length(unused) == 1
     end
@@ -4710,7 +4710,7 @@ end
             end
         end
         """; context_module=soft_scope_module)
-        ds = filter(d -> d.code == JETLSCore.LOWERING_AMBIGUOUS_SOFT_SCOPE_CODE, diagnostics)
+        ds = filter(d -> d.code == JETLSCore.BINDING_AMBIGUOUS_SOFT_SCOPE_CODE, diagnostics)
         @test isempty(ds)
     end
 
@@ -4720,7 +4720,7 @@ end
             y = 2
         end
         """; context_module=soft_scope_module)
-        ds = filter(d -> d.code == JETLSCore.LOWERING_AMBIGUOUS_SOFT_SCOPE_CODE, diagnostics)
+        ds = filter(d -> d.code == JETLSCore.BINDING_AMBIGUOUS_SOFT_SCOPE_CODE, diagnostics)
         @test isempty(ds)
     end
 
@@ -4730,7 +4730,7 @@ end
             global x = 2
         end
         """; context_module=soft_scope_module)
-        ds = filter(d -> d.code == JETLSCore.LOWERING_AMBIGUOUS_SOFT_SCOPE_CODE, diagnostics)
+        ds = filter(d -> d.code == JETLSCore.BINDING_AMBIGUOUS_SOFT_SCOPE_CODE, diagnostics)
         @test isempty(ds)
     end
 
@@ -4741,7 +4741,7 @@ end
             break
         end
         """; context_module=soft_scope_module)
-        ds = filter(d -> d.code == JETLSCore.LOWERING_AMBIGUOUS_SOFT_SCOPE_CODE, diagnostics)
+        ds = filter(d -> d.code == JETLSCore.BINDING_AMBIGUOUS_SOFT_SCOPE_CODE, diagnostics)
         @test length(ds) == 1
     end
 end
@@ -4840,7 +4840,7 @@ end
             return 1
         end
         """)
-        ds = filter(d -> d.code == JETLSCore.LOWERING_UNUSED_LABEL_CODE, diagnostics)
+        ds = filter(d -> d.code == JETLSCore.CONTROL_UNUSED_LABEL_CODE, diagnostics)
         @test length(ds) == 1
         d = only(ds)
         @test d.message == "Unused label `unused`"
@@ -4856,7 +4856,7 @@ end
             return 1
         end
         """)
-        ds = filter(d -> d.code == JETLSCore.LOWERING_UNUSED_LABEL_CODE, diagnostics)
+        ds = filter(d -> d.code == JETLSCore.CONTROL_UNUSED_LABEL_CODE, diagnostics)
         @test length(ds) == 1
         d = only(ds)
         @test d.message == "Unused label `unused`"
@@ -4875,7 +4875,7 @@ end
             return 1
         end
         """)
-        ds = filter(d -> d.code == JETLSCore.LOWERING_UNUSED_LABEL_CODE, diagnostics)
+        ds = filter(d -> d.code == JETLSCore.CONTROL_UNUSED_LABEL_CODE, diagnostics)
         @test isempty(ds)
     end
 
@@ -4886,7 +4886,7 @@ end
             @goto loop
         end
         """)
-        ds = filter(d -> d.code == JETLSCore.LOWERING_UNUSED_LABEL_CODE, diagnostics)
+        ds = filter(d -> d.code == JETLSCore.CONTROL_UNUSED_LABEL_CODE, diagnostics)
         @test isempty(ds)
     end
 
@@ -4898,7 +4898,7 @@ end
             @label spare
         end
         """)
-        ds = filter(d -> d.code == JETLSCore.LOWERING_UNUSED_LABEL_CODE, diagnostics)
+        ds = filter(d -> d.code == JETLSCore.CONTROL_UNUSED_LABEL_CODE, diagnostics)
         @test length(ds) == 1
         @test only(ds).message == "Unused label `spare`"
     end
@@ -4912,7 +4912,7 @@ end
             g()
         end
         """)
-        ds = filter(d -> d.code == JETLSCore.LOWERING_UNUSED_LABEL_CODE, diagnostics)
+        ds = filter(d -> d.code == JETLSCore.CONTROL_UNUSED_LABEL_CODE, diagnostics)
         @test length(ds) == 1
         @test only(ds).message == "Unused label `outer`"
     end
@@ -4926,7 +4926,7 @@ end
             return 1
         end
         """; context_module=Test)
-        ds = filter(d -> d.code == JETLSCore.LOWERING_UNUSED_LABEL_CODE, diagnostics)
+        ds = filter(d -> d.code == JETLSCore.CONTROL_UNUSED_LABEL_CODE, diagnostics)
         @test length(ds) == 1
         d = only(ds)
         @test d.message == "Unused label `spare`"
@@ -4965,7 +4965,7 @@ orphaned_docstring_message(reason::AbstractString) =
             diagnostics = get_orphaned_docstring_diagnostics(text)
             @test length(diagnostics) == 1
             d = only(diagnostics)
-            @test d.code == JETLSCore.LOWERING_ORPHANED_DOCSTRING_CODE
+            @test d.code == JETLSCore.DOCSTRING_ORPHANED_CODE
             @test d.severity == LSP.DiagnosticSeverity.Information
             @test d.message == orphaned_docstring_message(
                 "the documented expression must start on the next line")
@@ -5105,6 +5105,7 @@ orphaned_docstring_message(reason::AbstractString) =
     end
 
     @testset "struct fields" begin
+        # field docstrings are attached across blank lines and comments
         let diagnostics = get_orphaned_docstring_diagnostics("""
                 "Foo"
                 struct Foo
@@ -5115,14 +5116,20 @@ orphaned_docstring_message(reason::AbstractString) =
                     y::Int
                     "doc" # comment
                     z::Int
+                    "doc"
+                    # comment
+                    w::Int
+                    "doc"
+                    # comment
+
+                    v::Int
                     "trailing"
                 end
                 """)
-            @test length(diagnostics) == 2
-            @test diagnostics[1].range.start.line == 2
-            @test diagnostics[1].data isa JETLSCore.OrphanedDocstringData
-            @test diagnostics[2].range.start.line == 9
-            @test diagnostics[2].message == orphaned_docstring_message("no expression follows it")
+            d = only(diagnostics)
+            @test d.range.start.line == 16
+            @test d.message == orphaned_docstring_message("no expression follows it")
+            @test isnothing(d.data)
         end
     end
 
@@ -5134,7 +5141,8 @@ orphaned_docstring_message(reason::AbstractString) =
                     y::Int
                     │"doc of z"│ # comment
                     const z::Int
-                    "orphaned"
+                    │"doc of w"│
+                    # comment
 
                     w::Int
                     "doc of the constructor"
@@ -5142,20 +5150,38 @@ orphaned_docstring_message(reason::AbstractString) =
                 end
                 """)
             diagnostics = get_orphaned_docstring_diagnostics(text)
-            @test length(diagnostics) == 2
-            d = diagnostics[findfirst(d -> d.range.start == positions[1], diagnostics)]
-            @test d.code == JETLSCore.LOWERING_ORPHANED_DOCSTRING_CODE
+            d = only(diagnostics)
+            @test d.code == JETLSCore.DOCSTRING_ORPHANED_CODE
             @test d.severity == LSP.DiagnosticSeverity.Information
             @test d.message == "Field docstrings of `Foo` are discarded because `Foo` has no docstring"
-            @test d.range.var"end" == positions[2]
+            @test d.range == LSP.Range(; start = positions[1], var"end" = positions[2])
             @test isnothing(d.data)
             related = d.relatedInformation
-            @test length(related) == 2
+            @test length(related) == 3
             @test related[1].location.uri == ORPHANED_DOCSTRING_TEST_URI
             @test related[1].location.range == LSP.Range(; start = positions[3], var"end" = positions[4])
             @test related[1].message == "Discarded docstring of field `x`"
             @test related[2].location.range == LSP.Range(; start = positions[5], var"end" = positions[6])
             @test related[2].message == "Discarded docstring of field `z`"
+            @test related[3].location.range == LSP.Range(; start = positions[7], var"end" = positions[8])
+            @test related[3].message == "Discarded docstring of field `w`"
+        end
+
+        let diagnostics = get_orphaned_docstring_diagnostics("""
+                mutable struct Foo
+                    "doc of x"
+                    @atomic x::Int
+                    "doc of y"
+                    Base.@atomic y::Int
+                    "doc of z"
+                    const @atomic z::Int
+                end
+                """)
+            d = only(diagnostics)
+            @test [r.message for r in d.relatedInformation] == [
+                "Discarded docstring of field `x`",
+                "Discarded docstring of field `y`",
+                "Discarded docstring of field `z`"]
         end
 
         # `@kwdef` keeps field docstrings only for documented structs

@@ -53,7 +53,7 @@ function _rewrite_local_closures_to_opaque(
         lambda_scope_id = JL.lambda_bindings(st3[1]).scope_id
     end
     let lambda_scope_id=lambda_scope_id
-        return BS.mapchildren(st3) do c::SyntaxTree
+        return BS.mapchildren(st3) do c
             _rewrite_local_closures_to_opaque(ctx, c, multis, lambda_scope_id)
         end
     end

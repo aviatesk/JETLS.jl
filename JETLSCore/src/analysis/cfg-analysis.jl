@@ -348,7 +348,7 @@ end
 # EST `:block` wrappers and descending through `&&` chains (all
 # operands must be true in the true branch).
 function for_each_cond_operand(@specialize(callback), cond::SyntaxTree)
-    traverse(cond) do node::SyntaxTree
+    traverse(cond) do node
         k = JS.head(node)
         if k == :&& || (k == :block && JS.numchildren(node) == 1)
             return # descend into children
@@ -403,7 +403,7 @@ end
 # `false` otherwise (lookup still uses the collected ids).
 function undef_cond_binding_ids!(result::Vector{JL.IdTag}, cond::SyntaxTree)
     all_bindings = Ref(true)
-    for_each_cond_operand(cond) do operand::SyntaxTree
+    for_each_cond_operand(cond) do operand
         if JS.head(operand) == :bindingid
             push!(result, var_id(operand))
         else
@@ -1306,7 +1306,7 @@ function collect_deferred_functions(body::SyntaxTree, candidates::Set{JL.IdTag})
     deferred = DeferredFunctions()
     for (fid, lambdas) in found.lambdas
         fid in excluded && continue
-        any(lambdas) do lambda::SyntaxTree
+        any(lambdas) do lambda
             JS.numchildren(lambda) >= 4 || return false
             nested_lb = JL.lambda_bindings(lambda[1])
             return any(is_capt && id in candidates for (id, is_capt) in nested_lb.locals_capt)
@@ -1322,7 +1322,7 @@ function collect_deferred_functions(body::SyntaxTree, candidates::Set{JL.IdTag})
         assigned = deferred.assigned[fid] = Set{JL.IdTag}()
         read = reads[fid] = Set{JL.IdTag}()
         for lambda in lambdas
-            traverse(lambda) do st::SyntaxTree
+            traverse(lambda) do st
                 k = JS.head(st)
                 if k == :(=) && JS.head(st[1]) == :bindingid
                     push!(assigned, var_id(st[1]))
@@ -1436,7 +1436,7 @@ end
 # reports.  Variables identified here are excluded from dead store analysis.
 function collect_closure_captured_vars(body::SyntaxTree, candidates::Set{JL.IdTag})
     result = Set{JL.IdTag}()
-    traverse(body) do st::SyntaxTree
+    traverse(body) do st
         JS.head(st) == :lambda || return nothing
         nested_lb = JL.lambda_bindings(st[1])
         for (id, is_capt) in nested_lb.locals_capt
@@ -1787,7 +1787,7 @@ function analyze_all_lambdas(
     undef_info = Dict{JL.BindingInfo, UndefInfo}()
     dead_store_info = Dict{JL.BindingInfo, DeadStoreInfo}()
     unreachable_statements = Set{SyntaxTree}()
-    traverse(st3) do st3′::SyntaxTree
+    traverse(st3) do st3′
         if JS.head(st3′) in (:lambda, :toplevel_lambda)
             analyze_lambda!(
                 undef_info, dead_store_info, unreachable_statements,

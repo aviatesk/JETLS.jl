@@ -185,7 +185,7 @@ end
                 @test keys(scanned) == Set((cell1_uri, cell2_uri))
                 @test scanned[cell2_uri].version === nothing
                 found_unused_y = any(scanned[cell2_uri].diagnostics) do diag
-                    diag.code == JETLSCore.LOWERING_UNUSED_ARGUMENT_CODE &&
+                    diag.code == JETLSCore.BINDING_UNUSED_ARGUMENT_CODE &&
                     occursin("y", diag.message)
                 end
                 @test found_unused_y
@@ -218,7 +218,7 @@ end
             let scanned = scan_live_diagnostics!(server, readmsg)
                 @test keys(scanned) == Set((cell1_uri, cell2_uri))
                 has_unused_y = any(scanned[cell2_uri].diagnostics) do diag
-                    diag.code == JETLSCore.LOWERING_UNUSED_ARGUMENT_CODE &&
+                    diag.code == JETLSCore.BINDING_UNUSED_ARGUMENT_CODE &&
                     occursin("y", diag.message)
                 end
                 @test !has_unused_y
@@ -260,8 +260,8 @@ end
                 writemsg(make_DidChangeNotebookDocumentNotification(notebook_uri, change; version = 5))
             end
 
-            # 8. Send DidSave: full analysis reports `undefhello`, but leaves it to
-            # `lowering/undef-global-var` in cell 3
+            # 8. Send DidSave: full analysis reports `undefhello`, but leaves it to lowering
+            # analysis in cell 3
             # read=3: PublishDiagnosticsNotification is sent for all 3 code cells (markdown ignored)
             let (; raw_res) = writereadmsg(make_DidSaveNotebookDocumentNotification(notebook_uri); read = 3)
                 @test all(msg -> msg isa PublishDiagnosticsNotification, raw_res)
@@ -277,16 +277,20 @@ end
             end
             let analysis_result = JETLSCore.get_analysis_info(server.state.analysis_manager, notebook_uri)
                 @test any(analysis_result.uri2diagnostics[notebook_uri]) do diag
-                    diag.code == JETLSCore.INFERENCE_UNDEF_GLOBAL_VAR_CODE &&
+                    diag.code == JETLSCore.BINDING_UNDEF_GLOBAL_CODE &&
                     occursin("undefhello", diag.message)
                 end
             end
             let diagnostics = scan_live_diagnostics!(server, readmsg)[cell3_uri].diagnostics
                 @test any(diagnostics) do diag
-                    diag.code == JETLSCore.LOWERING_UNDEF_GLOBAL_VAR_CODE &&
+                    diag.code == JETLSCore.BINDING_UNDEF_GLOBAL_CODE &&
+                    diag.source == JETLSCore.DIAGNOSTIC_SOURCE_LIVE &&
                     occursin("undefhello", diag.message)
                 end
-                @test !any(diag -> diag.code == JETLSCore.INFERENCE_UNDEF_GLOBAL_VAR_CODE, diagnostics)
+                @test !any(diagnostics) do diag
+                    diag.code == JETLSCore.BINDING_UNDEF_GLOBAL_CODE &&
+                    diag.source == JETLSCore.DIAGNOSTIC_SOURCE_SAVE
+                end
             end
 
             # Verify state after steps 6 and 7: 4 cells total, but only 3 code cells in concat
@@ -757,7 +761,7 @@ end
         response = dispatch_snapshot_request(server, recorder, prepared)
         @test response isa DocumentDiagnosticResponse
         diagnostic = only(response.result.items)
-        @test diagnostic.code == JETLSCore.LOWERING_UNUSED_ARGUMENT_CODE
+        @test diagnostic.code == JETLSCore.BINDING_UNUSED_ARGUMENT_CODE
         @test diagnostic.range == Range(;
             start = Position(; line = 0, character = 5),
             var"end" = Position(; line = 0, character = 6))
@@ -825,8 +829,8 @@ end
             scanned = scan_live_diagnostics!(server, readmsg)
             @test haskey(scanned, cell_uri)
             @test !any(scanned[cell_uri].diagnostics) do diag
-                diag.code in (JETLSCore.LOWERING_UNDEF_LOCAL_VAR_CODE,
-                              JETLSCore.LOWERING_AMBIGUOUS_SOFT_SCOPE_CODE)
+                diag.code in (JETLSCore.BINDING_UNDEF_LOCAL_CODE,
+                              JETLSCore.BINDING_AMBIGUOUS_SOFT_SCOPE_CODE)
             end
         end
     end end
@@ -854,7 +858,7 @@ end
                 read = 2)
             scanned = scan_live_diagnostics!(server, readmsg)
             orphaned(uri) = filter(scanned[uri].diagnostics) do diag
-                diag.code == JETLSCore.LOWERING_ORPHANED_DOCSTRING_CODE
+                diag.code == JETLSCore.DOCSTRING_ORPHANED_CODE
             end
             @test isempty(orphaned(cell_uri1))
             diag = only(orphaned(cell_uri2))

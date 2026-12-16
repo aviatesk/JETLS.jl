@@ -1592,6 +1592,131 @@ end
     end
 end
 
+# comment completions
+# ===================
+
+function single_completion_result(text::String, context::CompletionContext)
+    results = Any[]
+    with_completion_items(text; context) do (; result)
+        push!(results, result)
+    end
+    return only(results)
+end
+
+const invoked_context = CompletionContext(; triggerKind = CompletionTriggerKind.Invoked)
+trigger_context(c::String) = CompletionContext(;
+    triggerKind = CompletionTriggerKind.TriggerCharacter,
+    triggerCharacter = c)
+
+@testset "Comment completion" begin
+    # only LaTeX/emoji and directive completions are offered in comments
+    let result = single_completion_result("""
+            function foo(xxx)
+                # xx│
+            end
+            """, invoked_context)
+        @test isempty(result.items)
+        @test !result.isIncomplete
+    end
+    let result = single_completion_result("# see Base.│", trigger_context("."))
+        @test isempty(result.items)
+    end
+    let result = single_completion_result("#= unterminated @│", trigger_context("@"))
+        @test isempty(result.items)
+    end
+    let result = single_completion_result("# \\alp│", invoked_context)
+        @test any(item -> item.label == "\\alpha", result.items)
+        @test result.isIncomplete
+    end
+    # the cursor right after `=#` is outside the comment
+    let result = single_completion_result("""
+            function foo(xxx)
+                xxx #= comment =#│
+            end
+            """, invoked_context)
+        @test any(item -> item.label == "xxx", result.items)
+    end
+    let result = single_completion_result("│# comment", invoked_context)
+        @test any(item -> item.label == "function", result.items)
+    end
+
+    @testset "directive names" begin
+        directive_item(result, label) = only(item for item in result.items if item.label == label)
+        let result = single_completion_result("# jetls:│\nfoo()", trigger_context(":"))
+            @test Set(item.label for item in result.items) == Set(["disable-next=", "expect-next="])
+            @test directive_item(result, "disable-next=").textEdit.newText == " disable-next="
+            @test directive_item(result, "expect-next=").textEdit.newText == " expect-next="
+        end
+        let result = single_completion_result("# jetls: disab│\nfoo()", invoked_context)
+            item = directive_item(result, "disable-next=")
+            @test item.textEdit.newText == "disable-next="
+            @test item.textEdit.range.start.character == sizeof("# jetls: ")
+            @test item.textEdit.range.var"end".character == sizeof("# jetls: disab")
+        end
+        let result = single_completion_result(
+                "# jetls: disable-│=call/no-method\nfoo()", invoked_context)
+            @test Set(item.label for item in result.items) == Set(["disable-next", "expect-next"])
+            @test directive_item(result, "disable-next").textEdit.newText == "disable-next"
+        end
+        # `*-line` after code, where `*-next` has no effect
+        let result = single_completion_result("foo()  # jetls: │", trigger_context(" "))
+            @test Set(item.label for item in result.items) == Set(["disable-line=", "expect-line="])
+        end
+        let result = single_completion_result("#= jetls: │ =#", trigger_context(" "))
+            @test isempty(result.items)
+        end
+    end
+
+    @testset "directive codes" begin
+        @test "=" in JETLSCore.completion_options().triggerCharacters
+        let result = single_completion_result(
+                "# jetls: disable-next=│\nfoo()", trigger_context("="))
+            labels = Set(item.label for item in result.items)
+            @test "call/no-method" in labels
+            @test "directive/invalid" ∉ labels # directives cannot suppress it
+            @test result.isIncomplete
+        end
+        let result = single_completion_result(
+                "foo()  # jetls: disable-line=│", trigger_context("="))
+            @test any(item -> item.label == "call/no-method", result.items)
+        end
+        let result = single_completion_result(
+                "# jetls: expect-next=│\nfoo()", trigger_context("="))
+            labels = Set(item.label for item in result.items)
+            @test "call/no-method" in labels
+            @test "directive/unfulfilled" ∉ labels
+        end
+        # filtered server-side by the code at the cursor
+        let result = single_completion_result(
+                "# jetls: disable-next=call/no-method,call/k│\nfoo()", invoked_context)
+            labels = Set(item.label for item in result.items)
+            @test "call/keyword/missing" in labels
+            @test "binding/undef/global" ∉ labels
+            item = only(item for item in result.items if item.label == "call/keyword/missing")
+            @test item.textEdit.range.start.character == sizeof("# jetls: disable-next=call/no-method,")
+            @test item.textEdit.newText == "call/keyword/missing"
+            @test result.isIncomplete
+        end
+        # codes already listed are excluded
+        let result = single_completion_result(
+                "# jetls: disable-next=call/no-method, │\nfoo()", trigger_context(" "))
+            labels = Set(item.label for item in result.items)
+            @test "call/no-method" ∉ labels
+            @test "call/ambiguous-method" in labels
+        end
+        let result = single_completion_result(
+                "# jetls: disable-next=call/no-method -- │\nfoo()", trigger_context(" "))
+            @test isempty(result.items)
+        end
+    end
+
+    # `=` outside directives doesn't pop up any completions
+    let result = single_completion_result("x =│", trigger_context("="))
+        @test isempty(result.items)
+        @test !result.isIncomplete
+    end
+end
+
 # method signature completions
 # ============================
 

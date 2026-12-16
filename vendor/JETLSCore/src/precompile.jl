@@ -62,7 +62,7 @@ module __demo__; const JETLSCore = parentmodule(@__MODULE__); end
                 path = "*.jl"
 
                 [[diagnostic.patterns]]
-                pattern = "lowering/unused-argument"
+                pattern = "binding/unused/argument"
                 match_by = "code"
                 match_type = "literal"
                 severity = "$severity"

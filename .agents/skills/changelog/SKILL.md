@@ -37,7 +37,7 @@ Use the following subsections as needed (in this order):
 
 - Start Added entries with "Added ..." and Fixed entries with "Fixed ...".
 - Changed entries typically start with the component name
-  (e.g. "`lowering/undef-local-var` now ...").
+  (e.g. "`binding/undef/local` now ...").
 - When closing a GitHub issue, append
   `(Closed https://github.com/aviatesk/JETLS.jl/issues/NNN)`.
 - Use backticks for diagnostic names, function names, and code elements.

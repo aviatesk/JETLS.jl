@@ -254,7 +254,7 @@ function JET.analyze_from_definitions!(interp::LSInterpreter, config::JET.Toplev
     end
 
     entrypoint = config.analyze_from_definitions
-    indices = filter(eachindex(res.signature_infos)) do i::Int
+    indices = filter(eachindex(res.signature_infos)) do i
         JETLSCore.should_analyze_signature(res.signature_infos[i].tt)
     end
     n_sigs = length(indices)

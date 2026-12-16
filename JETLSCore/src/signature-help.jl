@@ -210,7 +210,7 @@ function compatible_method(m::Method, ca::CallArgs, world::UInt)
         # Filter out methods where user hasn't provided enough positional args
         # e.g., g(42;│) should not match g(x, y) which requires 2 positional args
         if !has_var_params
-            required_pos_args = count(i::Int->JS.head(params[i]) ∉ (:(=), :kw, :...), 1:kwp_i-1)
+            required_pos_args = count(i -> JS.head(params[i]) ∉ (:(=), :kw, :...), 1:kwp_i-1)
             !isnothing(ca.pos_args_ub) && ca.pos_args_ub < required_pos_args && return false
         end
     end
@@ -223,7 +223,7 @@ const keyword_matchers = let
         :end, :export, :var"false", :finally, :for, :function, :global, :if, :import,
         :let, :local, :macro, :module, :public, :quote, :return, :struct, :var"true",
         :try, :using, :while]
-    map(keyword_syms) do kw::Symbol
+    map(keyword_syms) do kw
         kws = String(kw)
         kws => Regex("\\b" * kws * "\\b" * "((?:::[^,)]*)?,?)") => SubstitutionString("var\"$kws\"\\1")
     end
@@ -467,7 +467,7 @@ function cursor_call(ps::JS.ParseStream, st0::SyntaxTree, b::Int)
                 #     ... | ...
                 # end
                 return nothing
-            elseif any(j::Int->JS.head(bas[j]) in (:do, :->), 1:i)
+            elseif any(j -> JS.head(bas[j]) in (:do, :->), 1:i)
                 # bail out if this is actually within a `do` block body
                 return nothing
             end
@@ -481,7 +481,7 @@ function cursor_call(ps::JS.ParseStream, st0::SyntaxTree, b::Int)
         bas = byte_ancestors(st0, pnb)
         # If the previous nontrivia byte is part of a call or macrocall, and it is
         # missing a closing paren, use that.
-        i = findfirst(st::SyntaxTree -> is_relevant_call(st) && !noparen_macrocall(st), bas)
+        i = findfirst(st -> is_relevant_call(st) && !noparen_macrocall(st), bas)
         if !isnothing(i)
             basᵢ = bas[i]
             if JS.head(JS.children(basᵢ)[end]) === :error
@@ -583,7 +583,7 @@ function cursor_siginfos(
     call = cursor_call(fi.parsed_stream, st0, b)
     isnothing(call) && return empty_siginfos
     after_semicolon = let
-        params_i = findfirst(st::SyntaxTree -> JS.head(st) === :parameters, JS.children(call))
+        params_i = findfirst(st -> JS.head(st) === :parameters, JS.children(call))
         !isnothing(params_i) && b > JS.first_byte(call[params_i])
     end
 
@@ -619,7 +619,7 @@ function cursor_siginfos(
     if past_pos_args && !after_semicolon
         active_arg = false # before semicolon, highlight next positional arg
     else
-        active_arg = findfirst(a::SyntaxTree -> JS.first_byte(a) <= b <= JS.last_byte(a) + 1, ca.args)
+        active_arg = findfirst(a -> JS.first_byte(a) <= b <= JS.last_byte(a) + 1, ca.args)
         if active_arg === nothing && after_semicolon
             active_arg = true # after semicolon, highlight next keyword arg
         end

@@ -148,7 +148,7 @@ function type_inlay_hints!(
         st0_top::SyntaxTree, uri::URI, range::Range
     )
     nontrivia_index = build_nontrivia_byte_index(fi.parsed_stream)
-    iterate_toplevel_tree(st0_top) do st0::SyntaxTree
+    iterate_toplevel_tree(st0_top) do st0
         # Skip toplevel def whose source is fully outside of the requested visible viewport.
         startpos = offset_to_xy(fi, JS.first_byte(st0))
         endpos = offset_to_xy(fi, JS.last_byte(st0) + 1)
@@ -196,7 +196,7 @@ function collect_type_inlay_hints!(
     # same source range; avoid duplicate labels like `::String::String`.
     emitted_ranges = Set{UnitRange{Int}}()
     label_cache = IdDict{Any,String}()
-    traverse(st0) do node::SyntaxTree
+    traverse(st0) do node
         is_synthesized_value(node) && return nothing
         if JS.head(node) === :. && JS.numchildren(node) >= 2
             push!(paren_wrap_ranges, JS.byte_range(node[1]))
@@ -317,7 +317,7 @@ function collect_type_inlay_hints!(
         end
     end
 
-    traverse(st0, #=postorder=#true) do node::SyntaxTree
+    traverse(st0, #=postorder=#true) do node
         k = JS.head(node)
         is_synthesized_value(node) && return nothing
 

@@ -505,7 +505,7 @@ Base.@constprop :aggressive get_config(manager::ConfigManager, key_path::Symbol.
     @something getobjpath(load(manager).filled_settings, key_path...) error(lazy"Invalid default configuration value found at $key_path")
 
 function initialize_config!(manager::ConfigManager)
-    store!(manager) do old_data::ConfigManagerData
+    store!(manager) do old_data
         return ConfigManagerData(old_data; initialized=true), nothing
     end
 end
@@ -607,9 +607,11 @@ unmatched_key_msg(header_msg::AbstractString, path::Vector{String}) =
     string(header_msg, "\n`", join(path, "."), "`")
 
 # Rewrite raw user config dicts so deprecated key paths land at their new
-# location, and deprecated values and diagnostic codes matched literally by
-# `diagnostic.patterns` are replaced, before `parse_config_from_dict` sees them.
+# location and deprecated values are replaced, before `parse_config_from_dict` sees them.
 # Returns a list of user-facing warnings — one per deprecation actually present.
+# Legacy diagnostic codes matched literally by `diagnostic.patterns` are warned about but
+# kept, since `diagnostic_code_match_specificity` matches them only against diagnostics
+# from the source that reported them, which their new codes cannot express.
 #
 # The struct schema only knows the current key paths and values, so callers must
 # invoke this *before* parsing. Already-migrated values win over the legacy alias.
@@ -617,7 +619,7 @@ function migrate_deprecated_config!(
         config_dict::Dict{String,Any},
         deprecated_configs::Vector{Pair{Vector{String},Union{Nothing,Vector{String}}}} = deprecated_configurations,
         deprecated_values::Vector{Pair{Vector{String},Pair{Any,Any}}} = deprecated_configuration_values,
-        deprecated_codes::Dict{String,String} = DEPRECATED_DIAGNOSTIC_CODES
+        deprecated_codes::Dict{String,Vector{String}} = DEPRECATED_DIAGNOSTIC_CODES
     )
     warnings = String[]
     for (old_path, new_path) in deprecated_configs
@@ -638,9 +640,8 @@ function migrate_deprecated_config!(
         push!(warnings, deprecated_config_value_message(path, old_value, new_value))
     end
     for pattern in diagnostic_patterns_data(config_dict)
-        old_code, new_code = @something(
-            migrate_deprecated_diagnostic_code!(pattern, deprecated_codes), continue)
-        warning = deprecated_diagnostic_code_message(old_code, new_code)
+        old_code, new_codes = @something deprecated_diagnostic_code(pattern, deprecated_codes) continue
+        warning = deprecated_diagnostic_code_message(old_code, new_codes)
         warning in warnings || push!(warnings, warning)
     end
     return warnings
@@ -656,29 +657,18 @@ function diagnostic_patterns_data(d::Dict{String,Any})
     return patterns isa Vector ? patterns : Any[]
 end
 
-# Return `old_code => new_code` if `pattern`, an element of `diagnostic.patterns`, matches
-# the deprecated `old_code` literally. Regex patterns are left to the alias matching of
-# `diagnostic_code_match_specificity`.
+# Return `old_code => new_codes` if `pattern`, an element of `diagnostic.patterns`, matches
+# the legacy `old_code` literally. Regex patterns that match legacy codes are not reported.
 function deprecated_diagnostic_code(
-        @nospecialize(pattern), deprecated_codes::Dict{String,String}
+        @nospecialize(pattern), deprecated_codes::Dict{String,Vector{String}}
     )
     pattern isa Dict{String,Any} || return nothing
     get(pattern, "match_by", nothing) == "code" || return nothing
     get(pattern, "match_type", nothing) == "literal" || return nothing
     old_code = get(pattern, "pattern", nothing)
     old_code isa String || return nothing
-    new_code = @something get(deprecated_codes, old_code, nothing) return nothing
-    return old_code => new_code
-end
-
-function migrate_deprecated_diagnostic_code!(
-        @nospecialize(pattern), deprecated_codes::Dict{String,String}
-    )
-    pattern isa Dict{String,Any} || return nothing
-    migrated = @something(
-        deprecated_diagnostic_code(pattern, deprecated_codes), return nothing)
-    pattern["pattern"] = migrated.second
-    return migrated
+    new_codes = @something get(deprecated_codes, old_code, nothing) return nothing
+    return old_code => new_codes
 end
 
 function get_nested_dict(d::Dict{String,Any}, path)
@@ -705,9 +695,17 @@ function deprecated_config_value_message(
         "` is deprecated; use `" * TS.format_value(new_value) * "` instead."
 end
 
-deprecated_diagnostic_code_message(old_code::String, new_code::String) =
-    "Diagnostic code `" * old_code * "` in `diagnostic.patterns` is deprecated; use `" *
-        new_code * "` instead."
+function deprecated_diagnostic_code_message(old_code::String, new_codes::Vector{String})
+    return "Diagnostic code `" * old_code * "` in `diagnostic.patterns` is deprecated; " *
+        renamed_diagnostic_code_hint(new_codes) * "."
+end
+
+function renamed_diagnostic_code_hint(new_codes::Vector{String})
+    length(new_codes) == 1 && return "use `" * only(new_codes) * "` instead"
+    quoted = ["`" * code * "`" for code in new_codes]
+    return "its diagnostics are now reported as " *
+        join(quoted, ", ", length(quoted) > 2 ? ", and " : " and ")
+end
 
 # Pop `path[end]` from the nested location in `d`. Empty parent dicts along the
 # walk are pruned bottom-up so the schema doesn't reject leftover table headers

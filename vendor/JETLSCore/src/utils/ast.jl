@@ -78,7 +78,9 @@ written in the source.
 """
 function is_synthesized_value(st::SyntaxTree)
     JS.head(st) === :value || return false
-    st.value isa Union{Nothing,LineNumberNode} && return true
+    value = st.value
+    value === nothing && return true
+    value isa LineNumberNode && return true
     textref = BS.prov_end(st)
     # values converted from `Expr` (e.g. old-style macro output) only carry line info
     textref.source isa BS.SourceRef || return true
@@ -970,7 +972,7 @@ function foreach_struct_inner_constructor(@specialize(callback), st0::SyntaxTree
     JS.numchildren(st0) ≥ 3 || return true
     body = st0[3]
     for i = 1:JS.numchildren(body)
-        keep_going = foreach_wrapped_function_name(body[i]) do constructor_node::SyntaxTree
+        keep_going = foreach_wrapped_function_name(body[i]) do constructor_node
             get_name_val(constructor_node) == name || return true
             return callback(name_node, constructor_node)
         end
@@ -1264,7 +1266,7 @@ function lowerable_toplevel_at(st0_top::SyntaxTree, offset::Integer)
 end
 
 function _lowerable_toplevel_at(st0_top::SyntaxTree, offset::Integer)
-    return iterate_toplevel_tree(st0_top) do st0::SyntaxTree
+    return iterate_toplevel_tree(st0_top) do st0
         offset in JS.byte_range(st0) || return nothing
         return TraversalReturn(st0; terminate=true)
     end

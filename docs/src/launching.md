@@ -232,7 +232,7 @@ path = "test/fixtures/**"
 ```
 
 Matched files receive no code-loading or inference diagnostics. Instead, they
-report [`toplevel/analysis-skipped`](@ref diagnostic/reference/toplevel/analysis-skipped)
+report [`code-loading/skipped`](@ref diagnostic/reference/code-loading/skipped)
 at their first line. Live analysis keeps working with a fallback module
 context; see [Files without full analysis](@ref analysis/live/fallback) for
 what remains available.
@@ -241,11 +241,11 @@ The exclusion also applies to files reached through `include`. The optional
 `on_include` field selects what full analysis does at such an `include`:
 
 - `"stop"` (default): full analysis reports
-  [`toplevel/analysis-stopped`](@ref diagnostic/reference/toplevel/analysis-stopped)
+  [`code-loading/stopped`](@ref diagnostic/reference/code-loading/stopped)
   at the call site and stops that analysis unit before loading the excluded
   file.
 - `"skip"`: full analysis reports
-  [`toplevel/analysis-skipped`](@ref diagnostic/reference/toplevel/analysis-skipped)
+  [`code-loading/skipped`](@ref diagnostic/reference/code-loading/skipped)
   at the call site and continues without loading the excluded file. Use this
   only when the code after the `include` does not depend on the excluded file,
   e.g. for a test file that runs its own test set; otherwise, the missing

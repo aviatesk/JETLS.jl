@@ -20,62 +20,62 @@ BaseSyntax = "bfd32023-066c-5f76-8dc3-939c60a69aeb"
 
 [sources.JuliaSyntax]
 subdir = "vendor/JuliaSyntax"
-rev = "d89832cda9cd2d513c7df82919df8c4b14a86244"
+rev = "707671b547269da871aa015d8babadc7fce82356"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.Compiler]
 subdir = "vendor/Compiler"
-rev = "d89832cda9cd2d513c7df82919df8c4b14a86244"
+rev = "707671b547269da871aa015d8babadc7fce82356"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.CodeTracking]
 subdir = "vendor/CodeTracking"
-rev = "d89832cda9cd2d513c7df82919df8c4b14a86244"
+rev = "707671b547269da871aa015d8babadc7fce82356"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.MacroTools]
 subdir = "vendor/MacroTools"
-rev = "d89832cda9cd2d513c7df82919df8c4b14a86244"
+rev = "707671b547269da871aa015d8babadc7fce82356"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.LoweredCodeUtils]
 subdir = "vendor/LoweredCodeUtils"
-rev = "d89832cda9cd2d513c7df82919df8c4b14a86244"
+rev = "707671b547269da871aa015d8babadc7fce82356"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.Preferences]
 subdir = "vendor/Preferences"
-rev = "d89832cda9cd2d513c7df82919df8c4b14a86244"
+rev = "707671b547269da871aa015d8babadc7fce82356"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.PrecompileTools]
 subdir = "vendor/PrecompileTools"
-rev = "d89832cda9cd2d513c7df82919df8c4b14a86244"
+rev = "707671b547269da871aa015d8babadc7fce82356"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.JuliaInterpreter]
 subdir = "vendor/JuliaInterpreter"
-rev = "d89832cda9cd2d513c7df82919df8c4b14a86244"
+rev = "707671b547269da871aa015d8babadc7fce82356"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.StructTypes]
 subdir = "vendor/StructTypes"
-rev = "d89832cda9cd2d513c7df82919df8c4b14a86244"
+rev = "707671b547269da871aa015d8babadc7fce82356"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.Parsers]
 subdir = "vendor/Parsers"
-rev = "d89832cda9cd2d513c7df82919df8c4b14a86244"
+rev = "707671b547269da871aa015d8babadc7fce82356"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.JSON3]
 subdir = "vendor/JSON3"
-rev = "d89832cda9cd2d513c7df82919df8c4b14a86244"
+rev = "707671b547269da871aa015d8babadc7fce82356"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.BaseSyntax]
 subdir = "vendor/BaseSyntax"
-rev = "d89832cda9cd2d513c7df82919df8c4b14a86244"
+rev = "707671b547269da871aa015d8babadc7fce82356"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [compat]

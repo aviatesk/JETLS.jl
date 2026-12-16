@@ -18,17 +18,17 @@ PrecompileTools = "32931bc0-5014-5544-84d5-53636ff9f6c5"
 
 [sources.StructTypes]
 subdir = "vendor/StructTypes"
-rev = "d89832cda9cd2d513c7df82919df8c4b14a86244"
+rev = "707671b547269da871aa015d8babadc7fce82356"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.Parsers]
 subdir = "vendor/Parsers"
-rev = "d89832cda9cd2d513c7df82919df8c4b14a86244"
+rev = "707671b547269da871aa015d8babadc7fce82356"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.PrecompileTools]
 subdir = "vendor/PrecompileTools"
-rev = "d89832cda9cd2d513c7df82919df8c4b14a86244"
+rev = "707671b547269da871aa015d8babadc7fce82356"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [targets]

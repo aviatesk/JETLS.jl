@@ -1,13 +1,17 @@
 # [Analysis](@id analysis)
 
+```@raw html
+<div data-sidebar-subsections hidden></div>
+```
+
 JETLS analyzes your code in two layers:
 
 - **Full analysis** runs when you open or save a file. It loads your code,
   either as a package or as a script, and runs type inference on it, reporting
-  `toplevel/*` and `inference/*` diagnostics.
+  [`JETLS/save`](@ref diagnostic/source) diagnostics.
 - **Live analysis** runs as you edit. It parses and lowers each file,
-  reporting `syntax/*` and `lowering/*` diagnostics, and powers language
-  features such as completion and go-to-definition.
+  reporting [`JETLS/live`](@ref diagnostic/source) diagnostics, and powers
+  language features such as completion and go-to-definition.
 
 The two layers are connected by the module context: full analysis records the
 module each part of a file is evaluated in, and live analysis uses it to
@@ -41,11 +45,12 @@ Full analysis consists of two steps:
   interprets the top-level code to load your code, while
   [LoweredCodeUtils.jl](https://github.com/JuliaDebug/LoweredCodeUtils.jl)
   selects the code to execute in [script analysis](@ref analysis/full/modes/script).
-  Loading stops at the first [top-level error](@ref diagnostic/reference/toplevel/error),
+  Loading stops at the first [top-level error](@ref diagnostic/reference/code-loading/error),
   and code after it is not analyzed.
-  This step reports [`toplevel/*` diagnostics](@ref diagnostic/reference/toplevel).
+  This step reports the diagnostics of [code loading](@ref diagnostic/stage/code-loading).
 - Type inference: [JET.jl](https://github.com/aviatesk/JET.jl) analyzes the
-  loaded code based on Julia's type inference and reports [`inference/*` diagnostics](@ref diagnostic/reference/inference).
+  loaded code based on Julia's type inference and reports the diagnostics of
+  [type inference](@ref diagnostic/stage/inference).
 
 Both kinds of diagnostics are delivered through the
 [`JETLS/save`](@ref diagnostic/source) source.
@@ -81,7 +86,7 @@ println(mean(data))       # package: executed, script: not executed
 Package analysis executes all top-level code of a package unconditionally,
 then runs type inference on the loaded code. In the example above, it also
 runs `println(mean(data))`, so an error in such code is reported as
-[`toplevel/error`](@ref diagnostic/reference/toplevel/error).
+[`code-loading/error`](@ref diagnostic/reference/code-loading/error).
 
 #### [Script analysis](@id analysis/full/modes/script)
 
@@ -89,15 +94,15 @@ Script analysis loads a script with partial execution: it executes only the
 top-level code needed to load definitions such as types, methods, and macros,
 and runs type inference on the rest without running it. In the example above,
 it defines `Point` and `norm2` but only infers `data = rand(10)` and
-`println(mean(data))`, so an error in such code is reported as an
-[`inference/*` diagnostic](@ref diagnostic/reference/inference).
+`println(mean(data))`, so an error in such code is reported as a
+diagnostic of [type inference](@ref diagnostic/stage/inference).
 
 Since script analysis does not execute such assignments, a definition that
 needs the value of the assigned binding cannot be loaded unless that value
 can be inferred. Otherwise, JETLS reports
-[`toplevel/missing-concretization`](@ref diagnostic/reference/toplevel/missing-concretization):
+[`code-loading/missing-concretization`](@ref diagnostic/reference/code-loading/missing-concretization):
 
-```@diagnostics; codes = ["toplevel/missing-concretization"]
+```@diagnostics; codes = ["code-loading/missing-concretization"]
 read_config() = Base.get_bool_env("USE_FLOAT64", true; throw=true)
 data = rand(read_config() ? Float64 : Float32, 10)
 struct Samples
@@ -125,7 +130,7 @@ error that occurs inside a function of another package is not
 reported[^errors_in_other_packages], except for the errors of basic operations
 such as field accesses, which are reported at the operation in your code:
 
-```@diagnostics; codes = ["inference/field-error"]
+```@diagnostics; codes = ["field/read/missing"]
 struct Point
     x::Float64
 end
@@ -146,7 +151,7 @@ arguments without declared types. So JETLS reports errors in a method even if
 the analyzed code never calls it, as long as they occur for any values of the
 declared types:
 
-```@diagnostics; codes = ["inference/method-error"]
+```@diagnostics; codes = ["call/no-method"]
 f(x) = sin(x)          # not reported: `x` can be a number
 g(s::String) = sin(s)  # reported: `sin(::String)`, although `g` is never called
 h(x) = sin("julia")    # reported regardless of `x`
@@ -163,7 +168,7 @@ types of the call. An error found in the called method is reported where it
 occurs, and the related information of the diagnostic shows the calls that lead
 to it:
 
-```@diagnostics; codes = ["inference/method-error"]
+```@diagnostics; codes = ["call/no-method"]
 k(x) = cos(x)  # reported: `cos(::String)`, with the call below as the entry
 k("julia")
 ```
@@ -173,7 +178,7 @@ Inference also reaches your code through functions of other packages, e.g. the
 cannot determine, such as a call through `invokelatest`, so the code reached
 only through such calls is not analyzed with the argument types of the call:
 
-```@diagnostics; absent_codes = ["inference/method-error"]
+```@diagnostics; absent_codes = ["call/no-method"]
 m(x) = tan(x)  # not reported, since inference does not follow the call below
 (@main)(::Vector{String}) = invokelatest(m, "julia")
 ```
@@ -183,7 +188,7 @@ m(x) = tan(x)  # not reported, since inference does not follow the call below
 A closure, including a `do` block, is analyzed with the types of the variables
 it captures, where the types of its arguments are known:
 
-```@diagnostics; codes = ["inference/method-error"]
+```@diagnostics; codes = ["call/no-method"]
 function f(name::String)
     foreach(1:3) do i                  # analyzed where `foreach` calls it, with `i::Int`
         println(name, i)
@@ -237,7 +242,7 @@ entry of the `Project.toml`, with the
 [package analysis mode](@ref analysis/full/modes/package) in the package
 environment. Files under `src/` that the package does not `include` are not
 covered by full analysis, and JETLS reports
-[`toplevel/analysis-skipped`](@ref diagnostic/reference/toplevel/analysis-skipped)
+[`code-loading/skipped`](@ref diagnostic/reference/code-loading/skipped)
 for them (see [Files without full analysis](@ref analysis/live/fallback)).
 
 #### [Package test files](@id analysis/full/files/package-test)
@@ -251,14 +256,14 @@ without a `name` entry, e.g. when the tests are a
 member of the package, and the package environment otherwise. Files under
 `test/` that `test/runtests.jl` does not `include` are not covered by full
 analysis, and JETLS reports
-[`toplevel/analysis-skipped`](@ref diagnostic/reference/toplevel/analysis-skipped)
+[`code-loading/skipped`](@ref diagnostic/reference/code-loading/skipped)
 for them (see [Files without full analysis](@ref analysis/live/fallback)).
 
 #### [Package extension files](@id analysis/full/files/package-extension)
 
 Files under the `ext/` directory of a package are not covered by full
 analysis. JETLS reports
-[`toplevel/analysis-skipped`](@ref diagnostic/reference/toplevel/analysis-skipped)
+[`code-loading/skipped`](@ref diagnostic/reference/code-loading/skipped)
 for them (see [Files without full analysis](@ref analysis/live/fallback)).
 
 #### [Scripts](@id analysis/full/files/script)
@@ -371,13 +376,13 @@ path = "test/fixtures/**"
 ```
 
 An excluded file reports
-[`toplevel/analysis-skipped`](@ref diagnostic/reference/toplevel/analysis-skipped)
+[`code-loading/skipped`](@ref diagnostic/reference/code-loading/skipped)
 at its first line, which names the matched pattern. If the entry file of a
 package or its tests is excluded, the other files of that analysis unit are
 not analyzed either, and report the same diagnostic naming the entry file.
 
 If full analysis reaches an `include` of a matched file, it reports
-[`toplevel/analysis-stopped`](@ref diagnostic/reference/toplevel/analysis-stopped)
+[`code-loading/stopped`](@ref diagnostic/reference/code-loading/stopped)
 at the call site and stops the entire analysis unit before loading that file.
 Code after that point and method bodies are not analyzed; diagnostics from
 top-level code before the `include` are kept. Disabling the warning
@@ -386,7 +391,7 @@ through diagnostic settings does not change this behavior.
 When the code after the `include` does not depend on the matched file, set
 `on_include = "skip"` to continue the analysis without loading the file
 instead. Full analysis then reports
-[`toplevel/analysis-skipped`](@ref diagnostic/reference/toplevel/analysis-skipped)
+[`code-loading/skipped`](@ref diagnostic/reference/code-loading/skipped)
 at the call site and analyzes the rest of the unit as usual:
 
 ```toml
@@ -408,10 +413,9 @@ Live analysis parses and lowers your code with
 [JuliaSyntax.jl](https://github.com/JuliaLang/julia/tree/master/JuliaSyntax)
 and [JuliaLowering.jl](https://github.com/JuliaLang/julia/tree/master/JuliaLowering),
 without loading the file as a package or script. Macro expansion can still
-execute macro code. Live analysis reports
-[`syntax/*`](@ref diagnostic/reference/syntax) and
-[`lowering/*`](@ref diagnostic/reference/lowering) diagnostics, delivered
-through the [`JETLS/live`](@ref diagnostic/source) source, and powers most
+execute macro code. Live analysis reports the diagnostics of
+[parsing](@ref diagnostic/stage/parsing) and
+[lowering](@ref diagnostic/stage/lowering), delivered through the [`JETLS/live`](@ref diagnostic/source) source, and powers most
 language features, such as completion, hover, go-to-definition, references, and
 rename.
 
@@ -421,9 +425,9 @@ the other files of a package once you open one of them (see
 [`[diagnostic] all_files`](@ref config/diagnostic/all_files)).
 
 Since live analysis takes the module context from full analysis, some of its
-results depend on full analysis: the `lowering/*` diagnostics that depend on
-the module context, such as
-[`lowering/undef-global-var`](@ref diagnostic/reference/lowering/undef-global-var),
+results depend on full analysis: the diagnostics of lowering that depend on the
+module context, such as
+[`binding/undef/global`](@ref diagnostic/reference/binding/undef/global),
 are reported only once full analysis has established the module context of the
 file. JETLS then refreshes the live diagnostics to include them, so they appear
 without further edits. Global names are likewise resolved against the
@@ -451,17 +455,16 @@ one full analysis would establish. The fallback context provides the names of
 imports. As a result:
 
 - [`syntax/*` diagnostics](@ref diagnostic/reference/syntax) and the
-  `lowering/*` diagnostics that do not depend on the module context, such as
+  diagnostics of lowering that do not depend on the module context, such as
   unused or undefined local variables and unreachable code, are reported as
   usual.
-- The `lowering/*` diagnostics that depend on the module context, such as
-  [`lowering/undef-global-var`](@ref diagnostic/reference/lowering/undef-global-var),
-  [`lowering/unused-import`](@ref diagnostic/reference/lowering/unused-import),
+- The diagnostics of lowering that depend on the module context, such as
+  [`binding/undef/global`](@ref diagnostic/reference/binding/undef/global),
+  [`import/unused`](@ref diagnostic/reference/import/unused),
   and [`lowering/macro-expansion-error`](@ref diagnostic/reference/lowering/macro-expansion-error),
-  are not reported. Neither are `inference/*` diagnostics or `toplevel/*`
-  diagnostics from code loading. For package extension files and files
-  excluded with `analysis_overrides`,
-  [`toplevel/analysis-skipped`](@ref diagnostic/reference/toplevel/analysis-skipped)
+  are not reported. Neither are the diagnostics of full analysis, but for
+  package extension files and files excluded with `analysis_overrides`,
+  [`code-loading/skipped`](@ref diagnostic/reference/code-loading/skipped)
   explains why the file is not analyzed.
 - Go-to-definition, references, and rename keep working for local variables,
   including inside `@testset` and other macros available in the fallback

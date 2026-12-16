@@ -67,7 +67,7 @@ end
 
 function get_document_symbols!(state::ServerState, uri::URI, fi::FileInfo)
     cache_uri = canonical_cache_uri(state, uri)
-    return store!(state.document_symbol_cache) do cache::DocumentSymbolCacheData
+    return store!(state.document_symbol_cache) do cache
         if haskey(cache, cache_uri)
             symbols = cache[cache_uri]
             return cache, symbols
@@ -81,7 +81,7 @@ end
 
 function invalidate_document_symbol_cache!(state::ServerState, uri::URI)
     cache_uri = canonical_cache_uri(state, uri)
-    store!(state.document_symbol_cache) do cache::DocumentSymbolCacheData
+    store!(state.document_symbol_cache) do cache
         if haskey(cache, cache_uri)
             Base.delete(cache, cache_uri), nothing
         else
@@ -96,7 +96,7 @@ function extract_document_symbols(
     @assert JS.head(st0_top) === :toplevel
     symbols = DocumentSymbol[]
     extract_toplevel_symbols!(symbols, st0_top, fi, context_module, world)
-    sort!(symbols; by = s::DocumentSymbol -> (s.range.start.line, s.range.start.character))
+    sort!(symbols; by = s -> (s.range.start.line, s.range.start.character))
     return symbols
 end
 
@@ -1109,7 +1109,7 @@ function collect_static_param_names!(
         end
         child_ids = @something get(scope_children, scope_id, nothing) continue
         # Filter out nested function scopes to avoid crossing function boundaries
-        non_func_child_ids = filter(id::Int -> id ∉ func_scope_ids, child_ids)
+        non_func_child_ids = filter(id -> id ∉ func_scope_ids, child_ids)
         isempty(non_func_child_ids) && continue
         collect_static_param_names!(names, ctx3, non_func_child_ids, scope_children, func_scope_ids)
     end

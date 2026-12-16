@@ -19,7 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## Unreleased
 
 - Commit: [`HEAD`](https://github.com/aviatesk/JETLS.jl/commit/HEAD)
-- Diff: [`1be817a...HEAD`](https://github.com/aviatesk/JETLS.jl/compare/1be817a...HEAD)
+- Diff: [`3157c3f...HEAD`](https://github.com/aviatesk/JETLS.jl/compare/3157c3f...HEAD)
 
 ### Announcement
 
@@ -52,6 +52,56 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 > Note that `analysis_overrides` is provided as a temporary workaround and may be removed or changed at any time. A proper fix is being worked on.
 >
 > Note: Path glob patterns use `/` as the separator on all platforms, including Windows; backslashes are not supported as separators.
+
+### Breaking
+
+- Diagnostic codes are now named after the problem they report rather than the analysis that reports it, and grouped by domain, such as `binding/*`, `call/*`, `control/*`, and `code-loading/*`.
+  For example, an undefined global variable is now reported as `binding/undef/global` both as you edit (formerly `lowering/undef-global-var`) and when you save (formerly `inference/undef-global-var`).
+  The [source](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/source) of a diagnostic (`JETLS/live`, `JETLS/save`, or `JETLS/extra`) still tells which analysis reported it, and [Legacy codes](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/legacy-codes) lists how the old codes map to the new ones.
+  - [Diagnostic patterns](https://aviatesk.github.io/JETLS.jl/release/configuration/#config/diagnostic/patterns) that match the old codes keep applying for now to the diagnostics they used to match: `lowering/undef-global-var` applies only to the `binding/undef/global` diagnostics reported as you edit.
+    A pattern that matches an old code literally is reported as [`config/deprecated-value`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/config/deprecated-value), with a quick fix that replaces it with the new code, which may apply to more diagnostics than before.
+  - `inference/method-error` is split into [`call/no-method`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/call/no-method), [`call/ambiguous-method`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/call/ambiguous-method), and [`call/keyword/unsupported`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/call/keyword/unsupported), and `inference/field-error` into [`field/read/missing`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/field/read/missing) and [`field/write/missing`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/field/write/missing); patterns that match them literally get no quick fix.
+  - A regex pattern that matches any of the new codes is matched against the new codes only, so `^(?!toplevel/analysis-skipped$).*` now also applies to `code-loading/skipped`, the new code of `toplevel/analysis-skipped`. Update such patterns to the new codes, e.g. `^(?!code-loading/skipped$).*`.
+
+### Added
+
+- Added [comment directives](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/configuring/comment-directives) that suppress diagnostics at specific places in your code (Closed https://github.com/aviatesk/JETLS.jl/issues/414):
+  ```julia
+  function port(config::Dict{String,String})
+      # jetls: disable-next=call/no-method -- `load_config` always sets "port"
+      return parse(Int, get(config, "port", nothing))
+  end
+
+  on_click(event) = nothing  # jetls: disable-line=binding/unused/argument
+  ```
+  - `disable-next` on a line of its own covers the code that follows, such as a statement or an argument, and `disable-line` after code covers its own line.
+    Codes are comma-separated, and a reason may follow `--` with a space on each side. Directives apply to the `JETLS/live` and `JETLS/save` diagnostics.
+  - `expect-next` and `expect-line` also suppress diagnostics, but report [`directive/unfulfilled`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/directive/unfulfilled), a warning, when no diagnostic of a listed code is reported there, e.g. once JETLS stops reporting a false positive.
+    For `disable-*` directives, such codes are reported as [`directive/unused`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/directive/unused) instead, at the `Information` severity, which does not fail `jetls check` by default.
+  - Directives and codes that JETLS ignores, such as unknown or legacy codes and a `disable-next` directive after code, are reported as [`directive/invalid`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/directive/invalid).
+  - The "Disable `<code>` for this statement" quick fix inserts a `disable-next` directive above the statement of a diagnostic, or adds the code to the one already there. Other quick fixes remove the codes reported as `directive/unfulfilled` or `directive/unused`.
+
+- Added [`field/write/readonly`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/field/write/readonly) diagnostic that reports writes to fields that cannot be changed: fields of immutable structs, such as `p.x = 1` where `p` is a `struct` instance, and `const` fields of mutable structs.
+
+### Changed
+
+- [`field/write/missing`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/field/write/missing) is now also reported for writes to missing fields of immutable structs, for modifications of missing fields with `@atomic`, such as `@atomic x.a += 1`, and for each type that the receiver may be: `x.a = 1` where `x::Union{Nothing,T}` reports the `Nothing` case, as [`field/read/missing`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/field/read/missing) does for `x.a`.
+
+- Completion in comments now offers only LaTeX symbols, emojis, and the names and codes of `# jetls:` directives.
+
+### Fixed
+
+- Fixed [`docstring/orphaned`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/docstring/orphaned) being reported on a field docstring separated from its field by blank lines or comments, which Julia still attaches to the field.
+  Such field docstrings are now also listed among the discarded ones when the struct itself has no docstring.
+
+## 2026-12-12
+
+- Commit: [`3157c3f`](https://github.com/aviatesk/JETLS.jl/commit/3157c3f)
+- Diff: [`1be817a...3157c3f`](https://github.com/aviatesk/JETLS.jl/compare/1be817a...3157c3f)
+- Installation:
+  ```bash
+  julia -e 'using Pkg; Pkg.Apps.add(; url="https://github.com/aviatesk/JETLS.jl", rev="2026-12-12")'
+  ```
 
 ### Changed
 

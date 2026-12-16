@@ -161,6 +161,7 @@ include("workspace-configuration.jl")
 include("analysis/occurrence-analysis.jl")
 include("analysis/cfg-analysis.jl")
 
+include("diagnostic-directives.jl")
 include("diagnostic.jl")
 
 include("analysis/Interpreter.jl")

@@ -47,7 +47,7 @@ const SETTINGS = Dict{String,Any}(
     untitled_uri = filename2uri("Untitled-basic")
 
     withserver(; settings=SETTINGS) do (; server, writereadmsg)
-        # JET inference reports (e.g. `inference/method-error`) ride on
+        # JET inference reports (e.g. `call/no-method`) ride on
         # `PublishDiagnosticsNotification`, so a top-level method-error here
         # exercises the clearing-notification path on close (under
         # `diagnostic.all_files=false`).
@@ -55,7 +55,7 @@ const SETTINGS = Dict{String,Any}(
             (; raw_res) = writereadmsg(make_DidOpenTextDocumentNotification(untitled_uri, text))
             @test raw_res isa PublishDiagnosticsNotification
             @test raw_res.params.uri == untitled_uri
-            @test any(d -> d.code == JETLSCore.INFERENCE_METHOD_ERROR_CODE,
+            @test any(d -> d.code == JETLSCore.CALL_NO_METHOD_CODE,
                       raw_res.params.diagnostics)
         end
 

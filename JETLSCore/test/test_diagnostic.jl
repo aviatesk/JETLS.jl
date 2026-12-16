@@ -79,7 +79,7 @@ chars_range(line, char1, char2) =
                 @test raw_res isa PublishDiagnosticsNotification
                 @test any(raw_res.params.diagnostics) do d
                     d.source == JETLSCore.DIAGNOSTIC_SOURCE_SAVE &&
-                        d.code == JETLSCore.TOPLEVEL_ERROR_CODE && d.range.start.line == 0
+                        d.code == JETLSCore.CODE_LOADING_ERROR_CODE && d.range.start.line == 0
                 end
             end
         end
@@ -109,7 +109,7 @@ end
             end
             @test !any(d -> d.code == JETLSCore.SYNTAX_PARSE_ERROR_CODE, params.diagnostics)
             # parse warnings don't short-circuit the lowering-based analyses
-            @test any(d -> d.code == JETLSCore.LOWERING_UNUSED_LOCAL_CODE, params.diagnostics)
+            @test any(d -> d.code == JETLSCore.BINDING_UNUSED_LOCAL_CODE, params.diagnostics)
         end
     end
 end
@@ -222,7 +222,7 @@ end
             JETLSCore.jet_result_to_diagnostics!(uri2diagnostics, result,
                 Base.get_world_counter(), postprocessor; markdown_rendering)
             diag = only(uri2diagnostics[uri])
-            @test diag.code == JETLSCore.TOPLEVEL_CONCRETIZATION_TIMEOUT_CODE
+            @test diag.code == JETLSCore.CODE_LOADING_CONCRETIZATION_TIMEOUT_CODE
             @test diag.severity == DiagnosticSeverity.Error
             @test diag.source == JETLSCore.DIAGNOSTIC_SOURCE_SAVE
             @test diag.range == JETLSCore.line_range(report.line)
@@ -295,7 +295,7 @@ end
             postprocessor = JETLSCore.JET.PostProcessor(result.res.actual2virtual)
             JETLSCore.jet_result_to_diagnostics!(uri2diagnostics, result, Base.get_world_counter(), postprocessor)
             diag = only(uri2diagnostics[uri])
-            @test diag.code == JETLSCore.TOPLEVEL_CONCRETIZATION_TIMEOUT_CODE
+            @test diag.code == JETLSCore.CODE_LOADING_CONCRETIZATION_TIMEOUT_CODE
             @test diag.severity == DiagnosticSeverity.Error
             @test diag.source == JETLSCore.DIAGNOSTIC_SOURCE_SAVE
             @test diag.range == JETLSCore.line_range(report.line)
@@ -309,6 +309,13 @@ end
         end
     end
 end
+
+is_live_undef_global(diagnostic::Diagnostic) =
+    diagnostic.code == JETLSCore.BINDING_UNDEF_GLOBAL_CODE &&
+    diagnostic.source == JETLSCore.DIAGNOSTIC_SOURCE_LIVE
+is_saved_undef_global(diagnostic::Diagnostic) =
+    diagnostic.code == JETLSCore.BINDING_UNDEF_GLOBAL_CODE &&
+    diagnostic.source == JETLSCore.DIAGNOSTIC_SOURCE_SAVE
 
 function get_open_diagnostics(
         root_path::AbstractString, script_path::AbstractString, code::AbstractString;
@@ -429,7 +436,7 @@ end
                 script_path = joinpath(dir, "issue464.jl")
                 write(script_path, code)
                 diagnostics = get_open_diagnostics(dir, script_path, code)
-                @test !any(d -> d.code == JETLSCore.TOPLEVEL_MISSING_CONCRETIZATION_CODE, diagnostics)
+                @test !any(d -> d.code == JETLSCore.CODE_LOADING_MISSING_CONCRETIZATION_CODE, diagnostics)
             end
         end
     end
@@ -440,7 +447,7 @@ end
             expected_path = uri2filename(filepath2uri(script_path))
             write(script_path, missing_concretization_code)
             diagnostics = get_open_diagnostics(dir, script_path, missing_concretization_code)
-            diag = only(filter(d -> d.code == JETLSCore.TOPLEVEL_MISSING_CONCRETIZATION_CODE, diagnostics))
+            diag = only(filter(d -> d.code == JETLSCore.CODE_LOADING_MISSING_CONCRETIZATION_CODE, diagnostics))
             @test diag.data isa MissingConcretizationData
             @test diag.data.name == "USE_PULSE"
             @test diag.data.pattern == "USE_PULSE = x_"
@@ -477,7 +484,7 @@ end
                 """
             write(script_path, code)
             diagnostics = get_open_diagnostics(dir, script_path, code)
-            diag = only(filter(d -> d.code == JETLSCore.TOPLEVEL_MISSING_CONCRETIZATION_CODE, diagnostics))
+            diag = only(filter(d -> d.code == JETLSCore.CODE_LOADING_MISSING_CONCRETIZATION_CODE, diagnostics))
             @test diag.data === nothing
             message = unwrapped_message(diag)
             @test occursin("`.JETLSConfig.toml` manually", message)
@@ -497,7 +504,7 @@ end
                 pattern = "USE_PULSE = x_"
                 """)
             diagnostics = get_open_diagnostics(dir, script_path, missing_concretization_code)
-            @test !any(d -> d.code == JETLSCore.TOPLEVEL_MISSING_CONCRETIZATION_CODE, diagnostics)
+            @test !any(d -> d.code == JETLSCore.CODE_LOADING_MISSING_CONCRETIZATION_CODE, diagnostics)
         end
     end
 
@@ -507,7 +514,7 @@ end
             write(script_path, missing_concretization_code)
             settings = concretization_settings("conditional-types.jl")
             diagnostics = get_open_diagnostics(dir, script_path, missing_concretization_code; settings)
-            @test !any(d -> d.code == JETLSCore.TOPLEVEL_MISSING_CONCRETIZATION_CODE, diagnostics)
+            @test !any(d -> d.code == JETLSCore.CODE_LOADING_MISSING_CONCRETIZATION_CODE, diagnostics)
         end
     end
 
@@ -520,12 +527,12 @@ end
 
             @testset "path of the includer does not match" begin
                 diagnostics = get_included_diagnostics(dir, main_path, included_path, concretization_settings("main.jl"))
-                @test any(d -> d.code == JETLSCore.TOPLEVEL_MISSING_CONCRETIZATION_CODE, diagnostics)
+                @test any(d -> d.code == JETLSCore.CODE_LOADING_MISSING_CONCRETIZATION_CODE, diagnostics)
             end
 
             @testset "path of the included file matches" begin
                 diagnostics = get_included_diagnostics(dir, main_path, included_path, concretization_settings("config.jl"))
-                @test !any(d -> d.code == JETLSCore.TOPLEVEL_MISSING_CONCRETIZATION_CODE, diagnostics)
+                @test !any(d -> d.code == JETLSCore.CODE_LOADING_MISSING_CONCRETIZATION_CODE, diagnostics)
             end
         end
     end
@@ -543,7 +550,7 @@ end
                     concretization_settings(replace(included_path, '\\' => '/')),
                 )
                 diagnostics = get_included_diagnostics(workspace, main_path, included_path, settings)
-                @test any(d -> d.code == JETLSCore.TOPLEVEL_MISSING_CONCRETIZATION_CODE, diagnostics)
+                @test any(d -> d.code == JETLSCore.CODE_LOADING_MISSING_CONCRETIZATION_CODE, diagnostics)
             end
         end
     end
@@ -556,14 +563,27 @@ end
     end
     function field_error()
         x = MyStruct(42)
-        return x.propert  # FieldError: type `MyStruct` has no field `propert`, available fields: `property` (JETLS inference/field-error)
+        return x.propert  # FieldError: type `MyStruct` has no field `propert`, available fields: `property` (JETLS field/read/missing)
+    end
+    mutable struct MyMutableStruct
+        property::Int
+    end
+    function field_write_error()
+        x = MyMutableStruct(42)
+        x.propert = 0  # FieldError: type `MyMutableStruct` has no field `propert`, available fields: `property` (JETLS field/write/missing)
+        return x
+    end
+    function readonly_field_write_error()
+        x = MyStruct(42)
+        x.property = 0  # immutable struct of type `MyStruct` cannot be changed (JETLS field/write/readonly)
+        return x
     end
 
     f32(x::Float32) = sin(x) + cos(x)
     call_f32(x) = f32(x)
     function main32()
         x = rand()
-        @show call_f32(x) # no matching method found `f32(::Float64)` (JETLS inference/method-error)
+        @show call_f32(x) # no matching method found `f32(::Float64)` (JETLS call/no-method)
     end
     """
 
@@ -576,12 +596,16 @@ end
             @test raw_res isa PublishDiagnosticsNotification
             @test raw_res.params.uri == uri
 
-            found_diagnostic1 = found_diagnostic2 = false
+            found_diagnostic1 = found_diagnostic2 = found_diagnostic3 = found_diagnostic4 = false
             for diag in raw_res.params.diagnostics
                 if diag.source == JETLSCore.DIAGNOSTIC_SOURCE_SAVE
-                    if diag.code == JETLSCore.INFERENCE_FIELD_ERROR_CODE && occursin("type `MyStruct` has no field `propert`, available fields: `property`", diag.message)
+                    if diag.code == JETLSCore.FIELD_READ_MISSING_CODE && occursin("type `MyStruct` has no field `propert`, available fields: `property`", diag.message)
                         found_diagnostic1 = true
-                    elseif diag.code == JETLSCore.INFERENCE_METHOD_ERROR_CODE && occursin("no matching method found `f32(::Float64)`", diag.message)
+                    elseif diag.code == JETLSCore.FIELD_WRITE_MISSING_CODE && occursin("type `MyMutableStruct` has no field `propert`, available fields: `property`", diag.message)
+                        found_diagnostic3 = diag.range.start.line == 12
+                    elseif diag.code == JETLSCore.FIELD_WRITE_READONLY_CODE && occursin("immutable struct of type `MyStruct` cannot be changed", diag.message)
+                        found_diagnostic4 = diag.range.start.line == 17
+                    elseif diag.code == JETLSCore.CALL_NO_METHOD_CODE && occursin("no matching method found `f32(::Float64)`", diag.message)
                         related2 = something(diag.relatedInformation, DiagnosticRelatedInformation[])
                         related_messages2 = map(info -> info.message, related2)
                         found_diagnostic2 = only(related_messages2) == "entry: main32()"
@@ -590,6 +614,8 @@ end
             end
             @test found_diagnostic1
             @test found_diagnostic2
+            @test found_diagnostic3
+            @test found_diagnostic4
         end
     end
 end
@@ -604,6 +630,9 @@ end
     @test JETLSCore.jet_frame_to_range(frame) == JETLSCore.line_range(2)
     @test JETLSCore.jet_frame_to_range((; frame..., span = nothing), Returns(fi)) == JETLSCore.line_range(2)
     @test JETLSCore.jet_frame_to_range(frame, Returns(JETLSCore.FileInfo(0, "\n" * text, path))) == JETLSCore.line_range(2)
+    @test JETLSCore.jet_frame_to_code_range(frame, Returns(fi)) == chars_range(1, 7, 16)
+    @test JETLSCore.jet_frame_to_code_range(frame) === nothing
+    @test JETLSCore.jet_frame_to_code_range((; frame..., span = nothing), Returns(fi)) === nothing
 end
 
 @testset "byte-precise inference diagnostic ranges" begin
@@ -627,9 +656,9 @@ end
             @test raw_res isa PublishDiagnosticsNotification
             diagnostics = raw_res.params.diagnostics
             ranges = sort!([diag.range for diag in diagnostics
-                            if diag.code == JETLSCore.INFERENCE_FIELD_ERROR_CODE];
+                            if diag.code == JETLSCore.FIELD_READ_MISSING_CODE];
                            by = range -> range.start.line)
-            diag = only(filter(diag -> diag.code == JETLSCore.INFERENCE_METHOD_ERROR_CODE, diagnostics))
+            diag = only(filter(diag -> diag.code == JETLSCore.CALL_NO_METHOD_CODE, diagnostics))
             related = only(something(diag.relatedInformation, DiagnosticRelatedInformation[]))
             @test related.message == "entry: main32()"
             @test related.location.uri == uri
@@ -661,7 +690,7 @@ end
                 (; raw_res) = writereadmsg(make_DidOpenTextDocumentNotification(uri, scriptcode))
                 @test raw_res isa PublishDiagnosticsNotification
                 ranges = sort!([diag.range for diag in raw_res.params.diagnostics
-                                if diag.code == JETLSCore.INFERENCE_METHOD_ERROR_CODE];
+                                if diag.code == JETLSCore.CALL_NO_METHOD_CODE];
                                by = range -> range.start.line)
                 if BYTE_PRECISE_LOCATIONS
                     @test ranges == [JETLSCore.line_range(2), chars_range(5, 20, 37)]
@@ -685,7 +714,7 @@ end
             main32() = (y = "😀"; call_f32(rand()))
             """)
         diagnostics = get_included_diagnostics(dir, main_path, included_path, nothing)
-        diag = only(filter(diag -> diag.code == JETLSCore.INFERENCE_METHOD_ERROR_CODE, diagnostics))
+        diag = only(filter(diag -> diag.code == JETLSCore.CALL_NO_METHOD_CODE, diagnostics))
         related = only(something(diag.relatedInformation, DiagnosticRelatedInformation[]))
         @test related.location.uri == filepath2uri(main_path)
         if BYTE_PRECISE_LOCATIONS
@@ -720,7 +749,7 @@ end
                 call_f32(x) = (label = "👍"; f32(x))
                 """)
             (; uri2diagnostics) = first(JETLSCore.new_analysis_result(interp, result))
-            diag = only(filter(diag -> diag.code == JETLSCore.INFERENCE_METHOD_ERROR_CODE, uri2diagnostics[included_uri]))
+            diag = only(filter(diag -> diag.code == JETLSCore.CALL_NO_METHOD_CODE, uri2diagnostics[included_uri]))
             @test diag.range == (BYTE_PRECISE_LOCATIONS ? chars_range(1, 29, 35) : JETLSCore.line_range(2))
             @test !haskey(JETLSCore.load(server.state.unsynced_file_cache), included_uri)
         end
@@ -738,7 +767,7 @@ end
             (; raw_res) = writereadmsg(make_DidOpenTextDocumentNotification(uri, scriptcode))
             @test raw_res isa PublishDiagnosticsNotification
             diags = filter(raw_res.params.diagnostics) do diag
-                diag.code == JETLSCore.INFERENCE_TYPE_ERROR_NON_BOOL_COND_CODE
+                diag.code == JETLSCore.CONTROL_NON_BOOL_COND_CODE
             end
             # only the comparison of a value that may actually be `missing` is reported
             @test only(diags).range.start.line == 1
@@ -760,14 +789,14 @@ end
         module BadModule
             using ..TestPackageAnalysis: Hello
             function badhello1(x::Hello)
-                return "Hello, \$(BadModule.y.who)"  # `TestPackageAnalysis.BadModule.y` is not defined (JETLS inference/undef-global-var)
+                return "Hello, \$(BadModule.y.who)"  # `TestPackageAnalysis.BadModule.y` is not defined (JETLS binding/undef/global)
             end
             function badhello2(x::Hello)
-                return _badhello2(x.who)  # no matching method found `_badhello2(::String)` (JETLS inference/method-error)
+                return _badhello2(x.who)  # no matching method found `_badhello2(::String)` (JETLS call/no-method)
             end
             _badhello2(x::Hello) = "Hello, \$(x.who)"
             function badhello3(x::Hello)
-                return "Hello, \$(z.who)"  # `TestPackageAnalysis.BadModule.z` is not defined (JETLS lowering/undef-global-var)
+                return "Hello, \$(z.who)"  # `TestPackageAnalysis.BadModule.z` is not defined (JETLS binding/undef/global)
             end
         end
 
@@ -782,12 +811,12 @@ end
             @test raw_res isa PublishDiagnosticsNotification
             @test raw_res.params.uri == uri
 
-            # `inference/undef-global-var` is not published for the unqualified reference
-            # that `lowering/undef-global-var` reports
+            # `binding/undef/global` of full analysis is not published for the unqualified
+            # reference that lowering analysis reports
             let message = "`TestPackageAnalysis.BadModule.z` is not defined"
                 analysis_result = JETLSCore.get_analysis_info(server.state.analysis_manager, uri)
                 @test any(analysis_result.uri2diagnostics[uri]) do diag
-                    diag.code == JETLSCore.INFERENCE_UNDEF_GLOBAL_VAR_CODE && diag.message == message
+                    diag.code == JETLSCore.BINDING_UNDEF_GLOBAL_CODE && diag.message == message
                 end
                 @test !any(diag -> diag.message == message, raw_res.params.diagnostics)
             end
@@ -795,13 +824,13 @@ end
             found_diagnostic1 = found_diagnostic2 = false
             for diag in raw_res.params.diagnostics
                 if diag.source == JETLSCore.DIAGNOSTIC_SOURCE_SAVE
-                    if diag.code == JETLSCore.INFERENCE_UNDEF_GLOBAL_VAR_CODE &&
+                    if diag.code == JETLSCore.BINDING_UNDEF_GLOBAL_CODE &&
                         occursin("`TestPackageAnalysis.BadModule.y` is not defined", diag.message)
                         # this also tests that JETLS doesn't show the nonsensical `var"..."`
                         # string caused by JET's internal details
                         found_diagnostic1 = true
                     end
-                    if diag.code == JETLSCore.INFERENCE_METHOD_ERROR_CODE &&
+                    if diag.code == JETLSCore.CALL_NO_METHOD_CODE &&
                         occursin("no matching method found `_badhello2(::String)`", diag.message)
                         found_diagnostic2 = true
                     end
@@ -813,7 +842,7 @@ end
     end
 end
 
-@testset "`inference/undef-global-var` hidden by `lowering/undef-global-var`" begin
+@testset "`binding/undef/global` of full analysis hidden by that of lowering analysis" begin
     script_code = """
     function multi_line()
         x = sin(
@@ -827,18 +856,14 @@ end
         withserver() do (; server, writemsg, writereadmsg, readmsg)
             (; raw_res) = writereadmsg(make_DidOpenTextDocumentNotification(uri, script_code))
             @test raw_res isa PublishDiagnosticsNotification
-            let diagnostic = only(filter(raw_res.params.diagnostics) do d
-                    d.code == JETLSCore.INFERENCE_UNDEF_GLOBAL_VAR_CODE
-                end)
+            let diagnostic = only(filter(is_saved_undef_global, raw_res.params.diagnostics))
                 @test occursin("Base.undefined_b", diagnostic.message)
             end
             let diagnostics = scan_live_diagnostics!(server, readmsg)[uri].diagnostics
-                diagnostic = only(filter(diagnostics) do d
-                    d.code == JETLSCore.LOWERING_UNDEF_GLOBAL_VAR_CODE
-                end)
+                diagnostic = only(filter(is_live_undef_global, diagnostics))
                 @test occursin("undefined_a", diagnostic.message)
                 @test diagnostic.range.start.line == 2
-                @test count(d -> d.code == JETLSCore.INFERENCE_UNDEF_GLOBAL_VAR_CODE, diagnostics) == 1
+                @test count(is_saved_undef_global, diagnostics) == 1
             end
 
             # fixing the code without saving it does not bring the hidden diagnostic back
@@ -847,15 +872,18 @@ end
             wait_for_file_cache_version(server.state, uri, 2)
             let diagnostics = scan_live_diagnostics!(server, readmsg)[uri].diagnostics
                 @test !any(d -> occursin("undefined_a", d.message), diagnostics)
-                @test count(d -> d.code == JETLSCore.INFERENCE_UNDEF_GLOBAL_VAR_CODE, diagnostics) == 1
+                @test count(is_saved_undef_global, diagnostics) == 1
             end
         end
     end
 
-    # unless the configuration turns `lowering/undef-global-var` off or makes it less severe
-    for (pattern, match_type, severity) in (
-            ("lowering/undef-global-var", "literal", "off"),
-            ("lowering/.*", "regex", "hint"))
+    # unless the configuration turns the legacy `lowering/undef-global-var`, which matches only
+    # lowering analysis, off or makes it less severe
+    # (`nmessages` counts the `ShowMessageNotification`s for the configuration change and for
+    # the legacy code used literally)
+    for (pattern, match_type, severity, nmessages) in (
+            ("lowering/undef-global-var", "literal", "off", 2),
+            ("lowering/.*", "regex", "hint", 1))
         withscript(script_code) do script_path
             settings = Dict{String,Any}(
                 "diagnostic" => Dict{String,Any}(
@@ -866,13 +894,19 @@ end
                             "match_type" => match_type,
                             "severity" => severity)
                     ]))
-            diagnostics = get_open_diagnostics(dirname(script_path), script_path, script_code; settings)
-            @test count(d -> d.code == JETLSCore.INFERENCE_UNDEF_GLOBAL_VAR_CODE, diagnostics) == 2
+            uri = filepath2uri(script_path)
+            withserver(; rootUri = filepath2uri(dirname(script_path))) do (; writereadmsg)
+                writereadmsg(DidChangeConfigurationNotification(;
+                    params = DidChangeConfigurationParams(; settings)); read = nmessages)
+                (; raw_res) = writereadmsg(make_DidOpenTextDocumentNotification(uri, script_code))
+                @test raw_res isa PublishDiagnosticsNotification
+                @test count(is_saved_undef_global, raw_res.params.diagnostics) == 2
+            end
         end
     end
 end
 
-@testset "`inference/undef-global-var` hidden for an imported name" begin
+@testset "`binding/undef/global` of full analysis hidden for an imported name" begin
     script_code = """
     using Base: undefined_imported
     imported() = undefined_imported
@@ -886,11 +920,8 @@ end
             end
             @test raw_res isa PublishDiagnosticsNotification
             diagnostics = scan_live_diagnostics!(server, readmsg)[uri].diagnostics
-            diagnostic = only(filter(diagnostics) do d
-                d.code == JETLSCore.LOWERING_UNDEF_GLOBAL_VAR_CODE ||
-                d.code == JETLSCore.INFERENCE_UNDEF_GLOBAL_VAR_CODE
-            end)
-            @test diagnostic.code == JETLSCore.LOWERING_UNDEF_GLOBAL_VAR_CODE
+            diagnostic = only(filter(d -> d.code == JETLSCore.BINDING_UNDEF_GLOBAL_CODE, diagnostics))
+            @test diagnostic.source == JETLSCore.DIAGNOSTIC_SOURCE_LIVE
             @test diagnostic.message == "`Base.undefined_imported` is not defined"
             @test diagnostic.range.start.line == 1
         end
@@ -915,9 +946,9 @@ end
             (; raw_res) = writereadmsg(make_DidOpenTextDocumentNotification(uri, script_code))
             @test raw_res isa PublishDiagnosticsNotification
             diagnostics = scan_live_diagnostics!(server, readmsg)[uri].diagnostics
-            @test !any(d -> d.code == JETLSCore.LOWERING_UNDEF_GLOBAL_VAR_CODE, diagnostics)
+            @test !any(d -> d.code == JETLSCore.BINDING_UNDEF_GLOBAL_CODE, diagnostics)
             diagnostic = only(filter(diagnostics) do d
-                d.code == JETLSCore.LOWERING_UNUSED_IMPORT_CODE
+                d.code == JETLSCore.IMPORT_UNUSED_CODE
             end)
             @test occursin("golden", diagnostic.message)
         end
@@ -933,11 +964,11 @@ end
         """
         withscript(code) do script_path
             diagnostics = get_open_diagnostics(dirname(script_path), script_path, code)
-            let diag = only(filter(diag -> diag.code == JETLSCore.INFERENCE_UNDEF_GLOBAL_VAR_CODE, diagnostics))
+            let diag = only(filter(is_saved_undef_global, diagnostics))
                 @test diag.range.start.line == 0
                 @test occursin("undefined_in_eval", diag.message)
             end
-            let diag = only(filter(diag -> diag.code == JETLSCore.TOPLEVEL_ABSTRACT_FIELD_CODE, diagnostics))
+            let diag = only(filter(diag -> diag.code == JETLSCore.DEFINITION_ABSTRACT_FIELD_CODE, diagnostics))
                 @test diag.range.start.line == 2
             end
         end
@@ -957,7 +988,7 @@ end
         """
         withscript(code) do script_path
             diagnostics = get_open_diagnostics(dirname(script_path), script_path, code)
-            abstract_fields = filter(diag -> diag.code == JETLSCore.TOPLEVEL_ABSTRACT_FIELD_CODE, diagnostics)
+            abstract_fields = filter(diag -> diag.code == JETLSCore.DEFINITION_ABSTRACT_FIELD_CODE, diagnostics)
             @test length(abstract_fields) == 3
             for (name, line) in (("EvalA", 2), ("EvalB", 2), ("EvalC", 7))
                 diag = only(filter(diag -> occursin(name, diag.message), abstract_fields))
@@ -976,7 +1007,7 @@ end
         """
         withscript(code) do script_path
             diagnostics = get_open_diagnostics(dirname(script_path), script_path, code)
-            diag = only(filter(diag -> diag.code == JETLSCore.TOPLEVEL_ABSTRACT_FIELD_CODE, diagnostics))
+            diag = only(filter(diag -> diag.code == JETLSCore.DEFINITION_ABSTRACT_FIELD_CODE, diagnostics))
             BYTE_PRECISE_LOCATIONS && @test diag.range.start.line == diag.range.var"end".line == 3
         end
     end
@@ -994,7 +1025,7 @@ end
         """
         withscript(code) do script_path
             diagnostics = get_open_diagnostics(dirname(script_path), script_path, code)
-            diag = only(filter(diag -> diag.code == JETLSCore.TOPLEVEL_ABSTRACT_FIELD_CODE, diagnostics))
+            diag = only(filter(diag -> diag.code == JETLSCore.DEFINITION_ABSTRACT_FIELD_CODE, diagnostics))
             @test occursin("body", diag.message)
             @test diag.range.start.line == (BYTE_PRECISE_LOCATIONS ? 3 : 4)
         end
@@ -1010,7 +1041,7 @@ end
         """
         withscript(code) do script_path
             diagnostics = get_open_diagnostics(dirname(script_path), script_path, code)
-            diag = only(filter(diag -> diag.code == JETLSCore.TOPLEVEL_ERROR_CODE, diagnostics))
+            diag = only(filter(diag -> diag.code == JETLSCore.CODE_LOADING_ERROR_CODE, diagnostics))
             @test diag.range.start.line == 3
             @test occursin("module expression third argument must be a block", diag.message)
         end
@@ -1025,11 +1056,11 @@ end
         """
         withscript(code) do script_path
             diagnostics = get_open_diagnostics(dirname(script_path), script_path, code)
-            diag = only(filter(diag -> diag.code == JETLSCore.TOPLEVEL_ERROR_CODE, diagnostics))
+            diag = only(filter(diag -> diag.code == JETLSCore.CODE_LOADING_ERROR_CODE, diagnostics))
             @test diag.range.start.line == 1
             @test occursin("UnexistingPkg", first(eachsplit(diag.message, '\n')))
             # diagnostics from statements processed before the error are kept
-            diag = only(filter(diag -> diag.code == JETLSCore.INFERENCE_METHOD_ERROR_CODE, diagnostics))
+            diag = only(filter(diag -> diag.code == JETLSCore.CALL_NO_METHOD_CODE, diagnostics))
             @test diag.range.start.line == 0
         end
     end
@@ -1043,9 +1074,9 @@ end
         """
         withscript(code) do script_path
             diagnostics = get_open_diagnostics(dirname(script_path), script_path, code)
-            diag = only(filter(diag -> diag.code == JETLSCore.TOPLEVEL_ERROR_CODE, diagnostics))
+            diag = only(filter(diag -> diag.code == JETLSCore.CODE_LOADING_ERROR_CODE, diagnostics))
             @test diag.range.start.line == 1
-            diag = only(filter(diag -> diag.code == JETLSCore.INFERENCE_METHOD_ERROR_CODE, diagnostics))
+            diag = only(filter(diag -> diag.code == JETLSCore.CALL_NO_METHOD_CODE, diagnostics))
             @test diag.range.start.line == 0
         end
     end
@@ -1060,10 +1091,10 @@ end
         """
         withscript(code) do script_path
             diagnostics = get_open_diagnostics(dirname(script_path), script_path, code)
-            diag = only(filter(diag -> diag.code == JETLSCore.TOPLEVEL_ERROR_CODE, diagnostics))
+            diag = only(filter(diag -> diag.code == JETLSCore.CODE_LOADING_ERROR_CODE, diagnostics))
             @test diag.range.start.line == 4
             @test occursin("failing macro", diag.message)
-            diag = only(filter(diag -> diag.code == JETLSCore.INFERENCE_METHOD_ERROR_CODE, diagnostics))
+            diag = only(filter(diag -> diag.code == JETLSCore.CALL_NO_METHOD_CODE, diagnostics))
             @test diag.range.start.line == 3
         end
     end
@@ -1085,7 +1116,7 @@ end
         """
         withscript(code) do script_path
             diagnostics = get_open_diagnostics(dirname(script_path), script_path, code)
-            diags = filter(diag -> diag.code == JETLSCore.INFERENCE_METHOD_ERROR_CODE, diagnostics)
+            diags = filter(diag -> diag.code == JETLSCore.CALL_NO_METHOD_CODE, diagnostics)
             @test sort!([diag.range.start.line for diag in diags]) == [4, 8]
         end
     end
@@ -1101,7 +1132,7 @@ end
         """
         withscript(code) do script_path
             diagnostics = get_open_diagnostics(dirname(script_path), script_path, code)
-            diag = only(filter(diag -> diag.code == JETLSCore.INFERENCE_FAILING_TEST_CODE, diagnostics))
+            diag = only(filter(diag -> diag.code == JETLSCore.TEST_ALWAYS_FAILING_CODE, diagnostics))
             @test diag.range.start.line == 3
             @test diag.severity == DiagnosticSeverity.Warning
             @test diag.message == "this test always fails since its expression evaluates to non-boolean `$Int`"
@@ -1116,10 +1147,19 @@ end
         """
         withscript(code) do script_path
             diagnostics = get_open_diagnostics(dirname(script_path), script_path, code)
-            diag = only(filter(diag -> diag.code == JETLSCore.INFERENCE_DEPRECATED_CALL_CODE, diagnostics))
-            @test diag.range.start.line == 0
+            diag = only(filter(diagnostics) do diag
+                diag.code == JETLSCore.DEPRECATION_METHOD_CODE &&
+                    diag.source == JETLSCore.DIAGNOSTIC_SOURCE_SAVE
+            end)
             @test diag.severity == DiagnosticSeverity.Information
             @test diag.message == "`one(i::CartesianIndex)` is deprecated, use `oneunit(i)` instead."
+            if BYTE_PRECISE_LOCATIONS
+                @test diag.range == chars_range(0, 26, 32)
+                @test diag.tags == [DiagnosticTag.Deprecated]
+            else
+                @test diag.range == JETLSCore.line_range(1)
+                @test diag.tags === nothing
+            end
         end
     end
 end
@@ -1161,10 +1201,10 @@ end
             diagnostics = get_open_diagnostics(dirname(script_path), script_path, code)
             # neither the captured `v` nor the argument `h` is analyzed as `Any`, which `ready`
             # would refine to `Union{HasX,NoX}`
-            @test !any(diag -> diag.code == JETLSCore.INFERENCE_FIELD_ERROR_CODE, diagnostics)
+            @test !any(diag -> diag.code == JETLSCore.FIELD_READ_MISSING_CODE, diagnostics)
             # a closure with undeclared argument types, which the analyzed code never calls,
             # is not analyzed
-            diags = filter(diag -> diag.code == JETLSCore.INFERENCE_METHOD_ERROR_CODE, diagnostics)
+            diags = filter(diag -> diag.code == JETLSCore.CALL_NO_METHOD_CODE, diagnostics)
             @test sort!([diag.range.start.line for diag in diags]) == [21, 23, 28]
         end
     end
@@ -1179,7 +1219,7 @@ end
         """
         withscript(code) do script_path
             diagnostics = get_open_diagnostics(dirname(script_path), script_path, code)
-            diag = only(filter(diag -> diag.code == JETLSCore.TOPLEVEL_ERROR_CODE, diagnostics))
+            diag = only(filter(diag -> diag.code == JETLSCore.CODE_LOADING_ERROR_CODE, diagnostics))
             @test diag.range.start.line == 2
             @test occursin("jetls_nonexistent_file.jl", diag.message)
         end
@@ -1194,7 +1234,7 @@ end
         """
         withscript(code) do script_path
             diagnostics = get_open_diagnostics(dirname(script_path), script_path, code)
-            diag = only(filter(diag -> diag.code == JETLSCore.TOPLEVEL_ERROR_CODE, diagnostics))
+            diag = only(filter(diag -> diag.code == JETLSCore.CODE_LOADING_ERROR_CODE, diagnostics))
             @test diag.range.start.line == 3
             @test occursin("jetls_nonexistent_file.jl", diag.message)
         end
@@ -1208,7 +1248,7 @@ end
         """
     withscript(code) do script_path
         uri = filepath2uri(script_path)
-        is_method_error(diag) = diag.code == JETLSCore.INFERENCE_METHOD_ERROR_CODE
+        is_method_error(diag) = diag.code == JETLSCore.CALL_NO_METHOD_CODE
         withserver() do (; writereadmsg)
             let (; raw_res) = writereadmsg(make_DidOpenTextDocumentNotification(uri, code))
                 @test raw_res isa PublishDiagnosticsNotification
@@ -1246,7 +1286,7 @@ end
                     response.params.uri == main_uri
             end)
             diag = only(main_response.params.diagnostics)
-            @test diag.code == JETLSCore.TOPLEVEL_UNSUPPORTED_FEATURE_CODE
+            @test diag.code == JETLSCore.CODE_LOADING_UNSUPPORTED_FEATURE_CODE
             @test diag.severity == DiagnosticSeverity.Warning
             @test diag.source == JETLSCore.DIAGNOSTIC_SOURCE_SAVE
             @test diag.range.start.line == 0
@@ -1274,7 +1314,7 @@ end
             @test raw_res isa PublishDiagnosticsNotification
             @test raw_res.params.uri == ext_uri
             diag = only(raw_res.params.diagnostics)
-            @test diag.code == JETLSCore.TOPLEVEL_ANALYSIS_SKIPPED_CODE
+            @test diag.code == JETLSCore.CODE_LOADING_SKIPPED_CODE
             @test diag.severity == DiagnosticSeverity.Warning
             @test diag.source == JETLSCore.DIAGNOSTIC_SOURCE_SAVE
             @test diag.range.start.line == 0
@@ -1301,7 +1341,8 @@ end
             include("other.jl")
             end
             """)
-        write(otherfile, "other() = undefined_other()\n")
+        # directives do not suppress the diagnostic at the top of a skipped file
+        write(otherfile, "other() = undefined_other()  # jetls: disable-line=code-loading/skipped\n")
         withserver(; rootUri = filepath2uri(root_path)) do (; server, writereadmsg)
             for (path, named) in ((pkgfile, "`src/TestAnalysisExcluded.jl`"),
                                   (otherfile, "`$(uri2filename(filepath2uri(pkgfile)))`"))
@@ -1310,7 +1351,7 @@ end
                 @test raw_res isa PublishDiagnosticsNotification
                 @test raw_res.params.uri == uri
                 diag = only(raw_res.params.diagnostics)
-                @test diag.code == JETLSCore.TOPLEVEL_ANALYSIS_SKIPPED_CODE
+                @test diag.code == JETLSCore.CODE_LOADING_SKIPPED_CODE
                 @test diag.severity == DiagnosticSeverity.Information
                 @test diag.source == JETLSCore.DIAGNOSTIC_SOURCE_SAVE
                 @test diag.range.start.line == 0
@@ -1337,7 +1378,7 @@ end
             diagnostics = suppress_overwrite_warnings() do
                 get_open_diagnostics(dirname(script_path), script_path, code)
             end
-            overwrites = filter(diag -> diag.code == JETLSCore.TOPLEVEL_METHOD_OVERWRITE_CODE, diagnostics)
+            overwrites = filter(diag -> diag.code == JETLSCore.DEFINITION_METHOD_OVERWRITE_CODE, diagnostics)
             @test length(overwrites) == 2
             let diag = only(filter(diag -> occursin("duplicate(::$Int)", diag.message), overwrites))
                 @test diag.range == JETLSCore.lines_range(2 => 2)
@@ -1377,7 +1418,7 @@ end
             found_diagnostic = false
             for diag in raw_res.params.diagnostics
                 if (diag.source == JETLSCore.DIAGNOSTIC_SOURCE_SAVE &&
-                    diag.code == JETLSCore.TOPLEVEL_METHOD_OVERWRITE_CODE &&
+                    diag.code == JETLSCore.DEFINITION_METHOD_OVERWRITE_CODE &&
                     occursin("duplicate(::$Int)", diag.message) &&
                     occursin("overwritten", diag.message))
                     found_diagnostic = true
@@ -1430,7 +1471,7 @@ end
             found_diagnostic1 = false
             for diag in raw_res.params.diagnostics
                 if (diag.source == JETLSCore.DIAGNOSTIC_SOURCE_SAVE &&
-                    diag.code == JETLSCore.TOPLEVEL_ABSTRACT_FIELD_CODE &&
+                    diag.code == JETLSCore.DEFINITION_ABSTRACT_FIELD_CODE &&
                     occursin("BadStruct1", diag.message) &&
                     occursin("xs::Vector{Integer}", diag.message))
                     found_diagnostic1 = true
@@ -1442,7 +1483,7 @@ end
             found_diagnostic2 = false
             for diag in raw_res.params.diagnostics
                 if (diag.source == JETLSCore.DIAGNOSTIC_SOURCE_SAVE &&
-                    diag.code == JETLSCore.TOPLEVEL_ABSTRACT_FIELD_CODE &&
+                    diag.code == JETLSCore.DEFINITION_ABSTRACT_FIELD_CODE &&
                     occursin("BadStruct2", diag.message) &&
                     occursin("xs::Vector{<:Integer}", diag.message))
                     found_diagnostic2 = true
@@ -1454,7 +1495,7 @@ end
             found_diagnostic3 = false
             for diag in raw_res.params.diagnostics
                 if (diag.source == JETLSCore.DIAGNOSTIC_SOURCE_SAVE &&
-                    diag.code == JETLSCore.TOPLEVEL_ABSTRACT_FIELD_CODE &&
+                    diag.code == JETLSCore.DEFINITION_ABSTRACT_FIELD_CODE &&
                     occursin("BadStruct3", diag.message) &&
                     occursin("x::Ref{$Int}", diag.message))
                     found_diagnostic3 = true
@@ -1474,7 +1515,7 @@ end
             found_diagnostic4 = false
             for diag in raw_res.params.diagnostics
                 if (diag.source == JETLSCore.DIAGNOSTIC_SOURCE_SAVE &&
-                    diag.code == JETLSCore.TOPLEVEL_ABSTRACT_FIELD_CODE &&
+                    diag.code == JETLSCore.DEFINITION_ABSTRACT_FIELD_CODE &&
                     occursin("BadStruct4", diag.message) &&
                     occursin("x::Ref{$Int}", diag.message))
                     found_diagnostic4 = true
@@ -1509,7 +1550,7 @@ end
         """
         withscript(code) do script_path
             diagnostics = get_open_diagnostics(dirname(script_path), script_path, code)
-            let diag = only(filter(diag -> diag.code == JETLSCore.TOPLEVEL_ABSTRACT_FIELD_CODE, diagnostics))
+            let diag = only(filter(diag -> diag.code == JETLSCore.DEFINITION_ABSTRACT_FIELD_CODE, diagnostics))
                 @test occursin("AbstractFieldStruct", diag.message)
             end
         end
@@ -1543,7 +1584,7 @@ end
             let params = scan_live_diagnostics!(server, readmsg)[uri]
                 @test params.version == 1
                 @test length(params.diagnostics) == 1
-                @test params.diagnostics[1].code == "lowering/unused-argument"
+                @test params.diagnostics[1].code == "binding/unused/argument"
             end
 
             # nothing changed → the scan neither recomputes nor republishes
@@ -1586,7 +1627,7 @@ end
             let params = scan_live_diagnostics!(server, readmsg)[uri]
                 @test params.version == 3
                 @test length(params.diagnostics) == 1
-                @test params.diagnostics[1].code == "lowering/unused-argument"
+                @test params.diagnostics[1].code == "binding/unused/argument"
             end
         end
     end
@@ -1639,7 +1680,7 @@ end
         response = dispatch_snapshot_request(server, recorder, prepared[2])
         @test response.result isa RelatedFullDocumentDiagnosticReport
         diagnostic = only(response.result.items)
-        @test diagnostic.code == JETLSCore.LOWERING_UNUSED_ARGUMENT_CODE
+        @test diagnostic.code == JETLSCore.BINDING_UNUSED_ARGUMENT_CODE
         @test diagnostic.range.start == Position(; line = 0, character = 8)
         @test response.result.resultId == current_result_id
     end
@@ -1686,7 +1727,7 @@ end
             @test response isa DocumentDiagnosticResponse
             @test response.result isa RelatedFullDocumentDiagnosticReport
             if unused_first
-                @test only(response.result.items).code == JETLSCore.LOWERING_UNUSED_IMPORT_CODE
+                @test only(response.result.items).code == JETLSCore.IMPORT_UNUSED_CODE
             else
                 @test isempty(response.result.items)
             end
@@ -1698,7 +1739,7 @@ end
             if unused_first
                 @test isempty(response.result.items)
             else
-                @test only(response.result.items).code == JETLSCore.LOWERING_UNUSED_IMPORT_CODE
+                @test only(response.result.items).code == JETLSCore.IMPORT_UNUSED_CODE
             end
             second_result_id = response.result.resultId
             @test second_result_id isa String
@@ -1736,7 +1777,7 @@ end
                 @test raw_res.result isa RelatedFullDocumentDiagnosticReport
                 @test raw_res.result.resultId isa String
                 @test length(raw_res.result.items) == 1
-                @test raw_res.result.items[1].code == "lowering/unused-argument"
+                @test raw_res.result.items[1].code == "binding/unused/argument"
                 first_result_id = raw_res.result.resultId
             end
 
@@ -1822,7 +1863,7 @@ end
                 @test raw_res.result isa RelatedFullDocumentDiagnosticReport
                 @test raw_res.result.resultId != second_result_id
                 @test length(raw_res.result.items) == 1
-                @test raw_res.result.items[1].code == "lowering/unused-argument"
+                @test raw_res.result.items[1].code == "binding/unused/argument"
                 third_result_id = raw_res.result.resultId
             end
             let id = id_counter[] += 1
@@ -1857,7 +1898,7 @@ end
         main_code = read(main_path, String)
         rootUri = filepath2uri(pkg_path)
         has_unused_import(params) =
-            any(d -> d.code == JETLSCore.LOWERING_UNUSED_IMPORT_CODE, params.diagnostics)
+            any(d -> d.code == JETLSCore.IMPORT_UNUSED_CODE, params.diagnostics)
         withserver(; rootUri, pull_diagnostics = true) do (; server, writereadmsg, readmsg)
             published = server.state.workspace_diagnostics_worker.published
             (; raw_res) = writereadmsg(
@@ -1878,7 +1919,7 @@ end
             @test raw_res isa PublishDiagnosticsNotification
             @test raw_res.params.uri == main_uri
             @test !has_unused_import(raw_res.params)
-            @test any(d -> d.code == "inference/method-error", raw_res.params.diagnostics)
+            @test any(d -> d.code == "call/no-method", raw_res.params.diagnostics)
             @test !haskey(JETLSCore.load(published), main_uri)
             @test isempty(scan_live_diagnostics!(server, readmsg))
 
@@ -2044,7 +2085,7 @@ end
             # A pull that read the text before the edit stores its result after the
             # edit's invalidation.
             stale = JETLSCore.get_per_file_diagnostics!(server, uri, fi1, JETLSCore.DUMMY_CANCEL_FLAG)
-            @test any(d -> d.code == JETLSCore.LOWERING_UNUSED_ARGUMENT_CODE, stale.diagnostics)
+            @test any(d -> d.code == JETLSCore.BINDING_UNUSED_ARGUMENT_CODE, stale.diagnostics)
 
             let id = id_counter[] += 1
                 (; raw_res) = writereadmsg(DocumentDiagnosticRequest(;
@@ -2053,7 +2094,7 @@ end
                         textDocument = TextDocumentIdentifier(; uri))))
                 @test raw_res isa DocumentDiagnosticResponse
                 @test raw_res.result isa RelatedFullDocumentDiagnosticReport
-                @test !any(d -> d.code == JETLSCore.LOWERING_UNUSED_ARGUMENT_CODE, raw_res.result.items)
+                @test !any(d -> d.code == JETLSCore.BINDING_UNUSED_ARGUMENT_CODE, raw_res.result.items)
             end
         end
     end
@@ -2077,7 +2118,7 @@ end
                 manager = server.state.analysis_manager
                 result = JETLSCore.get_analysis_info(manager, uri)
                 @test result isa JETLSCore.AnalysisResult
-                @test any(d -> d.code == "inference/method-error", result.uri2diagnostics[uri])
+                @test any(d -> d.code == "call/no-method", result.uri2diagnostics[uri])
                 generation = JETLSCore.get_generation(manager, result.entry)
                 @test !isready(server.callback.sent_queue)
                 @test isempty(scan_live_diagnostics!(server, readmsg))
@@ -2098,7 +2139,7 @@ end
                         @test msg.params.uri == uri
                         @test msg.params.version === nothing
                         @test any(msg.params.diagnostics) do d
-                            d.code == "inference/method-error" &&
+                            d.code == "call/no-method" &&
                                 d.source == JETLSCore.DIAGNOSTIC_SOURCE_SAVE
                         end
                     end
@@ -2184,7 +2225,7 @@ end
                 range = Range(;
                     start = Position(; line = 0, character = 0),
                     var"end" = Position(; line = 0, character = 1)),
-                code = JETLSCore.TESTRUNNER_TEST_FAILURE_CODE,
+                code = JETLSCore.TEST_FAILURE_CODE,
                 message = "extra")
             key = JETLSCore.TestsetDiagnosticsKey(util_uri, "testset", 1)
             JETLSCore.store!(server.state.extra_diagnostics) do data
@@ -2234,7 +2275,7 @@ end
         main_code = read(main_path, String)
         rootUri = filepath2uri(pkg_path)
         has_unused_import(params) =
-            any(d -> d.code == JETLSCore.LOWERING_UNUSED_IMPORT_CODE, params.diagnostics)
+            any(d -> d.code == JETLSCore.IMPORT_UNUSED_CODE, params.diagnostics)
         withserver(; rootUri) do (; server, writemsg, writereadmsg, readmsg)
             published = server.state.workspace_diagnostics_worker.published
 
@@ -2362,7 +2403,7 @@ end
         is_main_publish(msg) =
             msg isa PublishDiagnosticsNotification && msg.params.uri == main_uri
         has_unused_import(msg) =
-            any(d -> d.code == JETLSCore.LOWERING_UNUSED_IMPORT_CODE, msg.params.diagnostics)
+            any(d -> d.code == JETLSCore.IMPORT_UNUSED_CODE, msg.params.diagnostics)
         # The worker runs on its own here: every change point wakes it, and it publishes
         # once module contexts are known and again when a sibling edit changes the result.
         withserver(; rootUri, live_diagnostics = true) do (; server, writemsg, readmsg)
@@ -2386,7 +2427,8 @@ end
 function make_test_diagnostic(;
         code::String,
         severity::DiagnosticSeverity.Ty,
-        message::String = "Test diagnostic"
+        message::String = "Test diagnostic",
+        source::String = JETLSCore.DIAGNOSTIC_SOURCE_LIVE
     )
     return Diagnostic(;
         range = Range(;
@@ -2394,7 +2436,7 @@ function make_test_diagnostic(;
             var"end" = Position(; line=0, character=10)),
         severity,
         message,
-        source = JETLSCore.DIAGNOSTIC_SOURCE_LIVE,
+        source,
         code,
         codeDescription = JETLSCore.diagnostic_code_description(code))
 end
@@ -2414,9 +2456,10 @@ function is_hidden_by_lowering(patterns::Vector{Dict{String,Any}})
     uri = filepath2uri("/tmp/test.jl")
     message = "`Main.undefined_x` is not defined"
     diagnostic = make_test_diagnostic(;
-        code = JETLSCore.INFERENCE_UNDEF_GLOBAL_VAR_CODE,
+        code = JETLSCore.BINDING_UNDEF_GLOBAL_CODE,
         severity = DiagnosticSeverity.Warning,
-        message)
+        message,
+        source = JETLSCore.DIAGNOSTIC_SOURCE_SAVE)
     lowering_undef_globals = JETLSCore.LoweringUndefGlobalsData(
         JETLSCore.LoweringUndefGlobalsData(), uri => Set([message]))
     diagnostics = JETLSCore.append_full_diagnostics!(
@@ -2424,7 +2467,7 @@ function is_hidden_by_lowering(patterns::Vector{Dict{String,Any}})
     return isempty(diagnostics)
 end
 
-@testset "`inference/undef-global-var` hidden according to configured severities" begin
+@testset "`binding/undef/global` of full analysis hidden according to configured severities" begin
     code_pattern(pattern, severity; match_type = "literal") = Dict{String,Any}(
         "pattern" => pattern,
         "match_by" => "code",
@@ -2437,6 +2480,7 @@ end
     @test is_hidden_by_lowering([code_pattern("inference/.*", "info"; match_type = "regex")])
     @test !is_hidden_by_lowering([code_pattern("inference/undef-global-var", "error")])
     @test is_hidden_by_lowering([code_pattern(".*", "hint"; match_type = "regex")])
+    @test is_hidden_by_lowering([code_pattern("binding/undef/global", "hint")])
 end
 
 @testset HierarchicalTestSet "diagnostic configuration" begin
@@ -2456,7 +2500,7 @@ end
             let config_raw = Dict{String,Any}(
                     "patterns" => [
                         Dict{String,Any}(
-                            "pattern" => "lowering/unused-argument",
+                            "pattern" => "binding/unused/argument",
                             "match_by" => "code",
                             "match_type" => "literal",
                             "severity" => "hint")
@@ -2467,7 +2511,7 @@ end
                 @test length(config.patterns) == 1
                 pattern = only(config.patterns)
                 @test pattern.match_by == "code"
-                @test pattern.pattern == "lowering/unused-argument"
+                @test pattern.pattern == "binding/unused/argument"
                 @test pattern.severity == DiagnosticSeverity.Hint
                 @test pattern.match_type == "literal"
                 @test pattern.path === nothing
@@ -2475,7 +2519,7 @@ end
             let config_raw = Dict{String,Any}(
                     "patterns" => [
                         Dict{String,Any}(
-                            "pattern" => "lowering/unused-argument",
+                            "pattern" => "binding/unused/argument",
                             "match_by" => "code",
                             "match_type" => "literal",
                             "severity" => 4)
@@ -2488,7 +2532,7 @@ end
             let config_raw = Dict{String,Any}(
                     "patterns" => [
                         Dict{String,Any}(
-                            "pattern" => "inference/.*",
+                            "pattern" => "call/.*",
                             "match_by" => "code",
                             "match_type" => "regex",
                             "severity" => "off")
@@ -2497,7 +2541,7 @@ end
                 pattern = only(config.patterns)
                 @test pattern.match_type == "regex"
                 @test pattern.pattern isa Regex
-                @test pattern.pattern.pattern == "inference/.*"
+                @test pattern.pattern.pattern == "call/.*"
                 @test pattern.severity == 0
             end
 
@@ -2556,7 +2600,7 @@ end
             let config_raw = Dict{String,Any}(
                     "patterns" => [
                         Dict{String,Any}(
-                            "pattern" => "lowering/unused-argument",
+                            "pattern" => "binding/unused/argument",
                             "match_by" => "code",
                             "match_type" => "literal",
                             "severity" => "hint",
@@ -2738,22 +2782,22 @@ end
     @testset "apply_diagnostic_config!" begin
         let diagnostics = [
                 make_test_diagnostic(;
-                    code = JETLSCore.LOWERING_UNUSED_ARGUMENT_CODE,
+                    code = JETLSCore.BINDING_UNUSED_ARGUMENT_CODE,
                     severity = DiagnosticSeverity.Information),
                 make_test_diagnostic(;
-                    code = JETLSCore.INFERENCE_UNDEF_GLOBAL_VAR_CODE,
+                    code = JETLSCore.BINDING_UNDEF_GLOBAL_CODE,
                     severity = DiagnosticSeverity.Warning),
             ]
             manager = make_test_manager(Dict{String,Any}(
                 "diagnostic" => Dict{String,Any}(
                     "patterns" => [
                         Dict{String,Any}(
-                            "pattern" => "lowering/unused-argument",
+                            "pattern" => "binding/unused/argument",
                             "match_by" => "code",
                             "match_type" => "literal",
                             "severity" => "hint"),
                         Dict{String,Any}(
-                            "pattern" => "inference/.*",
+                            "pattern" => "binding/undef/.*",
                             "match_by" => "code",
                             "match_type" => "regex",
                             "severity" => "off"),
@@ -2761,8 +2805,94 @@ end
             uri = filepath2uri("/tmp/test.jl")
             JETLSCore.apply_diagnostic_config!(diagnostics, manager, uri, nothing)
             @test length(diagnostics) == 1
-            @test only(diagnostics).code == JETLSCore.LOWERING_UNUSED_ARGUMENT_CODE
+            @test only(diagnostics).code == JETLSCore.BINDING_UNUSED_ARGUMENT_CODE
             @test only(diagnostics).severity == DiagnosticSeverity.Hint
+        end
+
+        let diagnostics = [
+                make_test_diagnostic(;
+                    code = JETLSCore.BINDING_UNDEF_GLOBAL_CODE,
+                    severity = DiagnosticSeverity.Warning,
+                    source = JETLSCore.DIAGNOSTIC_SOURCE_LIVE),
+                make_test_diagnostic(;
+                    code = JETLSCore.BINDING_UNDEF_GLOBAL_CODE,
+                    severity = DiagnosticSeverity.Warning,
+                    source = JETLSCore.DIAGNOSTIC_SOURCE_SAVE),
+            ]
+            manager = make_test_manager(Dict{String,Any}(
+                "diagnostic" => Dict{String,Any}(
+                    "patterns" => [
+                        Dict{String,Any}(
+                            "pattern" => "binding/undef/global",
+                            "match_by" => "code",
+                            "match_type" => "literal",
+                            "severity" => "off"),
+                    ])))
+            JETLSCore.apply_diagnostic_config!(diagnostics, manager, filepath2uri("/tmp/test.jl"), nothing)
+            @test isempty(diagnostics)
+        end
+
+        # a legacy code matches only the diagnostics from the source that reported it
+        let diagnostics = [
+                make_test_diagnostic(;
+                    code = JETLSCore.BINDING_UNDEF_GLOBAL_CODE,
+                    severity = DiagnosticSeverity.Warning,
+                    source = JETLSCore.DIAGNOSTIC_SOURCE_LIVE),
+                make_test_diagnostic(;
+                    code = JETLSCore.BINDING_UNDEF_GLOBAL_CODE,
+                    severity = DiagnosticSeverity.Warning,
+                    source = JETLSCore.DIAGNOSTIC_SOURCE_SAVE),
+                make_test_diagnostic(;
+                    code = JETLSCore.CALL_AMBIGUOUS_METHOD_CODE,
+                    severity = DiagnosticSeverity.Warning,
+                    source = JETLSCore.DIAGNOSTIC_SOURCE_SAVE),
+                make_test_diagnostic(;
+                    code = JETLSCore.BINDING_UNUSED_ARGUMENT_CODE,
+                    severity = DiagnosticSeverity.Information),
+            ]
+            manager = make_test_manager(Dict{String,Any}(
+                "diagnostic" => Dict{String,Any}(
+                    "patterns" => [
+                        Dict{String,Any}(
+                            "pattern" => "lowering/undef-global-var",
+                            "match_by" => "code",
+                            "match_type" => "literal",
+                            "severity" => "off"),
+                        Dict{String,Any}(
+                            "pattern" => "inference/.*",
+                            "match_by" => "code",
+                            "match_type" => "regex",
+                            "severity" => "hint"),
+                    ])))
+            JETLSCore.apply_diagnostic_config!(diagnostics, manager, filepath2uri("/tmp/test.jl"), nothing)
+            @test [(d.code, d.source, d.severity) for d in diagnostics] == [
+                (JETLSCore.BINDING_UNDEF_GLOBAL_CODE, JETLSCore.DIAGNOSTIC_SOURCE_SAVE, DiagnosticSeverity.Hint),
+                (JETLSCore.CALL_AMBIGUOUS_METHOD_CODE, JETLSCore.DIAGNOSTIC_SOURCE_SAVE, DiagnosticSeverity.Hint),
+                (JETLSCore.BINDING_UNUSED_ARGUMENT_CODE, JETLSCore.DIAGNOSTIC_SOURCE_LIVE, DiagnosticSeverity.Information)]
+        end
+
+        # a regex that matches the current codes is not matched against the legacy codes
+        let diagnostics = [
+                make_test_diagnostic(;
+                    code = JETLSCore.CODE_LOADING_SKIPPED_CODE,
+                    severity = DiagnosticSeverity.Warning,
+                    source = JETLSCore.DIAGNOSTIC_SOURCE_SAVE),
+                make_test_diagnostic(;
+                    code = JETLSCore.CALL_NO_METHOD_CODE,
+                    severity = DiagnosticSeverity.Warning,
+                    source = JETLSCore.DIAGNOSTIC_SOURCE_SAVE),
+            ]
+            manager = make_test_manager(Dict{String,Any}(
+                "diagnostic" => Dict{String,Any}(
+                    "patterns" => [
+                        Dict{String,Any}(
+                            "pattern" => "^(?!code-loading/skipped\$).*",
+                            "match_by" => "code",
+                            "match_type" => "regex",
+                            "severity" => "off"),
+                    ])))
+            JETLSCore.apply_diagnostic_config!(diagnostics, manager, filepath2uri("/tmp/test.jl"), nothing)
+            @test [d.code for d in diagnostics] == [JETLSCore.CODE_LOADING_SKIPPED_CODE]
         end
 
         let diagnostics = [
@@ -2817,7 +2947,7 @@ end
                   @ Base.Math special/trig.jl:29"""
             let diagnostics = [
                     make_test_diagnostic(;
-                        code = JETLSCore.INFERENCE_METHOD_ERROR_CODE,
+                        code = JETLSCore.CALL_NO_METHOD_CODE,
                         severity = DiagnosticSeverity.Warning,
                         message = method_error_message)
                 ]
@@ -2836,7 +2966,7 @@ end
             end
             let diagnostics = [
                     make_test_diagnostic(;
-                        code = JETLSCore.INFERENCE_METHOD_ERROR_CODE,
+                        code = JETLSCore.CALL_NO_METHOD_CODE,
                         severity = DiagnosticSeverity.Warning,
                         message = method_error_message)
                 ]
@@ -2856,7 +2986,7 @@ end
             end
             let diagnostics = [
                     make_test_diagnostic(;
-                        code = JETLSCore.INFERENCE_METHOD_ERROR_CODE,
+                        code = JETLSCore.CALL_NO_METHOD_CODE,
                         severity = DiagnosticSeverity.Warning,
                         message = method_error_message)
                 ]
@@ -2883,7 +3013,7 @@ end
 
         let diagnostics = [
                 make_test_diagnostic(;
-                    code = JETLSCore.LOWERING_UNUSED_ARGUMENT_CODE,
+                    code = JETLSCore.BINDING_UNUSED_ARGUMENT_CODE,
                     severity = DiagnosticSeverity.Information)
             ]
             manager = make_test_manager(Dict{String,Any}(
@@ -2924,7 +3054,7 @@ end
         # Later rules win when patterns have the same priority.
         let diagnostics = [
                 make_test_diagnostic(;
-                    code = JETLSCore.LOWERING_UNUSED_ARGUMENT_CODE,
+                    code = JETLSCore.BINDING_UNUSED_ARGUMENT_CODE,
                     severity = DiagnosticSeverity.Error)
             ]
             manager = make_test_manager(Dict{String,Any}(
@@ -2936,7 +3066,7 @@ end
                             "match_type" => "regex",
                             "severity" => "warn"),
                         Dict{String,Any}(
-                            "pattern" => "lowering/unused-argument",
+                            "pattern" => "binding/unused/argument",
                             "match_by" => "code",
                             "match_type" => "regex",
                             "severity" => "hint"),
@@ -2995,7 +3125,7 @@ end
 
             let diagnostics = [
                     make_test_diagnostic(;
-                        code = JETLSCore.LOWERING_UNUSED_ARGUMENT_CODE,
+                        code = JETLSCore.BINDING_UNUSED_ARGUMENT_CODE,
                         severity = DiagnosticSeverity.Information)
                 ]
                 manager = make_test_manager(Dict{String,Any}(
@@ -3018,7 +3148,7 @@ end
         # diagnostics with severity=0 are filtered out when no pattern enables them
         let diagnostics = [
                 make_test_diagnostic(;
-                    code = JETLSCore.LOWERING_UNSORTED_IMPORT_NAMES_CODE,
+                    code = JETLSCore.IMPORT_UNSORTED_NAMES_CODE,
                     severity = 0)
             ]
             manager = make_test_manager(Dict{String,Any}())
@@ -3030,14 +3160,14 @@ end
         # diagnostics with severity=0 can be enabled via patterns
         let diagnostics = [
                 make_test_diagnostic(;
-                    code = JETLSCore.LOWERING_UNSORTED_IMPORT_NAMES_CODE,
+                    code = JETLSCore.IMPORT_UNSORTED_NAMES_CODE,
                     severity = 0)
             ]
             manager = make_test_manager(Dict{String,Any}(
                 "diagnostic" => Dict{String,Any}(
                     "patterns" => [
                         Dict{String,Any}(
-                            "pattern" => "lowering/unsorted-import-names",
+                            "pattern" => "import/unsorted-names",
                             "match_by" => "code",
                             "match_type" => "literal",
                             "severity" => "hint")

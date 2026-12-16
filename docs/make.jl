@@ -88,7 +88,7 @@ makedocs(;
     format = Documenter.HTML(;
         prettyurls = get(ENV, "CI", "false") == "true",
         canonical = "https://aviatesk.github.io/JETLS.jl",
-        assets = ["assets/extras.css", "assets/diagnostics.js"],
+        assets = ["assets/extras.css", "assets/diagnostics.js", "assets/sidebar-headings.js"],
         size_threshold_ignore = ["diagnostic.md", "CHANGELOG.md"],
     ),
     pages,

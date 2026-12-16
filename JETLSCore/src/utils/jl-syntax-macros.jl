@@ -124,7 +124,7 @@ push_macro_error!(node::SyntaxTree, msg::AbstractString) =
     push_inactive_code!(node::SyntaxTree, condval::Bool)
 
 Report `node` — a branch dropped at macro expansion time, e.g. the not-taken
-side of an `@static` conditional — as `lowering/inactive-code` at Hint severity
+side of an `@static` conditional — as `control/inactive` at Hint severity
 into [`MACRO_DIAGNOSTIC_SINK`](@ref) (no-op if the sink is unbound). The
 consumer tags these `DiagnosticTag.Unnecessary` so clients render the region
 grayed out. Unlike the issue helpers above this is purely informational: the
@@ -134,7 +134,7 @@ code is intentionally inactive in the current environment, not a problem.
 push_inactive_code!(node::SyntaxTree, condval::Bool) =
     push_macro_diagnostic!(node,
         "Inactive `@static` branch (condition evaluated to `$condval`)",
-        DiagnosticSeverity.Hint, LOWERING_INACTIVE_CODE)
+        DiagnosticSeverity.Hint, CONTROL_INACTIVE_CODE)
 
 # Macro bindings whose new-style implementations in this file and
 # `JuliaLowering/src/syntax_macros.jl` preserve fine-grained source provenance during
@@ -475,7 +475,7 @@ end
 # that themselves contain control flow (e.g. `@something(x, return default)`, `@something(x, @goto fallback)`).
 # Mirroring Base's nested `let val_i = arg_i; if !isnothing(val_i) something(val_i) else <next> end end`
 # chain as a new-style macro lets JuliaLowering model that control flow accurately in the
-# CFG, so LSP analyses (`lowering/unreachable-code`, `lowering/undef-local-var`, ...)
+# CFG, so LSP analyses (`control/unreachable`, `binding/undef/local`, ...)
 # account for which paths each arg's body actually executes on.  The fresh `val_i` names
 # live in the macro's scope layer so they cannot clash with user code.
 function Base.var"@something"(__context__::BS.MacroContext, args::SyntaxTree...)
@@ -912,7 +912,7 @@ function _cmd_fill_interpolations(
         st::SyntaxTree, interps::Vector{Pair{UnitRange{Int},SyntaxTree}}
     )
     JS.is_leaf(st) && return st
-    return BS.mapchildren(st) do c::SyntaxTree
+    return BS.mapchildren(st) do c
         JS.head(c) === :identifier || return _cmd_fill_interpolations(c, interps)
         name = name_val(c)
         for (i, (_, ex)) in enumerate(interps)
@@ -924,7 +924,7 @@ end
 
 # Stub for `Base.@assert`. Mirrors the real expansion
 # `cond ? nothing : throw(AssertionError(msg))` so that downstream control-flow analyses
-# (`lowering/undef-local-var`, `lowering/unreachable-code`, ...) correctly model the
+# (`binding/undef/local`, `control/unreachable`, ...) correctly model the
 # assertion as a guard: code following `@assert cond` may assume `cond` was true, and any
 # unreachable branch (e.g. `@assert false; ...`) is recognized.
 #

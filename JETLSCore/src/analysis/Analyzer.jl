@@ -4,10 +4,11 @@ export LSAnalyzer, ModuleTree
 export declared_argtypes, inference_error_report_related_frames,
     inference_error_report_severity, inference_error_report_stack,
     is_parametric_closure_type, reset_report_target_modules!
-export AmbiguousMethodReport, BoundsErrorReport, DeprecatedCallReport, FailingTestReport,
-    FieldErrorReport, InvokeTypeErrorReport, KeywordTypeErrorReport, MethodErrorReport,
-    NoMethodMatchReport, NonBooleanCondErrorReport, TypeAssertErrorReport, TypeErrorReport,
-    UndefKeywordErrorReport, UndefVarErrorReport, UnsupportedKeywordArgReport
+export AmbiguousMethodReport, BoundsErrorReport, ConstFieldWriteReport, DeprecatedCallReport,
+    FailingTestReport, FieldErrorReport, ImmutableFieldWriteReport, InvokeTypeErrorReport,
+    KeywordTypeErrorReport, MethodErrorReport, NoMethodMatchReport, NonBooleanCondErrorReport,
+    TypeAssertErrorReport, TypeErrorReport, UndefKeywordErrorReport, UndefVarErrorReport,
+    UnsupportedKeywordArgReport
 export RelatedEntryFrame, RelatedFrame, RelatedFrameKind, RelatedOriginFrame, RelatedViaFrame
 
 using Core.IR
@@ -410,6 +411,10 @@ non-concrete call sites in a toplevel frame created by `JET.virtual_process`.
 """
 CC.bail_out_toplevel_call(::LSAnalyzer, ::CC.InferenceState) = false
 
+const PROPERTY_ACCESS_FUNCTION_NAMES = (
+    :getproperty, :setproperty!, :swapproperty!, :modifyproperty!, :replaceproperty!,
+    :setpropertyonce!)
+
 """
     bail_out_const_call(analyzer::LSAnalyzer, ...)
 
@@ -417,14 +422,14 @@ The native compiler bails out of constant propagation when the generic inference
 already proven to be `Bottom` (i.e. the call always throws), since const-prop' cannot
 improve the return type any further. For error analysis however, const-prop'ing such a call
 is exactly what analyzes the callee frame with the constant arguments and lets it create
-precise error reports (e.g. `FieldError` for an `x.field` access with the concrete field
-name, including each split of a union-split `getproperty` call), which then surface at the
-in-scope call site via `collect_callee_reports!`. This overload keeps const-prop' going in
-that case.
-This is currently scoped to `getproperty` methods: only the field-error diagnostics benefit
-from analyzing always-throwing callees currently, while relaxing the bail-out for every
-always-throwing call (`error` etc.) costs roughly +10% of full-analysis time for no
-additional reports.
+precise error reports (e.g. `FieldError` for an `x.field` read or write with the concrete
+field name, including each split of a union-split `getproperty` or `setproperty!` call),
+which then surface at the in-scope call site via `collect_callee_reports!`. This overload
+keeps const-prop' going in that case.
+This is currently scoped to the methods of `getproperty`, `setproperty!` and the other
+property access functions: only the field diagnostics benefit from analyzing
+always-throwing callees currently, while relaxing the bail-out for every always-throwing
+call (`error` etc.) costs roughly +10% of full-analysis time for no additional reports.
 """
 function CC.bail_out_const_call(
         analyzer::LSAnalyzer, result::CC.MethodCallResult, si::CC.StmtInfo,
@@ -433,7 +438,7 @@ function CC.bail_out_const_call(
     ret = @invoke CC.bail_out_const_call(
         analyzer::ToplevelAbstractAnalyzer, result::CC.MethodCallResult, si::CC.StmtInfo,
         match::CC.MethodMatch, sv::CC.InferenceState)
-    if ret && match.method.name === :getproperty && result.rt === Union{}
+    if ret && match.method.name in PROPERTY_ACCESS_FUNCTION_NAMES && result.rt === Union{}
         return false
     end
     return ret
@@ -490,7 +495,7 @@ cached_return_mentions_missing(@nospecialize(rt)) =
 function _cached_return_mentions_missing(@nospecialize(rt), depth::Int, budget::Int)
     (depth > MAX_TYPE_PARAMETER_DEPTH || budget ≤ 0) && return false, budget
     # `Vararg` may be the last field of a tuple `PartialStruct`
-    typ = rt isa Union{TypeVar,Core.TypeofVararg} ? rt : CC.widenconst(rt)
+    typ = rt isa TypeVar ? rt : rt isa Core.TypeofVararg ? rt : CC.widenconst(rt)
     found, budget = _mentions_missing(typ, depth, budget)
     found && return true, budget
     if rt isa Core.PartialStruct
@@ -989,7 +994,7 @@ end
 
 function has_missing_member(@nospecialize t)
     t = CC.widenconst(t)
-    return t isa Union && any(@nospecialize(u)->u===Missing, Base.uniontypes(t))
+    return t isa Union && CC.contains_is(Base.uniontypes(t), Missing)
 end
 
 has_base_method_match(matches::CC.MethodMatches) = has_base_method_match(matches.info)
@@ -1065,6 +1070,42 @@ function CC.builtin_tfunction(analyzer::LSAnalyzer,
         report_builtin_error!(analyzer, sv, f, argtypes, offset)
     end
     return ret
+end
+
+# `modifyfield!` is inferred by `abstract_modifyop!` instead of `builtin_tfunction`
+@static if hasmethod(CC.abstract_modifyop!,
+        Tuple{CC.AbstractInterpreter, Any, Vector{Any}, CC.StmtInfo,
+              Union{Vector{CC.VarState},Nothing}, CC.AbsIntState})
+function CC.abstract_modifyop!(
+        analyzer::LSAnalyzer, @nospecialize(ff), argtypes::Vector{Any}, si::CC.StmtInfo,
+        vtypes::Union{Vector{CC.VarState},Nothing}, sv::CC.InferenceState
+    )
+    report_modifyfield_error!(analyzer, ff, argtypes, sv)
+    return @invoke CC.abstract_modifyop!(
+        analyzer::ToplevelAbstractAnalyzer, ff::Any, argtypes::Vector{Any}, si::CC.StmtInfo,
+        vtypes::Union{Vector{CC.VarState},Nothing}, sv::CC.AbsIntState)
+end
+else
+function CC.abstract_modifyop!(
+        analyzer::LSAnalyzer, @nospecialize(ff), argtypes::Vector{Any}, si::CC.StmtInfo,
+        sv::CC.InferenceState
+    )
+    report_modifyfield_error!(analyzer, ff, argtypes, sv)
+    return @invoke CC.abstract_modifyop!(
+        analyzer::ToplevelAbstractAnalyzer, ff::Any, argtypes::Vector{Any}, si::CC.StmtInfo,
+        sv::CC.AbsIntState)
+end
+end
+
+function report_modifyfield_error!(
+        analyzer::LSAnalyzer, @nospecialize(ff), argtypes::Vector{Any}, sv::CC.InferenceState
+    )
+    ff === modifyfield! && length(argtypes) ≥ 3 || return nothing
+    obj, name = CC.unwrapva(argtypes[2]), CC.unwrapva(argtypes[3])
+    𝕃ᵢ = CC.typeinf_lattice(analyzer)
+    CC.modifyfield!_tfunc(𝕃ᵢ, obj, name, Any, Any, Symbol) === Union{} || return nothing
+    report_fieldaccess!(analyzer, sv, setfield!, Any[obj, name], report_offset(analyzer, sv))
+    return nothing
 end
 
 function CC.abstract_eval_special_value(analyzer::LSAnalyzer, @nospecialize(e), sstate::CC.StatementState, sv::CC.InferenceState)
@@ -1161,7 +1202,10 @@ Abstract type for error reports analyzed by [`LSAnalyzer`](@ref).
 
 Subtypes:
 - `UndefVarErrorReport`: Undefined global bindings (corresponding to `UndefVarError`)
-- `FieldErrorReport`: Access to non-existent struct fields (corresponding to `FieldError`)
+- `FieldErrorReport`: Reads of or writes to non-existent struct fields
+  (corresponding to `FieldError`)
+- `ImmutableFieldWriteReport`: Writes to fields of immutable objects
+- `ConstFieldWriteReport`: Writes to `const` fields of mutable objects
 - `BoundsErrorReport`: Out-of-bounds field access by index (corresponding to `BoundsError`)
 - `MethodErrorReport`: Errors that raise `MethodError` at runtime
   * `NoMethodMatchReport`: No matching method for a call (a dispatch failure)
@@ -1257,11 +1301,14 @@ end
 @jetreport struct FieldErrorReport <: JETLSErrorReport
     @nospecialize type
     field::Symbol
+    write::Bool
     vst_offset::Int
 end
 function JETInterface.print_report_message(io::IO, r::FieldErrorReport)
     typ = r.type::Union{UnionAll,DataType}
-    flds = join(map(n->"`$n`", fieldnames(typ)), ", ")
+    # `fieldnames` throws for a type without a definite number of fields, e.g. `Tuple{Vararg{Int}}`
+    nflds = CC.fieldcount_noerror(typ)
+    flds = something(nflds, 0) == 0 ? nothing : join(map(n->"`$n`", fieldnames(typ)), ", ")
     if typ <: Tuple
         typ = Tuple # reproduce base error message
     end
@@ -1272,11 +1319,34 @@ function JETInterface.print_report_message(io::IO, r::FieldErrorReport)
     else
         tname = nameof(typ)
     end
-    return print(io, lazy"FieldError: type `$tname` has no field `$(r.field)`, available fields: $flds")
+    print(io, lazy"FieldError: type `$tname` has no field `$(r.field)`")
+    flds === nothing || print(io, lazy", available fields: $flds")
+    return nothing
 end
 inference_error_report_stack_impl(r::FieldErrorReport) = (length(r.vst)-r.vst_offset):-1:1
 inference_error_report_severity_impl(::FieldErrorReport) = DiagnosticSeverity.Warning
 scope_offset_impl(r::FieldErrorReport) = r.vst_offset
+
+@jetreport struct ImmutableFieldWriteReport <: JETLSErrorReport
+    type::DataType
+    vst_offset::Int
+end
+JETInterface.print_report_message(io::IO, r::ImmutableFieldWriteReport) =
+    print(io, lazy"immutable struct of type `$(nameof(r.type))` cannot be changed")
+inference_error_report_stack_impl(r::ImmutableFieldWriteReport) = (length(r.vst)-r.vst_offset):-1:1
+inference_error_report_severity_impl(::ImmutableFieldWriteReport) = DiagnosticSeverity.Warning
+scope_offset_impl(r::ImmutableFieldWriteReport) = r.vst_offset
+
+@jetreport struct ConstFieldWriteReport <: JETLSErrorReport
+    type::DataType
+    field::Symbol
+    vst_offset::Int
+end
+JETInterface.print_report_message(io::IO, r::ConstFieldWriteReport) =
+    print(io, lazy"const field `$(r.field)` of type `$(nameof(r.type))` cannot be changed")
+inference_error_report_stack_impl(r::ConstFieldWriteReport) = (length(r.vst)-r.vst_offset):-1:1
+inference_error_report_severity_impl(::ConstFieldWriteReport) = DiagnosticSeverity.Warning
+scope_offset_impl(r::ConstFieldWriteReport) = r.vst_offset
 
 @jetreport struct BoundsErrorReport <: JETLSErrorReport
     @nospecialize a
@@ -1367,16 +1437,18 @@ function report_fieldaccess!(
     obj, name = argtypes[1], argtypes[2]
     s00 = CC.widenconst(obj)
 
-    if issetfield!
-        if !CC._mutability_errorcheck(s00)
-            # msg = lazy"setfield!: immutable struct of type $s00 cannot be changed"
-            # report = BuiltinErrorReport(sv, setfield!, msg, offset)
-            # add_new_report!(analyzer, sv.result, report)
-            return true
+    isa(name, Const) || return false
+    namev = name.val
+    namev isa Symbol || namev isa Int || return false
+
+    if issetfield! && !CC._mutability_errorcheck(s00)
+        objtyp = Base.unwrap_unionall(s00)
+        if objtyp isa DataType
+            add_new_report!(analyzer, sv.result, ImmutableFieldWriteReport(sv, objtyp, offset))
         end
+        return true
     end
 
-    isa(name, Const) || return false
     f === getfield && is_type_kind_getproperty_fallback(sv, obj) && return false
     s = Base.unwrap_unionall(s00)
     if CC.isType(s)
@@ -1409,19 +1481,26 @@ function report_fieldaccess!(
     fidx = CC._getfield_fieldindex(s, name)
     if fidx !== nothing
         nf = length(Base.datatype_fieldtypes(s))
-        1 ≤ fidx ≤ nf && return false
+        if 1 ≤ fidx ≤ nf
+            issetfield! && isconst(s, fidx) || return false
+            add_new_report!(analyzer, sv.result,
+                ConstFieldWriteReport(sv, s, fieldname(s, fidx), offset))
+            return true
+        end
     end
 
-    namev = (name::Const).val
     objtyp = s
     if namev isa Symbol
         if f === getfield
             offset = direct_transparent_getproperty_offset(sv, offset)
         end
-        add_new_report!(analyzer, sv.result, FieldErrorReport(sv, objtyp, namev, offset))
-    elseif namev isa Int
+        # A write to a missing field fails at the `fieldtype(typeof(x), f)` call of the
+        # default `setproperty!` and the like, before it reaches `setfield!`
+        write = f === setfield! || (f === fieldtype && is_property_write_frame(sv))
+        add_new_report!(analyzer, sv.result, FieldErrorReport(sv, objtyp, namev, write, offset))
+    else
         add_new_report!(analyzer, sv.result, BoundsErrorReport(sv, objtyp, namev, offset))
-    else error("invalid field analysis") end
+    end
     return true
 end
 
@@ -1439,6 +1518,17 @@ function is_type_kind_getproperty_fallback(sv::CC.InferenceState, @nospecialize(
 end
 else
 is_type_kind_getproperty_fallback(::CC.InferenceState, @nospecialize(_)) = false
+end
+
+const PROPERTY_WRITE_FUNCTION_TYPES = (
+    typeof(setproperty!), typeof(swapproperty!), typeof(replaceproperty!),
+    typeof(setpropertyonce!))
+
+function is_property_write_frame(sv::CC.InferenceState)
+    def = sv.linfo.def
+    def isa Method || return false
+    sig = Base.unwrap_unionall(def.sig)
+    return sig isa DataType && CC.contains_is(PROPERTY_WRITE_FUNCTION_TYPES, sig.parameters[1])
 end
 
 # TODO Replace this hack with a general report provenance attribution system
@@ -2366,9 +2456,6 @@ end
 # DeprecatedCallReport
 # --------------------
 
-# Unlike `lowering/deprecated-*`, the diagnostic of this report is not tagged with
-# `DiagnosticTag.Deprecated`, since inference diagnostics span the whole line of the call,
-# which clients would render struck through.
 @jetreport struct DeprecatedCallReport <: JETLSErrorReport
     message::String
 end
@@ -2406,9 +2493,9 @@ function report_deprecated_call!(
     # method, and the calls in them are not the uses of deprecated methods
     def = sv.linfo.def
     def isa Method && deprecated_method_message(def, world) !== nothing && return false
-    # `lowering/deprecated-function` reports the uses of a function whose methods are all
-    # deprecated, but only where the function is written as a global name, not e.g. where a
-    # function returned by another call is called
+    # Lowering analysis reports `deprecation/method` for the uses of a function whose
+    # methods are all deprecated, but only where the function is written as a global name,
+    # not e.g. where a function returned by another call is called
     if func === Core.kwcall && length(arginfo.argtypes) ≥ 3
         func = CC.singleton_type(arginfo.argtypes[3])
     end
@@ -2421,8 +2508,8 @@ function report_deprecated_call!(
 end
 
 # Whether the current statement of `sv` writes `func` as a global name, e.g. `f` or `Mod.f`,
-# whose uses `lowering/deprecated-function` reports, as the function to call or as an
-# argument of e.g. `Core.kwcall`
+# whose uses lowering analysis reports as `deprecation/method`, as the function to call or
+# as an argument of e.g. `Core.kwcall`
 function writes_global_name(sv::CC.InferenceState, @nospecialize(func), world::UInt)
     stmt = sv.src.code[sv.currpc]
     Meta.isexpr(stmt, :(=)) && (stmt = stmt.args[2])

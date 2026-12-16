@@ -78,7 +78,7 @@ function store_lsp_config!(tracker::ConfigChangeTracker, server::Server, @nospec
     for msg in migrate_deprecated_config!(config_dict)
         show_warning_message(server, msg)
     end
-    store!(server.state.config_manager) do old_data::ConfigManagerData
+    store!(server.state.config_manager) do old_data
         new_lsp_config = parse_config_dict(config_dict)
         if new_lsp_config isa AbstractString
             show_error_message(server, new_lsp_config)
@@ -91,7 +91,7 @@ function store_lsp_config!(tracker::ConfigChangeTracker, server::Server, @nospec
 end
 
 function delete_lsp_config!(tracker::ConfigChangeTracker, server::Server)
-    store!(server.state.config_manager) do old_data::ConfigManagerData
+    store!(server.state.config_manager) do old_data
         new_data = ConfigManagerData(old_data; lsp_config=EMPTY_CONFIG)
         track_setting_changes(tracker, old_data.settings, new_data.settings)
         return new_data, nothing

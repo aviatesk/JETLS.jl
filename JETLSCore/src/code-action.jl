@@ -50,23 +50,35 @@ function handle_CodeActionRequest(
             code_actions, server, uri, msg.params.context.diagnostics)
         return send(server, CodeActionResponse(; id = msg.id, result = code_actions))
     end
+    diagnostics = msg.params.context.diagnostics
     if wants_quickfix_actions
-        quickfix_code_actions!(code_actions, server, uri, msg.params.context.diagnostics)
+        quickfix_code_actions!(code_actions, server, uri, diagnostics)
     end
-    if wants_kindless_actions
+    wants_disable_actions = wants_quickfix_actions && any(is_disableable_diagnostic, diagnostics)
+    wants_directive_code_removal_actions =
+        wants_quickfix_actions && any(is_judged_directive_diagnostic, diagnostics)
+    if wants_kindless_actions || wants_disable_actions || wants_directive_code_removal_actions
         result = get_file_info(server.state, uri, cancel_flag)
         if result isa ResponseError
             return send(server, CodeActionResponse(; id = msg.id, result = nothing, error = result))
         elseif !isnothing(result)
             fi = result
-            range = adjust_range(server.state, uri, msg.params.range)
-            testrunner_code_actions!(code_actions, uri, fi, range)
-            macro_expansion_code_actions!(code_actions, server, uri, fi, range)
-            type_annotation_code_actions!(code_actions, server, uri, fi, range)
+            if wants_disable_actions
+                disable_diagnostic_code_actions!(code_actions, server, uri, fi, diagnostics)
+            end
+            if wants_directive_code_removal_actions
+                directive_code_removal_code_actions!(code_actions, server, uri, fi, diagnostics)
+            end
+            if wants_kindless_actions
+                range = adjust_range(server.state, uri, msg.params.range)
+                testrunner_code_actions!(code_actions, uri, fi, range)
+                macro_expansion_code_actions!(code_actions, server, uri, fi, range)
+                type_annotation_code_actions!(code_actions, server, uri, fi, range)
+            end
         end
-        # When the file info is unavailable (`isnothing(result)`), skip the kindless actions
-        # but still return any quickfix actions accumulated above, since those are derived
-        # from the request's diagnostics and do not depend on the file cache.
+        # When the file info is unavailable (`isnothing(result)`), skip the actions that
+        # need it but still return the quickfix actions accumulated above, since those are
+        # derived from the request's diagnostics and do not depend on the file cache.
     end
     return send(server, CodeActionResponse(; id = msg.id, result = code_actions))
 end
@@ -83,7 +95,174 @@ function quickfix_code_actions!(
     orphaned_docstring_code_actions!(code_actions, uri, diagnostics)
     abstract_ref_field_code_actions!(code_actions, uri, diagnostics)
     missing_concretization_code_actions!(code_actions, server, diagnostics)
+    invalid_directive_code_actions!(code_actions, uri, diagnostics)
     return code_actions
+end
+
+is_disableable_diagnostic(diagnostic::Diagnostic) =
+    ((diagnostic.source == DIAGNOSTIC_SOURCE_LIVE ||
+      diagnostic.source == DIAGNOSTIC_SOURCE_SAVE) &&
+     diagnostic.code isa String && diagnostic.code ∉ DIRECTIVE_UNSUPPRESSIBLE_CODES &&
+     diagnostic.code != CODE_LOADING_SKIPPED_CODE)
+
+# Offers to suppress each diagnostic with a `# jetls: disable-next=<code>` comment above the
+# innermost statement containing it, or by appending the code to such a comment if any.
+function disable_diagnostic_code_actions!(
+        code_actions::Vector{Union{CodeAction,Command}}, server::Server, uri::URI,
+        fi::FileInfo, diagnostics::Vector{Diagnostic}
+    )
+    st0_top = build_syntax_tree(fi)
+    directives = something(parse_diagnostic_directives(fi), DiagnosticDirective[])
+    for diagnostic in diagnostics
+        is_disableable_diagnostic(diagnostic) || continue
+        code = diagnostic.code::String
+        pos = adjust_position(server.state, uri, diagnostic.range.start)
+        first_byte = @something directive_target_byte(fi, st0_top, pos) continue
+        edit = @something disable_diagnostic_edit(fi, first_byte, directives, code) continue
+        edit_uri, range = unadjust_range(server.state, uri, edit.range)
+        push!(code_actions, CodeAction(;
+            title = "Disable `$code` for this statement",
+            kind = CodeActionKind.QuickFix,
+            diagnostics = Diagnostic[diagnostic],
+            edit = WorkspaceEdit(;
+                changes = Dict{URI,Vector{TextEdit}}(
+                    edit_uri => TextEdit[TextEdit(; range, newText = edit.newText)]))))
+    end
+    return code_actions
+end
+
+# The first byte of the innermost statement (a child of a block or of the top level) that
+# contains `pos` and starts its line, so that a directive can be inserted on the line above.
+function directive_target_byte(fi::FileInfo, st0_top::SyntaxTree, pos::Position)
+    textbuf = fi.parsed_stream.textbuf
+    byte = max(first_text_byte(textbuf), xy_to_offset(fi, pos))
+    # ranges that cover whole lines (those of full analysis on Julia 1.13) start at the
+    # indentation, or at the parentheses around the statement
+    while byte ≤ length(textbuf) &&
+            (textbuf[byte] == UInt8(' ') || textbuf[byte] == UInt8('\t') || textbuf[byte] == UInt8('('))
+        byte += 1
+    end
+    byte ≤ length(textbuf) || return nothing
+    ancestors = byte_ancestors(st0_top, byte)
+    for i = 1:length(ancestors)-1
+        statement, parent = ancestors[i], ancestors[i+1]
+        if JS.head(parent) === :block
+            # the body of a short-form function or `->` is wrapped in a block that is not in
+            # the source, and Julia 1.13 reports its diagnostics at the line of the definition
+            JS.byte_range(parent) == JS.byte_range(statement) && continue
+        else
+            JS.head(parent) === :toplevel || continue
+        end
+        # the syntax tree drops the parentheses around a statement
+        first_byte = JS.first_byte(statement)
+        while first_byte > first_text_byte(textbuf) && textbuf[first_byte-1] == UInt8('(')
+            first_byte -= 1
+        end
+        starts_line(textbuf, first_byte) && return first_byte
+    end
+    return nothing
+end
+
+function disable_diagnostic_edit(
+        fi::FileInfo, first_byte::Int, directives::Vector{DiagnosticDirective}, code::String
+    )
+    i = findlast(directives) do directive
+        is_disable_next(directive) && directive.target_first_byte == first_byte
+    end
+    if i !== nothing
+        directive = directives[i]
+        code in directive.codes && return nothing
+        pos = offset_to_xy(fi, last(directive.codes_range) + 1)
+        return TextEdit(; range = Range(; start = pos, var"end" = pos), newText = ",$code")
+    end
+    textbuf = fi.parsed_stream.textbuf
+    line_first_byte = first_byte
+    while line_first_byte > first_text_byte(textbuf) && textbuf[line_first_byte-1] != UInt8('\n')
+        line_first_byte -= 1
+    end
+    indent = String(textbuf[line_first_byte:first_byte-1])
+    pos = offset_to_xy(fi, line_first_byte)
+    return TextEdit(;
+        range = Range(; start = pos, var"end" = pos),
+        newText = "$indent# jetls: disable-next=$code\n")
+end
+
+is_judged_directive_diagnostic(diagnostic::Diagnostic) =
+    diagnostic.code == DIRECTIVE_UNFULFILLED_CODE || diagnostic.code == DIRECTIVE_UNUSED_CODE
+
+# Offers to remove the code of each `directive/unfulfilled` or `directive/unused`
+# diagnostic from its directive. The edit is computed from the current text, as a
+# diagnostic of full analysis is stale after the edits since the last save, and is not
+# offered when the range of the diagnostic no longer holds the code that its message names.
+function directive_code_removal_code_actions!(
+        code_actions::Vector{Union{CodeAction,Command}}, server::Server, uri::URI,
+        fi::FileInfo, diagnostics::Vector{Diagnostic}
+    )
+    directives = @something parse_diagnostic_directives(fi) return code_actions
+    for diagnostic in diagnostics
+        is_judged_directive_diagnostic(diagnostic) || continue
+        range = adjust_range(server.state, uri, diagnostic.range)
+        message = diagnostic.message
+        message isa String || (message = message.value)
+        for directive in directives, (code, code_range) in zip(directive.codes, directive.code_ranges)
+            byte_range_to_range(code_range, fi) == range && occursin("`$code`", message) || continue
+            title, delete_range = directive_code_deletion(directive, code_range, fi)
+            edit_uri, edit_range =
+                unadjust_range(server.state, uri, byte_range_to_range(delete_range, fi))
+            # the version lets the client reject the edit if this request has overtaken a
+            # change; that of a notebook is not the version of its cells
+            version = get_notebook_uri_for_cell(server.state, edit_uri) === nothing ?
+                fi.version : null
+            push!(code_actions, CodeAction(;
+                title,
+                kind = CodeActionKind.QuickFix,
+                diagnostics = Diagnostic[diagnostic],
+                isPreferred = true,
+                edit = text_document_workspace_edit(server, edit_uri, version,
+                    TextEdit(; range = edit_range, newText = ""))))
+            break
+        end
+    end
+    return code_actions
+end
+
+# The bytes to delete to remove the code at `code_range` from `directive`: the code with the
+# comma between it and the previous code, or the next one if it is the first, or the whole
+# directive if it lists no other code, valid or not.
+function directive_code_deletion(
+        directive::DiagnosticDirective, code_range::UnitRange{Int}, fi::FileInfo
+    )
+    textbuf = fi.parsed_stream.textbuf
+    (; comment_range, codes_range) = directive
+    prev_last_byte = next_first_byte = 0
+    for m in eachmatch(DIAGNOSTIC_DIRECTIVE_CODE_REGEX, String(textbuf[codes_range]))
+        first_byte = first(codes_range) + m.offset - 1
+        if first_byte < first(code_range)
+            prev_last_byte = first_byte + ncodeunits(m.match) - 1
+        elseif first_byte > first(code_range)
+            next_first_byte = first_byte
+            break
+        end
+    end
+    title = "Remove diagnostic code from directive"
+    prev_last_byte == 0 || return title, (prev_last_byte + 1):last(code_range)
+    next_first_byte == 0 || return title, first(code_range):(next_first_byte - 1)
+    first_byte, last_byte = first(comment_range), last(comment_range)
+    if directive.target_first_byte == 0
+        # a `*-line` directive follows code on its line
+        while textbuf[first_byte-1] == UInt8(' ') || textbuf[first_byte-1] == UInt8('\t')
+            first_byte -= 1
+        end
+    else
+        # a `*-next` directive is on a line of its own
+        while first_byte > first_text_byte(textbuf) && textbuf[first_byte-1] != UInt8('\n')
+            first_byte -= 1
+        end
+        while last_byte < length(textbuf) && textbuf[last_byte] != UInt8('\n')
+            last_byte += 1
+        end
+    end
+    return "Remove directive", first_byte:last_byte
 end
 
 first_syntax_node(nodes::SyntaxList) = isempty(nodes) ? nothing : nodes[1]
@@ -149,7 +328,7 @@ function push_code_view_action!(
 end
 
 function toplevel_contains_macrocall(st0::SyntaxTree)
-    found = traverse(st0) do st::SyntaxTree
+    found = traverse(st0) do st
         JS.head(st) === :macrocall || return nothing
         return TraversalReturn(true; terminate=true)
     end
@@ -169,8 +348,8 @@ function unused_variable_code_actions!(
     )
     for diagnostic in diagnostics
         code = diagnostic.code
-        if code == LOWERING_UNUSED_ARGUMENT_CODE || code == LOWERING_UNUSED_LOCAL_CODE
-            if code == LOWERING_UNUSED_LOCAL_CODE
+        if code == BINDING_UNUSED_ARGUMENT_CODE || code == BINDING_UNUSED_LOCAL_CODE
+            if code == BINDING_UNUSED_LOCAL_CODE
                 add_explicit_return_unused_var_code_action!(code_actions, uri, diagnostic)
             end
             is_kwarg = let data = diagnostic.data
@@ -180,10 +359,10 @@ function unused_variable_code_actions!(
                 add_rename_unused_var_code_action!(code_actions, uri, diagnostic;
                     allow_unused_underscore)
             end
-            if code == LOWERING_UNUSED_LOCAL_CODE
+            if code == BINDING_UNUSED_LOCAL_CODE
                 add_delete_unused_var_code_action!(code_actions, uri, diagnostic)
             end
-        elseif code == LOWERING_UNUSED_ASSIGNMENT_CODE
+        elseif code == BINDING_UNUSED_ASSIGNMENT_CODE
             add_explicit_return_unused_var_code_action!(code_actions, uri, diagnostic)
             add_delete_unused_var_code_action!(code_actions, uri, diagnostic)
         end
@@ -232,7 +411,7 @@ function abstract_ref_field_code_actions!(
         diagnostics::Vector{Diagnostic}
     )
     for diagnostic in diagnostics
-        diagnostic.code == TOPLEVEL_ABSTRACT_FIELD_CODE || continue
+        diagnostic.code == DEFINITION_ABSTRACT_FIELD_CODE || continue
         data = diagnostic.data
         data isa AbstractRefFieldData || continue
         push!(code_actions, CodeAction(;
@@ -350,7 +529,7 @@ function sort_imports_code_actions!(
         uri::URI, diagnostics::Vector{Diagnostic}
     )
     for diagnostic in diagnostics
-        diagnostic.code == LOWERING_UNSORTED_IMPORT_NAMES_CODE || continue
+        diagnostic.code == IMPORT_UNSORTED_NAMES_CODE || continue
         data = diagnostic.data
         data isa UnsortedImportData || continue
         push!(code_actions, CodeAction(;
@@ -365,12 +544,32 @@ function sort_imports_code_actions!(
     return code_actions
 end
 
+function invalid_directive_code_actions!(
+        code_actions::Vector{Union{CodeAction,Command}}, uri::URI,
+        diagnostics::Vector{Diagnostic}
+    )
+    for diagnostic in diagnostics
+        diagnostic.code == DIRECTIVE_INVALID_CODE || continue
+        data = diagnostic.data
+        data isa InvalidDirectiveData || continue
+        push!(code_actions, CodeAction(;
+            title = "Replace with `$(data.replacement)`",
+            kind = CodeActionKind.QuickFix,
+            diagnostics = Diagnostic[diagnostic],
+            isPreferred = true,
+            edit = WorkspaceEdit(;
+                changes = Dict{URI,Vector{TextEdit}}(
+                    uri => TextEdit[TextEdit(; range=diagnostic.range, newText=data.replacement)]))))
+    end
+    return code_actions
+end
+
 function ambiguous_soft_scope_code_actions!(
         code_actions::Vector{Union{CodeAction,Command}}, uri::URI,
         diagnostics::Vector{Diagnostic}
     )
     for diagnostic in diagnostics
-        diagnostic.code == LOWERING_AMBIGUOUS_SOFT_SCOPE_CODE || continue
+        diagnostic.code == BINDING_AMBIGUOUS_SOFT_SCOPE_CODE || continue
         data = diagnostic.data
         data isa AmbiguousSoftScopeData || continue
         insert_pos = Position(; line = diagnostic.range.start.line, character = 0)
@@ -402,7 +601,7 @@ function orphaned_docstring_code_actions!(
         diagnostics::Vector{Diagnostic}
     )
     for diagnostic in diagnostics
-        diagnostic.code == LOWERING_ORPHANED_DOCSTRING_CODE || continue
+        diagnostic.code == DOCSTRING_ORPHANED_CODE || continue
         data = diagnostic.data
         data isa OrphanedDocstringData || continue
         push!(code_actions, CodeAction(;
@@ -421,7 +620,7 @@ function missing_concretization_code_actions!(
         diagnostics::Vector{Diagnostic}
     )
     for diagnostic in diagnostics
-        diagnostic.code == TOPLEVEL_MISSING_CONCRETIZATION_CODE || continue
+        diagnostic.code == CODE_LOADING_MISSING_CONCRETIZATION_CODE || continue
         data = diagnostic.data
         data isa MissingConcretizationData || continue
         config_path = @something jetls_config_path_for_code_action(server) continue

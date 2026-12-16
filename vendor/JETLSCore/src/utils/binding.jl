@@ -37,7 +37,7 @@ binding_has_source_name(ctx3::JL.AbstractLoweringContext, binding::JL.BindingInf
 # global instead.
 function user_written_global_nodes(ctx3::JL.VariableAnalysisContext, st3::SyntaxTree)
     nodes = Dict{JL.IdTag,SyntaxTree}()
-    traverse(st3) do st3′::SyntaxTree
+    traverse(st3) do st3′
         JS.head(st3′) === :bindingid || return nothing
         binfo = JL.get_binding(ctx3, st3′)
         binfo.kind === :global || return nothing
@@ -412,7 +412,7 @@ end
 const _IMPLICIT_BINDING_NAMES = ("__context__", "__module__", "__source__")
 
 function find_target_binding(ctx3::JL.VariableAnalysisContext, st3::SyntaxTree, offset::Int)
-    return traverse(st3) do st3′::SyntaxTree
+    return traverse(st3) do st3′
         k = JS.head(st3′)
         if k === :lambda && is_kwcall_lambda(ctx3, st3′)
             # Don't select a binding with `kwcall` definition.
@@ -551,7 +551,7 @@ function generated_method_ids(
     ids = Set{JL.IdTag}()
     generator_names = Set{String}()
     generator_index = Base.fieldindex(BS.SyntaxGeneratedFunctionStub, :gen) + 1
-    traverse(st3) do st3′::SyntaxTree
+    traverse(st3) do st3′
         JS.head(st3′) in (:inert, :syntaxinert) && return traversal_no_recurse
         JS.head(st3′) === :meta || return nothing
         JS.numchildren(st3′) == 2 || return nothing
@@ -621,7 +621,7 @@ function synthetic_parameter_remap(
     isempty(parameters) && return remap
     # Synthetic parameters retain the source ranges of the generated arguments.
     # Same-named arguments in nested lambdas have their own source ranges.
-    traverse(st3) do node::SyntaxTree
+    traverse(st3) do node
         JS.head(node) === :lambda || return nothing
         for (name, binding) in generated_lambda_argument_bindings(ctx3, node)
             source = @something get(parameters, name, nothing) continue
@@ -782,7 +782,7 @@ function collect_generated_inert_resolutions(
     isempty(method_ids) && return resolutions
     generators = @NamedTuple{
         range::UnitRange{Int}, context_module::Module, args::Dict{String,SyntaxTree}}[]
-    traverse(st3) do st3′::SyntaxTree
+    traverse(st3) do st3′
         lambda = @something generated_method_lambda(st3′, method_ids) return nothing
         context_module = JL.get_binding(ctx3, st3′[1]).mod
         context_module isa Module || return traversal_no_recurse
@@ -791,7 +791,7 @@ function collect_generated_inert_resolutions(
         return traversal_no_recurse
     end
     isempty(generators) && return resolutions
-    foreach_quoted_code(ctx3.layer.mod, world, st0) do content::SyntaxTree
+    foreach_quoted_code(ctx3.layer.mod, world, st0) do content
         range = JS.byte_range(content)
         is_generated_inert_range(ctx3.layer.mod, world, st0, range) || return nothing
         # The generator of the innermost generated function enclosing the quote
@@ -1018,7 +1018,7 @@ function enclosing_quoted_code(
     )
     best = Ref{Union{Nothing,SyntaxTree}}(nothing)
     best_len = Ref(typemax(Int))
-    foreach_quoted_code(context_module, world, st0) do content::SyntaxTree
+    foreach_quoted_code(context_module, world, st0) do content
         range = JS.byte_range(content)
         if offset in range && length(range) < best_len[]
             best[] = content
@@ -1122,8 +1122,8 @@ function select_export_public_binding(
     isempty(bas) && return nothing
     parent = bas[1]
     i = let offset=offset; @something findfirst(
-        j::Int -> JS.head(parent[j]) === :identifier && offset in JS.byte_range(parent[j]),
-            1:JS.numchildren(parent)) return nothing; end
+        j -> JS.head(parent[j]) === :identifier && offset in JS.byte_range(parent[j]),
+        1:JS.numchildren(parent)) return nothing; end
     name_node = parent[i]
     (; ctx3, st3) = try
         jl_lower_for_scope_resolution(context_module, world, name_node; soft_scope)
@@ -1209,7 +1209,7 @@ function lookup_binding_definitions(st3::SyntaxTree, binfo::JL.BindingInfo)
 end
 
 function _lookup_binding_definitions!(sl::SyntaxList, st3::SyntaxTree, binding_id::Int)
-    traverse(st3) do st3′::SyntaxTree
+    traverse(st3) do st3′
         if JS.head(st3′) in (:(=), :kw) && JS.numchildren(st3′) ≥ 2
             lhs = st3′[1]
             if is_same_binding(lhs, binding_id)

@@ -808,7 +808,7 @@ end
 function get_sort_imports_code_actions(text::AbstractString)
     uri = LOWERING_DIAGNOSTICS_URI
     diagnostics = get_lowering_diagnostics(text;
-        code = JETLSCore.LOWERING_UNSORTED_IMPORT_NAMES_CODE)
+        code = JETLSCore.IMPORT_UNSORTED_NAMES_CODE)
     code_actions = Union{CodeAction,Command}[]
     JETLSCore.sort_imports_code_actions!(code_actions, uri, diagnostics)
     return code_actions, uri
@@ -873,14 +873,14 @@ end
         @test length(code_actions) == 1
         action = only(code_actions)
         @test length(action.diagnostics) == 1
-        @test action.diagnostics[1].code == JETLSCore.LOWERING_UNSORTED_IMPORT_NAMES_CODE
+        @test action.diagnostics[1].code == JETLSCore.IMPORT_UNSORTED_NAMES_CODE
     end
 end
 
 function get_unused_import_code_actions(marked_text::AbstractString)
     text, positions = JETLSCore.get_text_and_positions(marked_text)
     uri = LOWERING_DIAGNOSTICS_URI
-    diagnostics = get_lowering_diagnostics(text; code = JETLSCore.LOWERING_UNUSED_IMPORT_CODE)
+    diagnostics = get_lowering_diagnostics(text; code = JETLSCore.IMPORT_UNUSED_CODE)
     code_actions = Union{CodeAction,Command}[]
     JETLSCore.delete_range_code_actions!(code_actions, uri, diagnostics)
     return code_actions, uri, positions
@@ -992,7 +992,7 @@ end
     for text in ("using Base: sin, # Trigonometric functions\n    cos\nsin(1.0)",
                  "@eval using Base: cos",
                  "@eval import Base.cos")
-        diagnostic = only(get_lowering_diagnostics(text; code = JETLSCore.LOWERING_UNUSED_IMPORT_CODE))
+        diagnostic = only(get_lowering_diagnostics(text; code = JETLSCore.IMPORT_UNUSED_CODE))
         @test diagnostic.data === nothing
     end
 end
@@ -1000,7 +1000,7 @@ end
 function get_undef_export_code_actions(marked_text::AbstractString)
     text, positions = JETLSCore.get_text_and_positions(marked_text)
     uri = LOWERING_DIAGNOSTICS_URI
-    diagnostics = get_lowering_diagnostics(text; code = JETLSCore.LOWERING_UNDEF_EXPORT_CODE)
+    diagnostics = get_lowering_diagnostics(text; code = JETLSCore.BINDING_UNDEF_EXPORT_CODE)
     code_actions = Union{CodeAction,Command}[]
     JETLSCore.delete_range_code_actions!(code_actions, uri, diagnostics)
     return code_actions, uri, positions
@@ -1088,7 +1088,7 @@ end
     # No quick fix when it would delete a comment
     for text in ("export sin, # Trigonometric functions\n    undef_a",
                  "export\n    # Deprecated\n    undef_a")
-        diagnostic = only(get_lowering_diagnostics(text; code = JETLSCore.LOWERING_UNDEF_EXPORT_CODE))
+        diagnostic = only(get_lowering_diagnostics(text; code = JETLSCore.BINDING_UNDEF_EXPORT_CODE))
         @test diagnostic.data === nothing
     end
 end
@@ -1096,7 +1096,7 @@ end
 function get_undef_import_code_actions(marked_text::AbstractString)
     text, positions = JETLSCore.get_text_and_positions(marked_text)
     uri = LOWERING_DIAGNOSTICS_URI
-    diagnostics = get_lowering_diagnostics(text; code = JETLSCore.LOWERING_UNDEF_IMPORT_CODE)
+    diagnostics = get_lowering_diagnostics(text; code = JETLSCore.BINDING_UNDEF_IMPORT_CODE)
     code_actions = Union{CodeAction,Command}[]
     JETLSCore.delete_range_code_actions!(code_actions, uri, diagnostics)
     return code_actions, uri, positions
@@ -1172,7 +1172,7 @@ end
         @test edit.range == Range(; start=positions[1], var"end"=positions[2])
     end
     let diagnostic = only(get_lowering_diagnostics("import Base.sin, Base.:(undef_a)";
-            code = JETLSCore.LOWERING_UNDEF_IMPORT_CODE))
+            code = JETLSCore.BINDING_UNDEF_IMPORT_CODE))
         @test diagnostic.data === nothing
     end
 end
@@ -1181,7 +1181,7 @@ function get_unreachable_code_actions(marked_text::AbstractString)
     text, positions = JETLSCore.get_text_and_positions(marked_text)
     uri = LOWERING_DIAGNOSTICS_URI
     diagnostics = get_lowering_diagnostics(text;
-        code = JETLSCore.LOWERING_UNREACHABLE_CODE)
+        code = JETLSCore.CONTROL_UNREACHABLE_CODE)
     code_actions = Union{CodeAction,Command}[]
     JETLSCore.delete_range_code_actions!(code_actions, uri, diagnostics)
     return code_actions, uri, positions
@@ -1294,7 +1294,7 @@ function get_unused_label_code_actions(marked_text::AbstractString)
     text, positions = JETLSCore.get_text_and_positions(marked_text)
     uri = LOWERING_DIAGNOSTICS_URI
     diagnostics = get_lowering_diagnostics(text;
-        code = JETLSCore.LOWERING_UNUSED_LABEL_CODE)
+        code = JETLSCore.CONTROL_UNUSED_LABEL_CODE)
     code_actions = Union{CodeAction,Command}[]
     JETLSCore.delete_range_code_actions!(code_actions, uri, diagnostics)
     return code_actions, uri, positions
@@ -1313,7 +1313,7 @@ end
         @test action.title == "Remove unused label"
         @test action.isPreferred == true
         @test length(action.diagnostics) == 1
-        @test action.diagnostics[1].code == JETLSCore.LOWERING_UNUSED_LABEL_CODE
+        @test action.diagnostics[1].code == JETLSCore.CONTROL_UNUSED_LABEL_CODE
         edit = only(action.edit.changes[uri])
         @test edit.newText == ""
         @test edit.range.start == positions[1]
@@ -1339,7 +1339,7 @@ function get_ambiguous_soft_scope_code_actions(marked_text::AbstractString)
     text, positions = JETLSCore.get_text_and_positions(marked_text)
     uri = LOWERING_DIAGNOSTICS_URI
     diagnostics = get_lowering_diagnostics(text;
-        code = JETLSCore.LOWERING_AMBIGUOUS_SOFT_SCOPE_CODE,
+        code = JETLSCore.BINDING_AMBIGUOUS_SOFT_SCOPE_CODE,
         context_module = soft_scope_module)
     code_actions = Union{CodeAction,Command}[]
     JETLSCore.ambiguous_soft_scope_code_actions!(code_actions, uri, diagnostics)
@@ -1389,6 +1389,410 @@ end
         @test edit.range.start == positions[1]
         @test edit.range.var"end" == positions[1]
     end
+end
+
+function get_disable_diagnostic_code_actions(
+        marked_text::AbstractString, code::String;
+        source::String = JETLSCore.DIAGNOSTIC_SOURCE_SAVE
+    )
+    text, positions = JETLSCore.get_text_and_positions(marked_text)
+    filename = joinpath(@__DIR__, "test_code_action.jl")
+    fi = JETLSCore.FileInfo(#=version=#0, text, filename; cache_tree0 = true)
+    uri = filepath2uri(filename)
+    pos = only(positions)
+    diagnostic = Diagnostic(;
+        range = Range(; start = pos, var"end" = pos), message = "message", code, source)
+    code_actions = Union{CodeAction,Command}[]
+    JETLSCore.disable_diagnostic_code_actions!(
+        code_actions, JETLSCore.Server(), uri, fi, Diagnostic[diagnostic])
+    JETLSCore.check_syntax_tree0(fi)
+    return code_actions, text, uri
+end
+
+function apply_disable_diagnostic_code_action(marked_text::AbstractString, code::String; kwargs...)
+    code_actions, text, uri = get_disable_diagnostic_code_actions(marked_text, code; kwargs...)
+    action = only(code_actions)
+    @test action.title == "Disable `$code` for this statement"
+    @test action.kind == CodeActionKind.QuickFix
+    return apply_code_action(text, action, uri)
+end
+
+@testset "disable diagnostic code actions" begin
+    # above the statement, not the line of the diagnostic
+    let text = apply_disable_diagnostic_code_action("""
+            f() = println(1,
+                          │sin(1, 2))
+            """, "call/no-method")
+        @test text == """
+            # jetls: disable-next=call/no-method
+            f() = println(1,
+                          sin(1, 2))
+            """
+        fi = JETLSCore.FileInfo(#=version=#0, text, "test_code_action.jl")
+        directive = only(JETLSCore.parse_diagnostic_directives(fi))
+        @test directive.lines == 1:2
+    end
+
+    # a range that covers the whole line, as full analysis reports on Julia 1.13
+    @test apply_disable_diagnostic_code_action("""
+        function f(x)
+        │    return sin(x, "a")
+        end
+        """, "call/no-method") == """
+        function f(x)
+            # jetls: disable-next=call/no-method
+            return sin(x, "a")
+        end
+        """
+
+    # the innermost statement that starts its line
+    @test apply_disable_diagnostic_code_action("""
+        function f(x)
+            if x; │sin(x, "a"); end
+        end
+        """, "call/no-method") == """
+        function f(x)
+            # jetls: disable-next=call/no-method
+            if x; sin(x, "a"); end
+        end
+        """
+    @test apply_disable_diagnostic_code_action("""
+        \"\"\"doc\"\"\"
+        function f(x, │y)
+            return x
+        end
+        """, "binding/unused/argument"; source = JETLSCore.DIAGNOSTIC_SOURCE_LIVE) == """
+        # jetls: disable-next=binding/unused/argument
+        \"\"\"doc\"\"\"
+        function f(x, y)
+            return x
+        end
+        """
+    # the body of a short-form function is not a statement of its own
+    @test apply_disable_diagnostic_code_action("""
+        f(x::Int) =
+            println(
+                │sin(x, "a"))
+        """, "call/no-method") == """
+        # jetls: disable-next=call/no-method
+        f(x::Int) =
+            println(
+                sin(x, "a"))
+        """
+    @test apply_disable_diagnostic_code_action("""
+        g = x ->
+            │sin(x, "a")
+        """, "call/no-method") == """
+        # jetls: disable-next=call/no-method
+        g = x ->
+            sin(x, "a")
+        """
+
+    # a statement in parentheses
+    for marked_text in ("""
+            function f(xs)
+                ys = prepare(xs)
+                (│transform(x) for x in ys)
+            end
+            """, """
+            function f(xs)
+                ys = prepare(xs)
+            │    (transform(x) for x in ys)
+            end
+            """)
+        @test apply_disable_diagnostic_code_action(marked_text, "binding/undef/global") == """
+            function f(xs)
+                ys = prepare(xs)
+                # jetls: disable-next=binding/undef/global
+                (transform(x) for x in ys)
+            end
+            """
+    end
+    @test apply_disable_diagnostic_code_action("""
+        function f(xs)
+            # jetls: disable-next=call/no-method
+            (│transform(x) for x in xs)
+        end
+        """, "binding/undef/global") == """
+        function f(xs)
+            # jetls: disable-next=call/no-method,binding/undef/global
+            (transform(x) for x in xs)
+        end
+        """
+
+    # after the UTF-8 byte order mark that a file may start with
+    for marked_text in (
+            "\ufeffon_click(event, │window) = event\n",
+            "│\ufeffon_click(event, window) = event\n")
+        @test apply_disable_diagnostic_code_action(marked_text, "binding/unused/argument") ==
+            "\ufeff# jetls: disable-next=binding/unused/argument\non_click(event, window) = event\n"
+    end
+
+    # appended to the directive of the statement
+    @test apply_disable_diagnostic_code_action("""
+        function f(x)
+            # jetls: disable-next=binding/unused/local -- the reason
+            y = │sin(x, "a")
+        end
+        """, "call/no-method") == """
+        function f(x)
+            # jetls: disable-next=binding/unused/local,call/no-method -- the reason
+            y = sin(x, "a")
+        end
+        """
+    # but not to an `expect-next` directive, which would expect the code
+    @test apply_disable_diagnostic_code_action("""
+        function f(x)
+            # jetls: expect-next=binding/unused/local
+            y = │sin(x, "a")
+        end
+        """, "call/no-method") == """
+        function f(x)
+            # jetls: expect-next=binding/unused/local
+            # jetls: disable-next=call/no-method
+            y = sin(x, "a")
+        end
+        """
+
+    # not offered
+    let (code_actions, _, _) = get_disable_diagnostic_code_actions("""
+            function f(x)
+                # jetls: disable-next=call/no-method
+                y = │sin(x, "a")
+            end
+            """, "call/no-method")
+        @test isempty(code_actions)
+    end
+    for (code, source) in (
+            ("test/failure", JETLSCore.DIAGNOSTIC_SOURCE_EXTRA),
+            ("syntax/parse-error", JETLSCore.DIAGNOSTIC_SOURCE_LIVE),
+            ("directive/invalid", JETLSCore.DIAGNOSTIC_SOURCE_LIVE),
+            ("directive/unfulfilled", JETLSCore.DIAGNOSTIC_SOURCE_SAVE),
+            ("directive/unused", JETLSCore.DIAGNOSTIC_SOURCE_LIVE),
+            ("code-loading/skipped", JETLSCore.DIAGNOSTIC_SOURCE_SAVE))
+        code_actions, _, _ = get_disable_diagnostic_code_actions("""
+            │f() = sin(1, 2)
+            """, code; source)
+        @test isempty(code_actions)
+    end
+end
+
+@testset "disable diagnostic code actions for notebook cells" begin
+    recorder = JETLSCore.ServerMessageRecorder()
+    server = JETLSCore.Server(; callback = recorder)
+    state = server.state
+    notebook_uri = URI("file:///disable-diagnostic.ipynb")
+    cells = JETLSCore.NotebookCellInfo[
+        JETLSCore.NotebookCellInfo(
+            URI("vscode-notebook-cell:/disable-diagnostic.ipynb#W$(i)sZmlsZQ%3D%3D"),
+            NotebookCellKind.Code, 1, text)
+        for (i, text) in enumerate(["x = 1\ny = 2", "function f(x)\n    return sin(x, \"a\")\nend"])]
+    notebook = JETLSCore.NotebookInfo(
+        1, "jupyter-notebook", state.encoding, cells, JETLSCore.concatenate_cells(cells))
+    JETLSCore.store!(state.notebook_cache) do cache
+        Base.PersistentDict(cache, notebook_uri => notebook), nothing
+    end
+    JETLSCore.store!(state.cell_to_notebook) do cache
+        for cell in cells
+            cache = Base.PersistentDict(cache, cell.uri => notebook_uri)
+        end
+        cache, nothing
+    end
+    JETLSCore.cache_notebook_file_info!(server, notebook_uri, notebook)
+    cell2 = cells[2].uri
+    diagnostic = Diagnostic(;
+        range = Range(;
+            start = Position(; line = 1, character = 11),
+            var"end" = Position(; line = 1, character = 22)),
+        message = "message",
+        code = JETLSCore.CALL_NO_METHOD_CODE,
+        source = JETLSCore.DIAGNOSTIC_SOURCE_SAVE)
+    msg = CodeActionRequest(; id = 1, params = CodeActionParams(;
+        textDocument = TextDocumentIdentifier(; uri = cell2),
+        range = diagnostic.range,
+        context = CodeActionContext(;
+            diagnostics = Diagnostic[diagnostic], only = [CodeActionKind.QuickFix])))
+    JETLSCore.handle_CodeActionRequest(server, msg, JETLSCore.DUMMY_CANCEL_FLAG)
+    response = take!(recorder.sent_queue)
+    @test response isa CodeActionResponse
+    action = only(response.result)
+    @test action.title == "Disable `call/no-method` for this statement"
+    edit = only(action.edit.changes[cell2])
+    @test edit.range.start == edit.range.var"end" == Position(; line = 1, character = 0)
+    @test edit.newText == "    # jetls: disable-next=call/no-method\n"
+end
+
+function get_invalid_directive_code_actions(text::String)
+    diagnostics = get_lowering_diagnostics(text; code = JETLSCore.DIRECTIVE_INVALID_CODE)
+    code_actions = Union{CodeAction,Command}[]
+    JETLSCore.invalid_directive_code_actions!(code_actions, LOWERING_DIAGNOSTICS_URI, diagnostics)
+    return code_actions
+end
+
+function apply_invalid_directive_code_action(text::String, title::String)
+    action = only(get_invalid_directive_code_actions(text))
+    @test action.title == title
+    @test action.kind == CodeActionKind.QuickFix
+    return apply_code_action(text, action, LOWERING_DIAGNOSTICS_URI)
+end
+
+@testset "invalid directive code actions" begin
+    @test apply_invalid_directive_code_action("""
+        # jetls: disable-next=call/no-method, lowering/unused-argument -- a reason
+        f(x) = sin(1, 2)
+        """, "Replace with `binding/unused/argument`") == """
+        # jetls: disable-next=call/no-method, binding/unused/argument -- a reason
+        f(x) = sin(1, 2)
+        """
+    @test apply_invalid_directive_code_action("""
+        f(x) = 1  # jetls: disable-next=binding/unused/argument
+        """, "Replace with `disable-line`") == """
+        f(x) = 1  # jetls: disable-line=binding/unused/argument
+        """
+    @test apply_invalid_directive_code_action("""
+        # jetls: disable-line=binding/unused/argument
+        f(x) = 1
+        """, "Replace with `disable-next`") == """
+        # jetls: disable-next=binding/unused/argument
+        f(x) = 1
+        """
+    @test apply_invalid_directive_code_action("""
+        f(x) = 1  # jetls: expect-next=binding/unused/argument
+        """, "Replace with `expect-line`") == """
+        f(x) = 1  # jetls: expect-line=binding/unused/argument
+        """
+
+    # not offered
+    for text in (
+            "# jetls: disable-next=call/nomethod\nf() = sin(1, 2)\n",
+            "# jetls: disable-next=inference/method-error\nf() = sin(1, 2)\n")
+        @test isempty(get_invalid_directive_code_actions(text))
+    end
+end
+
+# The code actions for the judged directive diagnostics of `text`, requested after the text
+# has changed to `current_text`
+function get_directive_code_removal_code_actions(
+        text::String, current_text::String = text; document_changes::Bool = false
+    )
+    uri = LOWERING_DIAGNOSTICS_URI
+    server = JETLSCore.Server()
+    if document_changes
+        server.state.init_params = InitializeParams(;
+            processId = getpid(), rootUri = nothing,
+            capabilities = ClientCapabilities(;
+                workspace = WorkspaceClientCapabilities(;
+                    workspaceEdit = WorkspaceEditClientCapabilities(; documentChanges = true))))
+    end
+    fi = JETLSCore.cache_file_info!(server, uri, 1, text)
+    JETLSCore.cache_out_of_scope!(
+        server.state.analysis_manager, uri, JETLSCore.OutOfScope(lowering_module))
+    diagnostics = filter(JETLSCore.is_judged_directive_diagnostic,
+        JETLSCore.compute_live_diagnostics!(
+            JETLSCore.DefUsedNamesCache(), server, uri, fi, #=snapshot=#nothing,
+            JETLSCore.DUMMY_CANCEL_FLAG))
+    if current_text != text
+        fi = JETLSCore.cache_file_info!(server, uri, 2, current_text)
+    end
+    code_actions = Union{CodeAction,Command}[]
+    JETLSCore.directive_code_removal_code_actions!(code_actions, server, uri, fi, diagnostics)
+    return code_actions
+end
+
+function apply_directive_code_removal(text::String, title::String)
+    action = only(get_directive_code_removal_code_actions(text))
+    @test action.title == title
+    @test action.kind == CodeActionKind.QuickFix
+    @test action.isPreferred === true
+    return apply_code_action(text, action, LOWERING_DIAGNOSTICS_URI)
+end
+
+@testset "directive code removal code actions" begin
+    @test apply_directive_code_removal("""
+        # jetls: expect-next=binding/unused/local, binding/unused/argument -- a reason
+        f(x) = 1
+        """, "Remove diagnostic code from directive") == """
+        # jetls: expect-next=binding/unused/argument -- a reason
+        f(x) = 1
+        """
+    @test apply_directive_code_removal("""
+        # jetls: expect-next=binding/unused/argument,binding/unused/local
+        f(x) = 1
+        """, "Remove diagnostic code from directive") == """
+        # jetls: expect-next=binding/unused/argument
+        f(x) = 1
+        """
+    @test apply_directive_code_removal("""
+        # jetls: expect-next=binding/unused/argument,binding/unused/local , binding/unused/assignment -- a reason
+        f(x) = (y = 1; y = 2; y)
+        """, "Remove diagnostic code from directive") == """
+        # jetls: expect-next=binding/unused/argument , binding/unused/assignment -- a reason
+        f(x) = (y = 1; y = 2; y)
+        """
+    # a code that the directive ignores is kept for its `directive/invalid` diagnostic
+    @test apply_directive_code_removal("""
+        # jetls: expect-next=call/nomethod, binding/unused/argument
+        f(x) = x
+        """, "Remove diagnostic code from directive") == """
+        # jetls: expect-next=call/nomethod
+        f(x) = x
+        """
+    @test apply_directive_code_removal("""
+        function f(x)
+            # jetls: expect-next=binding/unused/local -- a reason
+            return x
+        end
+        """, "Remove directive") == """
+        function f(x)
+            return x
+        end
+        """
+    @test apply_directive_code_removal("""
+        f(x) = x  # jetls: expect-line=binding/unused/argument
+        g(x) = x
+        """, "Remove directive") == """
+        f(x) = x
+        g(x) = x
+        """
+    # `directive/unused`
+    @test apply_directive_code_removal("""
+        # jetls: disable-next=binding/unused/local, binding/unused/argument -- a reason
+        f(x) = 1
+        """, "Remove diagnostic code from directive") == """
+        # jetls: disable-next=binding/unused/argument -- a reason
+        f(x) = 1
+        """
+    @test apply_directive_code_removal("""
+        f(x) = x  # jetls: disable-line=binding/unused/argument
+        g(x) = x
+        """, "Remove directive") == """
+        f(x) = x
+        g(x) = x
+        """
+
+    # versioned for the text it is computed from, which a client rejects after a change
+    let action = only(get_directive_code_removal_code_actions("""
+            f(x) = x  # jetls: expect-line=binding/unused/argument
+            """; document_changes = true))
+        document_edit = only(action.edit.documentChanges)
+        @test document_edit.textDocument.uri == LOWERING_DIAGNOSTICS_URI
+        @test document_edit.textDocument.version == 1
+    end
+
+    # not offered for a diagnostic that the edits since it was computed have moved, even if
+    # another code of the same length is now at its range
+    @test isempty(get_directive_code_removal_code_actions("""
+        f(x) = x  # jetls: expect-line=binding/unused/argument
+        """, """
+        f(x) = x + 1  # jetls: expect-line=binding/unused/argument
+        """))
+    @test isempty(get_directive_code_removal_code_actions("""
+        # jetls: expect-next=control/unreachable,binding/undef/local
+        f() = 1
+        """, """
+        # jetls: expect-next=binding/undef/local
+        f() = 1
+        """))
 end
 
 function get_orphaned_docstring_code_actions(text::AbstractString)
@@ -1469,24 +1873,6 @@ end
             """
     end
 
-    let text = """
-            "Foo"
-            struct Foo
-                "field doc"
-
-                x::Int
-            end
-            """
-        (code_actions, uri) = get_orphaned_docstring_code_actions(text)
-        @test apply_code_action(text, only(code_actions), uri) == """
-            "Foo"
-            struct Foo
-                "field doc"
-                x::Int
-            end
-            """
-    end
-
     let text = "const x = 1\r\n\"doc\"\r\n\r\nfoo() = 1\r\n"
         (code_actions, uri) = get_orphaned_docstring_code_actions(text)
         @test apply_code_action(text, only(code_actions), uri) =="const x = 1\r\n\"doc\"\r\nfoo() = 1\r\n"
@@ -1518,7 +1904,7 @@ end
         severity = DiagnosticSeverity.Hint,
         message = "`AAA` has abstract field `x::Ref{Int64}`",
         source = JETLSCore.DIAGNOSTIC_SOURCE_SAVE,
-        code = JETLSCore.TOPLEVEL_ABSTRACT_FIELD_CODE,
+        code = JETLSCore.DEFINITION_ABSTRACT_FIELD_CODE,
         data = AbstractRefFieldData(ref_name_range))
     uri = filepath2uri(joinpath(@__DIR__, "abstract-ref-field.jl"))
     code_actions = Union{CodeAction,Command}[]
@@ -1540,7 +1926,7 @@ function missing_concretization_diagnostic(assignment_file::String)
         severity = DiagnosticSeverity.Error,
         message = "`USE_PULSE` is not concretized",
         source = JETLSCore.DIAGNOSTIC_SOURCE_SAVE,
-        code = JETLSCore.TOPLEVEL_MISSING_CONCRETIZATION_CODE,
+        code = JETLSCore.CODE_LOADING_MISSING_CONCRETIZATION_CODE,
         data = MissingConcretizationData("USE_PULSE", "USE_PULSE = x_", assignment_file))
 end
 

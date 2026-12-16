@@ -29,7 +29,7 @@
               },
               "on_include": {
                 "default": "stop",
-                "description": "What full analysis does when it reaches an `include` of a matched file. `\"stop\"` (the default) stops the whole analysis unit there and reports `toplevel/analysis-stopped`. `\"skip\"` skips the `include` and continues the analysis without the definitions of the matched file, reporting `toplevel/analysis-skipped`. Use `\"skip\"` only when the code after the `include` does not depend on the matched file. See [`analysis_overrides`](https://aviatesk.github.io/JETLS.jl/release/launching/#init-options/analysis_overrides).",
+                "description": "What full analysis does when it reaches an `include` of a matched file. `\"stop\"` (the default) stops the whole analysis unit there and reports `code-loading/stopped`. `\"skip\"` skips the `include` and continues the analysis without the definitions of the matched file, reporting `code-loading/skipped`. Use `\"skip\"` only when the code after the `include` does not depend on the matched file. See [`analysis_overrides`](https://aviatesk.github.io/JETLS.jl/release/launching/#init-options/analysis_overrides).",
                 "enum": [
                   "stop",
                   "skip"

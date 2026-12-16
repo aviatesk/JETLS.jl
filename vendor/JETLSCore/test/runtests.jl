@@ -60,6 +60,7 @@ end
     @testset "code views" include("test_code_views.jl")
     @testset "formatting" include("test_formatting.jl")
     @testset "diagnostic" include("test_diagnostic.jl")
+    @testset "diagnostic directives" include("test_diagnostic_directives.jl")
     @testset "did-change-watched-files" include("test_did_change_watched_files.jl")
     @testset "rename" include("test_rename.jl")
     @testset "code lens" include("test_code_lens.jl")

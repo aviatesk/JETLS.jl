@@ -694,6 +694,11 @@ struct DeleteRangeData
 end
 export DeleteRangeData
 
+struct InvalidDirectiveData
+    replacement::String
+end
+export InvalidDirectiveData
+
 struct OrphanedDocstringData
     attach_edits::Vector{TextEdit}
 end
@@ -732,6 +737,7 @@ const DiagnosticData = Union{
     AbstractRefFieldData,
     AmbiguousSoftScopeData,
     DeleteRangeData,
+    InvalidDirectiveData,
     OrphanedDocstringData,
     UnsortedImportData,
     UnusedArgumentData,

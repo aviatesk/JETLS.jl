@@ -338,7 +338,7 @@ get_unsynced_file_info!(state::ServerState, uri::URI) =
 store_unsynced_file_info!(state::ServerState, uri::URI) =
     _store_unsynced_file_info!(state, uri; force=true)
 function _store_unsynced_file_info!(state::ServerState, uri::URI; force::Bool=false)
-    return store!(state.unsynced_file_cache) do cache::UnsyncedFileCacheData
+    return store!(state.unsynced_file_cache) do cache
         if !force && haskey(cache, uri)
             return cache, cache[uri]
         end
@@ -365,7 +365,7 @@ function _store_unsynced_file_info!(state::ServerState, uri::URI; force::Bool=fa
 end
 
 function invalidate_unsynced_file_cache!(state::ServerState, uri::URI)
-    store!(state.unsynced_file_cache) do cache::UnsyncedFileCacheData
+    store!(state.unsynced_file_cache) do cache
         if haskey(cache, uri)
             return Base.delete(cache, uri), nothing
         else
