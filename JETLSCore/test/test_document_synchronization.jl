@@ -285,7 +285,7 @@ end
         """
     withscript(code) do script_path
         uri = filepath2uri(script_path)
-        is_method_error(diag) = diag.code == JETLSCore.INFERENCE_METHOD_ERROR_CODE
+        is_method_error(diag) = diag.code == JETLSCore.CALL_NO_METHOD_CODE
         withserver() do (; writemsg, writereadmsg)
             let (; raw_res) = writereadmsg(make_DidOpenTextDocumentNotification(uri, code))
                 @test raw_res isa PublishDiagnosticsNotification

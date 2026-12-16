@@ -156,7 +156,7 @@ end
                 per_file = JETLSCore.compute_per_file_diagnostics(
                     server, uri, fi, JETLSCore.build_syntax_tree(fi), JETLSCore.DUMMY_CANCEL_FLAG)
                 undef_local = filter(per_file.diagnostics) do diagnostic
-                    diagnostic.code == JETLSCore.LOWERING_UNDEF_LOCAL_VAR_CODE
+                    diagnostic.code == JETLSCore.BINDING_UNDEF_LOCAL_CODE
                 end
                 @test length(undef_local) == 1
                 @test only(undef_local).range == Range(;
@@ -164,7 +164,7 @@ end
                 @test isempty(per_file.undef_global_candidates)
                 @test !any(per_file.diagnostics) do diagnostic
                     diagnostic.code in (
-                        JETLSCore.LOWERING_UNDEF_GLOBAL_VAR_CODE,
+                        JETLSCore.BINDING_UNDEF_GLOBAL_CODE,
                         JETLSCore.LOWERING_MACRO_EXPANSION_ERROR_CODE,
                     )
                 end

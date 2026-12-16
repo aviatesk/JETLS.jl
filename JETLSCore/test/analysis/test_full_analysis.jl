@@ -685,14 +685,14 @@ end
                 @test report.line == 3
                 @test report.excluded_file == uri2filename(excluded_uri)
                 diagnostic = only(result.uri2diagnostics[nested_uri])
-                @test diagnostic.code == JETLSCore.TOPLEVEL_ANALYSIS_STOPPED_CODE
+                @test diagnostic.code == JETLSCore.CODE_LOADING_STOPPED_CODE
                 @test diagnostic.severity == DiagnosticSeverity.Warning
                 @test diagnostic.source == JETLSCore.DIAGNOSTIC_SOURCE_SAVE
                 @test diagnostic.range == JETLSCore.line_range(3)
                 @test occursin("excluded.jl", diagnostic.message)
                 @test only(diagnostic.relatedInformation).location.uri == excluded_uri
                 @test any(result.uri2diagnostics[entry_uri]) do d
-                    d.code == JETLSCore.INFERENCE_UNDEF_GLOBAL_VAR_CODE &&
+                    d.code == JETLSCore.BINDING_UNDEF_GLOBAL_CODE &&
                         occursin("missing_before_include", d.message)
                 end
                 @test !any(d -> occursin("missing_from_body", d.message),
@@ -735,7 +735,7 @@ end
             @test report.line == 3
             @test report.excluded_file == uri2filename(filepath2uri(excluded_path))
             diagnostic = only(result.uri2diagnostics[entry_uri])
-            @test diagnostic.code == JETLSCore.TOPLEVEL_ANALYSIS_STOPPED_CODE
+            @test diagnostic.code == JETLSCore.CODE_LOADING_STOPPED_CODE
             @test diagnostic.severity == DiagnosticSeverity.Warning
             @test diagnostic.source == JETLSCore.DIAGNOSTIC_SOURCE_SAVE
             @test diagnostic.range == JETLSCore.line_range(3)
@@ -771,13 +771,13 @@ end
             @test jet_result.res.toplevel_error_report === nothing
             @test Set(keys(result.analyzed_file_infos)) == Set([entry_uri, later_uri])
             diagnostic = only(result.uri2diagnostics[entry_uri])
-            @test diagnostic.code == JETLSCore.TOPLEVEL_ANALYSIS_SKIPPED_CODE
+            @test diagnostic.code == JETLSCore.CODE_LOADING_SKIPPED_CODE
             @test diagnostic.severity == DiagnosticSeverity.Information
             @test diagnostic.source == JETLSCore.DIAGNOSTIC_SOURCE_SAVE
             @test diagnostic.range == JETLSCore.line_range(2)
             @test only(diagnostic.relatedInformation).location.uri == excluded_uri
             @test any(result.uri2diagnostics[later_uri]) do d
-                d.code == JETLSCore.INFERENCE_UNDEF_GLOBAL_VAR_CODE &&
+                d.code == JETLSCore.BINDING_UNDEF_GLOBAL_CODE &&
                     occursin("missing_later", d.message)
             end
             @test !isfile(marker)
@@ -897,7 +897,7 @@ end
             @test rerun.jet_result.res.toplevel_error_report === nothing
             @test rerun.execution.context_refreshed
             @test any(rerun.result.uri2diagnostics[independent_uri]) do d
-                d.code == JETLSCore.INFERENCE_UNDEF_GLOBAL_VAR_CODE &&
+                d.code == JETLSCore.BINDING_UNDEF_GLOBAL_CODE &&
                     occursin("missing_independent", d.message)
             end
             for fi in values(JETLSCore.load(state.file_cache))
@@ -1015,8 +1015,8 @@ end
         withserver(; rootUri = filepath2uri(dir)) do (; server, writereadmsg, readmsg)
             manager = server.state.analysis_manager
             utils_entry = JETLSCore.ScriptAnalysisEntry(utils_uri)
-            # `lowering/undef-global-var` hides the undefined `factor` of full analysis from
-            # the published diagnostics
+            # lowering analysis hides the undefined `factor` of full analysis from the published
+            # diagnostics
             utils_diagnostics() =
                 JETLSCore.get_analysis_info(manager, utils_uri).uri2diagnostics[utils_uri]
 
@@ -1117,7 +1117,7 @@ end
         pkg_uri = filepath2uri(pkg_path)
         orphan_uri = filepath2uri(orphan_path)
         is_unincluded_diagnostic(diag) =
-            diag.code == JETLSCore.TOPLEVEL_ANALYSIS_SKIPPED_CODE &&
+            diag.code == JETLSCore.CODE_LOADING_SKIPPED_CODE &&
             diag.severity == DiagnosticSeverity.Information &&
             occursin(uri2filename(pkg_uri), diag.message)
         save(uri, text) = DidSaveTextDocumentNotification(;

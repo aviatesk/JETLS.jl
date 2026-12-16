@@ -40,7 +40,7 @@ function collect_include_document_links!(
     )
     basedir = dirname(uri2filename(uri))
     st0_top = build_syntax_tree(fi)
-    traverse(st0_top) do node::SyntaxTree
+    traverse(st0_top) do node
         string_node = @something include_path_string_node(node) return
         resolved = @something resolve_path_string_literal(string_node, basedir) return
         payload = @something string_literal_payload_range(string_node) return

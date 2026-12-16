@@ -253,3 +253,8 @@
 .jetls-diagnostic-hover-related ul {
     font-size: 0.9em;
 }
+
+/* Level 3 headings that `sidebar-headings.js` adds to the sidebar */
+#documenter .docs-sidebar ul.docs-menu ul.internal ul.jetls-sidebar-subsections > li {
+    margin-left: 1em;
+}

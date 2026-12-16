@@ -252,7 +252,7 @@ end
         severity = DiagnosticSeverity.Warning,
         message = "unused argument `xxx`",
         source = JETLSCore.DIAGNOSTIC_SOURCE_LIVE,
-        code = JETLSCore.LOWERING_UNUSED_ARGUMENT_CODE,
+        code = JETLSCore.BINDING_UNUSED_ARGUMENT_CODE,
         tags = DiagnosticTag.Ty[DiagnosticTag.Unnecessary])
     # separately built objects are not egal because of the `tags` vector
     a = make_tagged(4); b = make_tagged(4)

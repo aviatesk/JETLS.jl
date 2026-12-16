@@ -1,7 +1,7 @@
 # Defines the `@diagnostics` code block, which renders its code with the diagnostics that
 # JETLS reports for it, as editors display them. The code is analyzed as an unsaved buffer,
 # as `jetls check -` does. The block takes keyword arguments in its header, e.g.
-# `@diagnostics; file = "scripts/foo.jl", codes = ["lowering/unused-local"]`:
+# `@diagnostics; file = "scripts/foo.jl", codes = ["binding/unused/local"]`:
 # - `workspace`: analyzes the code in the workspace of this name, which is shared by the
 #   blocks with the same `workspace` in a page; the code is also written to `file` there
 # - `file`: analyzes the code as the file at this path relative to the root path, as
@@ -241,13 +241,18 @@ function analyze_diagnostics_block(
                 server, root, JETLSCore.InputSource[], input, progress_ctx;
                 skip_analysis = false) error("In ", source, ": failed to analyze the `@diagnostics` block")
             diagnostics = get(result[1], uri, Diagnostic[])
-            if any(code -> startswith(code, "testrunner/"), [codes; absent_codes])
+            if JETLSCore.TEST_FAILURE_CODE in [codes; absent_codes]
                 append!(diagnostics, testrunner_diagnostics(server, uri, code, source))
             end
             diagnostics = select_diagnostics!(diagnostics, root, codes, absent_codes, source)
+            fi = JETLSCore.get_file_info(server.state, uri)::JETLSCore.FileInfo
+            # without the "Disable `<code>` for this statement" quick fix, which nearly every
+            # diagnostic has
             code_actions = map(diagnostics) do diagnostic
-                return JETLSCore.quickfix_code_actions!(
-                    Union{CodeAction,Command}[], server, uri, Diagnostic[diagnostic])
+                actions = Union{CodeAction,Command}[]
+                JETLSCore.quickfix_code_actions!(actions, server, uri, Diagnostic[diagnostic])
+                JETLSCore.directive_code_removal_code_actions!(actions, server, uri, fi, Diagnostic[diagnostic])
+                return actions
             end
             return diagnostics, code_actions
         finally

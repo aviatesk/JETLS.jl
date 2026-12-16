@@ -68,6 +68,12 @@ so they use underscores.
   but committed code should specify expected argument types unless generic
   behavior is intentional. When unsure, prefer the more restrictive signature.
 
+  This does not apply to anonymous functions and `do` blocks that are called
+  where they are passed, e.g. `any(d -> d.code == code, diagnostics)`: JETLS
+  infers their argument types at the call. Declare the argument types of an
+  anonymous function that is stored or returned instead, since JETLS does not
+  analyze such a closure otherwise, or when the types make the code clearer.
+
 - For function calls with keyword arguments, use an explicit `;` for clarity.
   For example, code like this:
   ```julia
@@ -182,9 +188,10 @@ templates, so pass them with `--label`.
 - Area: one or more of the feature labels (`diagnostic`, `completion`,
   `hover`, `inlay-hint`, `references`, `semantic-tokens`, `formatting`,
   `testrunner`, `notebook`, `cli`), `installation`, and `environment`.
-  For diagnostics, add the analysis layer that the code prefix indicates:
-  `lowering-analysis` for `lowering/*`, `full-analysis` for `inference/*` and
-  `toplevel/*`, and both when the cause spans the two.
+  For diagnostics, add the analysis layer that reports the diagnostic code,
+  as the [diagnostic reference](./docs/src/diagnostic.md) lists it:
+  `lowering-analysis` for lowering analysis, `full-analysis` for full analysis,
+  and both when the cause spans the two.
 - Fix location: add `JET`, `JuliaSyntax`, `JuliaLowering`,
   `JuliaInterpreter`, `Julia:runtime`, `Julia:compiler`, or `clients` only
   when the fix is known to require changes there, and `upstream` for other

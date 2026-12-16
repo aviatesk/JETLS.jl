@@ -1,5 +1,9 @@
 # [JETLS.jl documentation](@id index)
 
+```@raw html
+<div data-sidebar-subsections hidden></div>
+```
+
 The goal of this project is to develop a new language server for
 [Julia](https://julialang.org/), currently called "JETLS".
 JETLS aims to enhance developer productivity by providing advanced static

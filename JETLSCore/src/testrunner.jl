@@ -118,7 +118,7 @@ end
 
 function find_executable_testsets(st0_top::SyntaxTree)
     testsets = SyntaxList()
-    traverse(st0_top) do st0::SyntaxTree
+    traverse(st0_top) do st0
         if JS.head(st0) in (:function, :macro)
             # avoid visit inside function scope
             return traversal_no_recurse
@@ -255,7 +255,7 @@ function testrunner_testcase_code_actions!(
         code_actions::Vector{Union{CodeAction,Command}}, uri::URI, fi::FileInfo, action_range::Range
     )
     st0_top = build_syntax_tree(fi)
-    traverse(st0_top) do st0::SyntaxTree
+    traverse(st0_top) do st0
         if JS.head(st0) in (:function, :macro)
             # avoid visit inside function scope
             return traversal_no_recurse
@@ -420,7 +420,7 @@ function testrunner_diagnostic_message(
     )
     (; summary, details) = diagnostic
     isempty(details) && return summary
-    return sprint() do io::IO
+    return sprint() do io
         print(io, summary, "\n\n")
         if markdown_rendering
             JET.print_markdown_codeblock(io, details)
@@ -442,8 +442,8 @@ function testrunner_result_to_diagnostics(
             severity = DiagnosticSeverity.Error,
             message = testrunner_diagnostic_message(diag; markdown_rendering),
             source = DIAGNOSTIC_SOURCE_EXTRA,
-            code = TESTRUNNER_TEST_FAILURE_CODE,
-            codeDescription = diagnostic_code_description(TESTRUNNER_TEST_FAILURE_CODE),
+            code = TEST_FAILURE_CODE,
+            codeDescription = diagnostic_code_description(TEST_FAILURE_CODE),
             relatedInformation)
         push!(get!(Vector{Diagnostic}, uri2diagnostics, uri), diagnostic)
     end

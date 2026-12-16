@@ -2,11 +2,12 @@
 # =========================
 #
 # Keys of `.JETLSConfig.toml` listed in `deprecated_configurations`, and values listed in
-# `deprecated_configuration_values` or codes in `DEPRECATED_DIAGNOSTIC_CODES` matched
+# `deprecated_configuration_values` or legacy codes in `DEPRECATED_DIAGNOSTIC_CODES` matched
 # literally by `diagnostic.patterns`, are reported as `config/deprecated-key` and
 # `config/deprecated-value` diagnostics with quick fixes, and loading a file that contains
-# them shows a message offering to fix them all. A fix changes the parsed configuration
-# exactly as `migrate_deprecated_config!` does.
+# them shows a message offering to fix them all. A fix of a key or value changes the parsed
+# configuration exactly as `migrate_deprecated_config!` does. A fix of a legacy code
+# replaces it with its new code, and a legacy code split into several new codes has no fix.
 
 # Diagnostics
 # -----------
@@ -29,7 +30,7 @@ struct DeprecatedDiagnosticCode
     # The index of the pattern in `diagnostic.patterns`
     index::Int
     old_code::String
-    new_code::String
+    new_codes::Vector{String}
     span::TS.Span
 end
 
@@ -40,7 +41,7 @@ function find_deprecated_configs(
         doc::TS.Document,
         deprecated_configs::DeprecatedConfigurations = deprecated_configurations,
         deprecated_values::DeprecatedConfigurationValues = deprecated_configuration_values,
-        deprecated_codes::Dict{String,String} = DEPRECATED_DIAGNOSTIC_CODES
+        deprecated_codes::Dict{String,Vector{String}} = DEPRECATED_DIAGNOSTIC_CODES
     )
     found = DeprecatedConfig[]
     for (old_path, new_path) in deprecated_configs
@@ -84,13 +85,13 @@ diagnostic_pattern_code_path(index::Int) =
     Union{String,Int}["diagnostic", "patterns", index, "pattern"]
 
 function find_deprecated_diagnostic_code(
-        doc::TS.Document, index::Int, deprecated_codes::Dict{String,String}
+        doc::TS.Document, index::Int, deprecated_codes::Dict{String,Vector{String}}
     )
     patterns = diagnostic_patterns_data(doc.data)
     checkbounds(Bool, patterns, index) || return nothing
-    old_code, new_code = @something deprecated_diagnostic_code(patterns[index], deprecated_codes) return nothing
+    old_code, new_codes = @something deprecated_diagnostic_code(patterns[index], deprecated_codes) return nothing
     span = @something TS.value_span(doc, diagnostic_pattern_code_path(index)) return nothing
-    return DeprecatedDiagnosticCode(index, old_code, new_code, span)
+    return DeprecatedDiagnosticCode(index, old_code, new_codes, span)
 end
 
 deprecated_config_code(::DeprecatedConfigKey) = CONFIG_DEPRECATED_KEY_CODE
@@ -102,7 +103,7 @@ deprecated_config_message(deprecated::DeprecatedConfigKey) =
 deprecated_config_message(deprecated::DeprecatedConfigValue) =
     deprecated_config_value_message(deprecated.path, deprecated.old_value, deprecated.new_value)
 deprecated_config_message(deprecated::DeprecatedDiagnosticCode) =
-    deprecated_diagnostic_code_message(deprecated.old_code, deprecated.new_code)
+    deprecated_diagnostic_code_message(deprecated.old_code, deprecated.new_codes)
 
 function deprecated_config_diagnostics(text::String, encoding::PositionEncodingKind.Ty)
     doc = TS.tryparse(text)
@@ -173,9 +174,13 @@ function deprecated_config_edit(doc::TS.Document, deprecated::DeprecatedConfigKe
 end
 deprecated_config_edit(doc::TS.Document, deprecated::DeprecatedConfigValue) =
     TS.replace_value(doc, deprecated.path, deprecated.new_value)
-deprecated_config_edit(doc::TS.Document, deprecated::DeprecatedDiagnosticCode) =
-    TS.replace_value(
-        doc, diagnostic_pattern_code_path(deprecated.index), deprecated.new_code)
+function deprecated_config_edit(doc::TS.Document, deprecated::DeprecatedDiagnosticCode)
+    new_code = @something deprecated_new_code(deprecated) return nothing
+    return TS.replace_value(doc, diagnostic_pattern_code_path(deprecated.index), new_code)
+end
+
+deprecated_new_code(deprecated::DeprecatedDiagnosticCode) =
+    length(deprecated.new_codes) == 1 ? only(deprecated.new_codes) : nothing
 
 function deprecated_config_fix(doc::TS.Document, deprecated::DeprecatedConfig)
     edit = @something deprecated_config_edit(doc, deprecated) return nothing
@@ -189,19 +194,20 @@ migrate_deprecated!(data::Dict{String,Any}, deprecated::DeprecatedConfigKey) =
     migrate_deprecated_config!(data,
         DeprecatedConfigurations([deprecated.old_path => deprecated.new_path]),
         DeprecatedConfigurationValues(),
-        Dict{String,String}())
+        Dict{String,Vector{String}}())
 migrate_deprecated!(data::Dict{String,Any}, deprecated::DeprecatedConfigValue) =
     migrate_deprecated_config!(data,
         DeprecatedConfigurations(),
         DeprecatedConfigurationValues([deprecated.path => (deprecated.old_value => deprecated.new_value)]),
-        Dict{String,String}())
-# Only the pattern at `deprecated.index`, whereas `migrate_deprecated_config!` migrates
-# every pattern with the code
+        Dict{String,Vector{String}}())
 function migrate_deprecated!(data::Dict{String,Any}, deprecated::DeprecatedDiagnosticCode)
     patterns = diagnostic_patterns_data(data)
     checkbounds(Bool, patterns, deprecated.index) || return nothing
-    migrate_deprecated_diagnostic_code!(patterns[deprecated.index],
-        Dict{String,String}(deprecated.old_code => deprecated.new_code))
+    pattern = patterns[deprecated.index]
+    pattern isa Dict{String,Any} || return nothing
+    codes = Dict{String,Vector{String}}(deprecated.old_code => deprecated.new_codes)
+    deprecated_diagnostic_code(pattern, codes) === nothing && return nothing
+    pattern["pattern"] = @something deprecated_new_code(deprecated) return nothing
     return nothing
 end
 
@@ -215,7 +221,7 @@ end
 deprecated_config_fix_title(::TS.Document, deprecated::DeprecatedConfigValue) =
     replace_value_fix_title(deprecated.old_value, deprecated.new_value)
 deprecated_config_fix_title(::TS.Document, deprecated::DeprecatedDiagnosticCode) =
-    replace_value_fix_title(deprecated.old_code, deprecated.new_code)
+    replace_value_fix_title(deprecated.old_code, something(deprecated_new_code(deprecated)))
 
 replace_value_fix_title(@nospecialize(old_value), @nospecialize(new_value)) =
     "Replace `" * TS.format_value(old_value) * "` with `" * TS.format_value(new_value) * "`"
@@ -226,7 +232,7 @@ function fix_deprecated_configs(
         text::String,
         deprecated_configs::DeprecatedConfigurations = deprecated_configurations,
         deprecated_values::DeprecatedConfigurationValues = deprecated_configuration_values,
-        deprecated_codes::Dict{String,String} = DEPRECATED_DIAGNOSTIC_CODES
+        deprecated_codes::Dict{String,Vector{String}} = DEPRECATED_DIAGNOSTIC_CODES
     )
     doc = TS.tryparse(text)
     doc isa TS.Document || return nothing
@@ -279,10 +285,12 @@ function deprecated_config_code_actions!(
     encoding = server.state.encoding
     bytes = Vector{UInt8}(text)
     found = find_deprecated_configs(doc)
+    fixable = Diagnostic[]
     for diagnostic in requested, deprecated in found
         diagnostic.code == deprecated_config_code(deprecated) || continue
         source_range(bytes, deprecated.span, encoding) == diagnostic.range || continue
         edit = @something deprecated_config_fix(doc, deprecated) continue
+        push!(fixable, diagnostic)
         push!(code_actions, CodeAction(;
             title = deprecated_config_fix_title(doc, deprecated),
             kind = CodeActionKind.QuickFix,
@@ -291,13 +299,13 @@ function deprecated_config_code_actions!(
             edit = text_document_workspace_edit(
                 server, uri, version, source_text_edit(bytes, edit, encoding))))
     end
-    if length(found) > 1
+    if !isempty(fixable) && count(d -> deprecated_config_fix(doc, d) !== nothing, found) > 1
         fixed = @something fix_deprecated_configs(text) return code_actions
         edit = TS.minimal_edit(text, fixed)
         push!(code_actions, CodeAction(;
             title = "Fix all deprecated settings",
             kind = CodeActionKind.QuickFix,
-            diagnostics = requested,
+            diagnostics = fixable,
             edit = text_document_workspace_edit(
                 server, uri, version, source_text_edit(bytes, edit, encoding))))
     end

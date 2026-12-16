@@ -128,14 +128,14 @@ end
 
         let result = run_jetls_check_process([filepath]; root=dir)
             @test result.exitcode == 0
-            @test occursin("lowering/unused-local", result.stdout)
+            @test occursin("binding/unused/local", result.stdout)
             @test endswith(result.stdout, "\n\n# Check passed (--exit-severity=warn)\n")
         end
         let result = run_jetls_check_process(
                 ["--exit-severity=info", filepath]; root=dir
             )
             @test result.exitcode == 1
-            @test occursin("lowering/unused-local", result.stdout)
+            @test occursin("binding/unused/local", result.stdout)
             @test endswith(result.stdout, "\n\n# Check failed (--exit-severity=info)\n")
         end
     end
@@ -173,12 +173,12 @@ end
             """)
 
         result = run_jetls_check([filepath]; root=dir)
-        @test occursin("lowering/unused-local", result.stdout)
+        @test occursin("binding/unused/local", result.stdout)
         @test occursin("test.jl", result.stdout)
 
         # Relative path should be resolved relative to --root
         result = run_jetls_check(["test.jl"]; root=dir)
-        @test occursin("lowering/unused-local", result.stdout)
+        @test occursin("binding/unused/local", result.stdout)
         @test occursin("test.jl", result.stdout)
     end
 end
@@ -195,14 +195,14 @@ end
                 var"end" = Position(; line=0, character=10)),
             severity = DiagnosticSeverity.Warning,
             message,
-            code = "inference/method-error")
+            code = "call/no-method")
         uri2diagnostics = JETLSCore.URI2Diagnostics(uri => [diagnostic])
         result = capture_jetls_check() do
             JETLSCore.print_diagnostics(uri2diagnostics, dir, 1,
                 DiagnosticSeverity.Error, DiagnosticSeverity.Information)
         end
         # the summary line carries the severity tag inline
-        @test occursin("`func(::Int64, ::Int64)` [warn:inference/method-error]", result.stdout)
+        @test occursin("`func(::Int64, ::Int64)` [warn:call/no-method]", result.stdout)
         # continuation lines form a separate `#`-prefixed block
         @test occursin("# The function `func` exists.", result.stdout)
         @test occursin("# Closest candidates are:", result.stdout)
@@ -226,14 +226,14 @@ end
         # Default exit-severity is warn, so info diagnostic should not cause exit 1
         let result = run_jetls_check([filepath]; root=dir)
             @test result.exitcode == 0
-            @test occursin("lowering/unused-local", result.stdout)
+            @test occursin("binding/unused/local", result.stdout)
             @test endswith(result.stdout, "\n\n# Check passed (--exit-severity=warn)\n")
         end
 
         # With exit-severity=info, info diagnostic should cause exit 1
         let result = run_jetls_check(["--exit-severity=info", filepath]; root=dir)
             @test result.exitcode == 1
-            @test occursin("lowering/unused-local", result.stdout)
+            @test occursin("binding/unused/local", result.stdout)
             @test endswith(result.stdout, "\n\n# Check failed (--exit-severity=info)\n")
         end
 
@@ -262,14 +262,14 @@ end
 
         let result = run_jetls_check([filepath]; root=dir)
             @test result.exitcode == 0
-            @test occursin("lowering/unused-local", result.stdout)
+            @test occursin("binding/unused/local", result.stdout)
             @test occursin("Found 1 diagnostic in 1 file (1 info)", result.stdout)
             @test !occursin("# Hidden:", result.stdout)
         end
 
         let result = run_jetls_check(["--show-severity=warn", filepath]; root=dir)
             @test result.exitcode == 0
-            @test !occursin("lowering/unused-local", result.stdout)
+            @test !occursin("binding/unused/local", result.stdout)
             @test endswith(result.stdout,
                 "# No diagnostics displayed\n" *
                 "# Hidden: 1 info (use --show-severity=hint to show all)\n" *
@@ -280,7 +280,7 @@ end
                         ["--show-severity=warn", "--exit-severity=info"])
             result = run_jetls_check([options; filepath]; root=dir)
             @test result.exitcode == 1
-            @test !occursin("lowering/unused-local", result.stdout)
+            @test !occursin("binding/unused/local", result.stdout)
             @test endswith(result.stdout,
                 "# No diagnostics displayed\n" *
                 "# Hidden: 1 info (use --show-severity=hint to show all)\n" *
@@ -289,14 +289,14 @@ end
 
         write_config_file(dir, """
             [[diagnostic.patterns]]
-            pattern = "lowering/unused-local"
+            pattern = "binding/unused/local"
             match_by = "code"
             match_type = "literal"
             severity = "warn"
             """)
         let result = run_jetls_check(["--show-severity=error", filepath]; root=dir)
             @test result.exitcode == 1
-            @test !occursin("lowering/unused-local", result.stdout)
+            @test !occursin("binding/unused/local", result.stdout)
             @test endswith(result.stdout,
                 "# No diagnostics displayed\n" *
                 "# Hidden: 1 warning (use --show-severity=hint to show all)\n" *
@@ -323,7 +323,7 @@ end
                 (["--exit-severity=info"], "info"))
             result = run_jetls_check([options; filepath]; root=dir)
             @test result.exitcode == 0
-            @test !occursin("lowering/inactive-code", result.stdout)
+            @test !occursin("control/inactive", result.stdout)
             @test endswith(result.stdout,
                 "# No diagnostics displayed\n" *
                 "# Hidden: 1 hint (use --show-severity=hint to show all)\n" *
@@ -332,14 +332,14 @@ end
 
         let result = run_jetls_check(["--show-severity=hint", filepath]; root=dir)
             @test result.exitcode == 0
-            @test occursin("lowering/inactive-code", result.stdout)
+            @test occursin("control/inactive", result.stdout)
             @test occursin("Found 1 diagnostic in 1 file (1 hint)", result.stdout)
             @test !occursin("# Hidden:", result.stdout)
         end
 
         let result = run_jetls_check(["--exit-severity=hint", filepath]; root=dir)
             @test result.exitcode == 1
-            @test !occursin("lowering/inactive-code", result.stdout)
+            @test !occursin("control/inactive", result.stdout)
             @test endswith(result.stdout,
                 "# No diagnostics displayed\n" *
                 "# Hidden: 1 hint (use --show-severity=hint to show all)\n" *
@@ -350,7 +350,7 @@ end
                         ["--show-severity=info", "--exit-severity=hint"])
             result = run_jetls_check([options; filepath]; root=dir)
             @test result.exitcode == 1
-            @test !occursin("lowering/inactive-code", result.stdout)
+            @test !occursin("control/inactive", result.stdout)
             @test endswith(result.stdout,
                 "# No diagnostics displayed\n" *
                 "# Hidden: 1 hint (use --show-severity=hint to show all)\n" *
@@ -420,7 +420,7 @@ end
 
         # With context-lines=0, should show minimal context
         let result = run_jetls_check(["--context-lines=0", filepath]; root=dir)
-            @test occursin("lowering/unused-local", result.stdout)
+            @test occursin("binding/unused/local", result.stdout)
             # Should not show "function foo()" line (which is context)
             lines = split(result.stdout, '\n')
             diagnostic_lines = filter(l -> occursin("x = 1", l), lines)
@@ -441,7 +441,7 @@ end
             """)
 
         let result = run_jetls_check(["--context-lines=0", filepath]; root=dir)
-            @test occursin("lowering/unused-local", result.stdout)
+            @test occursin("binding/unused/local", result.stdout)
             @test occursin("    xyz = 1\n#   └─┘", result.stdout)
             @test !occursin("    xyz = 1\n#   └──┘", result.stdout)
         end
@@ -461,19 +461,19 @@ end
 
         # Without config, should show diagnostic
         let result = run_jetls_check([filepath]; root=dir)
-            @test occursin("lowering/unused-local", result.stdout)
+            @test occursin("binding/unused/local", result.stdout)
         end
 
         # With config to disable diagnostic
         write_config_file(dir, """
             [[diagnostic.patterns]]
-            pattern = "lowering/unused-local"
+            pattern = "binding/unused/local"
             match_by = "code"
             match_type = "literal"
             severity = "off"
             """)
         let result = run_jetls_check([filepath]; root=dir)
-            @test !occursin("lowering/unused-local", result.stdout)
+            @test !occursin("binding/unused/local", result.stdout)
             @test occursin("No diagnostics found", result.stdout)
         end
     end
@@ -510,21 +510,21 @@ end
         write_config_file(dir, config)
         let result = run_jetls_check([filepath]; root=dir, skip_analysis=false)
             @test result.exitcode == 1
-            @test occursin("toplevel/analysis-stopped", result.stdout)
+            @test occursin("code-loading/stopped", result.stdout)
             @test occursin("excluded.jl", result.stdout)
             @test !isfile(marker)
         end
 
         write_config_file(dir, config * """
             [[diagnostic.patterns]]
-            pattern = "toplevel/analysis-stopped"
+            pattern = "code-loading/stopped"
             match_by = "code"
             match_type = "literal"
             severity = "off"
             """)
         let result = run_jetls_check([filepath]; root=dir, skip_analysis=false)
             @test result.exitcode == 0
-            @test !occursin("toplevel/analysis-stopped", result.stdout)
+            @test !occursin("code-loading/stopped", result.stdout)
             @test !isfile(marker)
         end
     end
@@ -544,9 +544,9 @@ end
             on_include = "skip"
             """)
         result = run_jetls_check([filepath]; root=dir, skip_analysis=false)
-        @test occursin("[info:toplevel/analysis-skipped]", result.stdout)
-        @test !occursin("toplevel/analysis-stopped", result.stdout)
-        @test occursin("[warn:inference/undef-global-var]", result.stdout)
+        @test occursin("[info:code-loading/skipped]", result.stdout)
+        @test !occursin("code-loading/stopped", result.stdout)
+        @test occursin("[warn:binding/undef/global]", result.stdout)
         @test !isfile(marker)
     end
 end
@@ -563,10 +563,10 @@ end
             """)
         result = run_jetls_check([filepath]; root=dir, skip_analysis=false)
         @test result.exitcode == 0
-        @test occursin("[info:toplevel/analysis-skipped]", result.stdout)
+        @test occursin("[info:code-loading/skipped]", result.stdout)
         @test occursin("`excluded.jl`", result.stdout)
-        @test occursin("[info:lowering/unused-local]", result.stdout)
-        @test !occursin("undef-global-var", result.stdout)
+        @test occursin("[info:binding/unused/local]", result.stdout)
+        @test !occursin("binding/undef/global", result.stdout)
     end
 end
 
@@ -623,7 +623,7 @@ end
             result = run_jetls_check([path])
             @test result.exitcode == 0
             @test occursin("# @ src/SomePkg.jl:3,5", result.stdout)
-            @test occursin("lowering/unused-local", result.stdout)
+            @test occursin("binding/unused/local", result.stdout)
         end
         let result = cd(() -> run_jetls_check(["SomePkg"]), dir)
             @test occursin("# @ src/SomePkg.jl:3,5", result.stdout)
@@ -652,19 +652,19 @@ end
 
         write_config_file(pkgdir, """
             [[diagnostic.patterns]]
-            pattern = "lowering/unused-local"
+            pattern = "binding/unused/local"
             match_by = "code"
             match_type = "literal"
             severity = "off"
             """)
         let result = run_jetls_check([pkgdir])
-            @test !occursin("lowering/unused-local", result.stdout)
+            @test !occursin("binding/unused/local", result.stdout)
             @test occursin("No diagnostics found", result.stdout)
         end
         # explicit `--root` takes precedence over the package directory
         let result = run_jetls_check([pkgdir]; root=dir)
             @test occursin("# @ SomePkg/src/SomePkg.jl:3,5", result.stdout)
-            @test occursin("lowering/unused-local", result.stdout)
+            @test occursin("binding/unused/local", result.stdout)
         end
         # multiple package directories keep the working directory as the root path
         let otherdir = mkpath(joinpath(dir, "other"))
@@ -715,20 +715,20 @@ end
             @test result.exitcode == 1
             @test occursin("Analyzed 1 file", result.stdout)
             @test occursin("# @ <stdin>:2,5", result.stdout)
-            @test occursin("lowering/unused-local", result.stdout)
+            @test occursin("binding/unused/local", result.stdout)
         end
         let result = run_jetls_check(["-"]; root=dir, input, skip_analysis=false)
             @test result.exitcode == 1
             @test occursin("# @ <stdin>:3,12", result.stdout)
             @test !occursin("# @ <stdin>:3,1\n", result.stdout)
             @test occursin(BYTE_PRECISE_LOCATIONS ? "# @ <stdin>:5,15\n" : "# @ <stdin>:5,1\n", result.stdout)
-            @test occursin("inference/undef-global-var", result.stdout)
+            @test occursin("binding/undef/global", result.stdout)
         end
 
         # the source is checked as `--stdin-filename`, which doesn't need to exist
         let result = run_jetls_check(["--stdin-filename=scratch.jl", "-"]; root=dir, input)
             @test occursin("# @ scratch.jl:2,5", result.stdout)
-            @test occursin("lowering/unused-local", result.stdout)
+            @test occursin("binding/unused/local", result.stdout)
             @test !isfile(joinpath(dir, "scratch.jl"))
         end
 
@@ -764,7 +764,7 @@ end
             root=pkgdir, input="sub() = SomePkg.undefined_name\n", skip_analysis=false)
         @test result.exitcode == 1
         @test occursin(BYTE_PRECISE_LOCATIONS ? "# @ src/sub.jl:1,9" : "# @ src/sub.jl:1,1", result.stdout)
-        @test occursin("`SomePkg.undefined_name` is not defined [warn:inference/undef-global-var]", result.stdout)
+        @test occursin("`SomePkg.undefined_name` is not defined [warn:binding/undef/global]", result.stdout)
     end
 end
 
@@ -788,7 +788,7 @@ end
         @test occursin("`MainStruct` has abstract field `x::Any`", result.stdout)
         @test occursin("`SubStruct` has abstract field `x::Any`", result.stdout)
         @test occursin("# @ sub.jl:2,5", result.stdout)
-        @test occursin("toplevel/method-overwrite", result.stdout)
+        @test occursin("definition/method-overwrite", result.stdout)
     end
 end
 
@@ -802,7 +802,7 @@ end
         result = withenv("COLUMNS" => "60") do
             run_jetls_check([filepath]; root=dir, skip_analysis=false)
         end
-        @test occursin("toplevel/unsupported-feature", result.stdout)
+        @test occursin("code-loading/unsupported-feature", result.stdout)
         lines = split(result.stdout, '\n')
         i = findfirst(contains("JET does not support"), lines)
         @test i !== nothing
@@ -826,8 +826,8 @@ end
 
         result = run_jetls_check([filepath]; root=dir, skip_analysis=false)
         @test result.exitcode == 1
-        @test occursin("[warn:toplevel/analysis-skipped]", result.stdout)
-        @test !occursin("toplevel/error", result.stdout)
+        @test occursin("[warn:code-loading/skipped]", result.stdout)
+        @test !occursin("code-loading/error", result.stdout)
     end
 end
 
@@ -917,7 +917,7 @@ end
         @test occursin("syntax/parse-warning", result.stdout)
         @test !occursin("syntax/parse-error", result.stdout)
         # parse warnings don't short-circuit lowering
-        @test occursin("lowering/unused-local", result.stdout)
+        @test occursin("binding/unused/local", result.stdout)
     end
 end
 
