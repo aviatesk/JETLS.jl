@@ -446,15 +446,13 @@ function _validate_spawn_threadpool(threadpool::SyntaxTree)
         # `:identifier`, the EST analog of `QuoteNode(:foo)`).
         inner = threadpool[1]
         if JS.head(inner) === :identifier
-            name = get_name_val(inner)
-            if name !== nothing
-                name in _SPAWN_THREADPOOLS && return
-                # Base defers the threadpool check to runtime; flag it statically as an
-                # error but keep expanding so the body (and threadpool identifier, if any)
-                # still reaches scope analysis.
-                push_macro_error!(threadpool, "unsupported threadpool in `@spawn`: `:$name`")
-                return
-            end
+            name = name_val(inner)
+            name in _SPAWN_THREADPOOLS && return
+            # Base defers the threadpool check to runtime; flag it statically as an
+            # error but keep expanding so the body (and threadpool identifier, if any)
+            # still reaches scope analysis.
+            push_macro_error!(threadpool, "unsupported threadpool in `@spawn`: `:$name`")
+            return
         end
     end
     push_macro_error!(threadpool,

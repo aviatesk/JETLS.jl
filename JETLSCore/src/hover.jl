@@ -367,8 +367,8 @@ function resolve_dot_prefix_module(
         dotprefix::SyntaxTree, context_module::Module,
         ctx::Union{Nothing,InferredTreeContext}, world::UInt
     )
-    if JS.head(dotprefix) === :identifier && (nv = get_name_val(dotprefix)) !== nothing
-        name = Symbol(nv)
+    if JS.head(dotprefix) === :identifier
+        name = Symbol(name_val(dotprefix))
         if Base.invoke_in_world(world, isdefinedglobal, context_module, name)
             v = Base.invoke_in_world(world, getglobal, context_module, name)
             v isa Module && return v
