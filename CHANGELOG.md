@@ -55,9 +55,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
-- Full analysis and type-aware features such as hover and inlay hints are now faster on code that narrows a field of a struct in a branch (e.g. `if x.kind === :call`) and then passes the struct to other functions along with other arguments.
-  For example, `jetls check` on the JETLS repository ([scripts/selfcheck.sh](https://github.com/aviatesk/JETLS.jl/blob/master/scripts/selfcheck.sh)) takes about 23% less time on Julia 1.13, and about 54% less on an optimized build of Julia nightly.
-  In exchange, the results of such calls may be inferred less precisely, which can occasionally change the reported diagnostics. Annotating the called method with `Base.@constprop :aggressive` restores the previous precision.
+- Full analysis and type-aware features such as hover and inlay hints are now faster on code that checks a field of a struct in a branch and then passes the struct, along with other arguments, to other functions.
+  For example, `jetls check` on JETLS itself ([scripts/selfcheck.sh](https://github.com/aviatesk/JETLS.jl/blob/master/scripts/selfcheck.sh)) takes about 23% less time on Julia 1.13, and about 54% less on an optimized build of Julia nightly.
+  In exchange, the functions called this way are no longer analyzed with what the branch found out about the field, so the results of these calls may be inferred less precisely.
+  This changed no diagnostics on the JETLS repository, but can cause a false diagnostic like the one below:
+  ```julia
+  struct Node
+      kind::Symbol
+      value::Any
+  end
+  getvalue(node::Node, default::String) = node.kind === :int ? node.value::Int : default
+
+  function increment(node::Node, default::String)
+      if node.kind === :int
+          # `getvalue(node, default)` is now inferred as `Union{Int,String}` instead of `Int`
+          return getvalue(node, default) + 1 # no matching method found `+(::String, ::Int64)` (JETLS call/no-method)
+      end
+      return 0
+  end
+  ```
+  Annotating the called method, `getvalue` here, with `Base.@constprop :aggressive` restores the previous precision.
 
 ## 2026-12-16
 
