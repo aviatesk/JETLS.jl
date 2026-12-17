@@ -444,6 +444,51 @@ function CC.bail_out_const_call(
     return ret
 end
 
+function CC.maybe_get_const_prop_profitable(
+        analyzer::LSAnalyzer, result::CC.MethodCallResult, @nospecialize(f), arginfo::CC.ArgInfo,
+        si::CC.StmtInfo, match::CC.MethodMatch, sv::CC.AbsIntState
+    )
+    mi = @invoke CC.maybe_get_const_prop_profitable(
+        analyzer::ToplevelAbstractAnalyzer, result::CC.MethodCallResult, f::Any, arginfo::CC.ArgInfo,
+        si::CC.StmtInfo, match::CC.MethodMatch, sv::CC.AbsIntState)
+    mi === nothing || return mi
+    return aggressive_const_prop_target(analyzer, result, arginfo, si, match, sv)
+end
+
+"""
+    aggressive_const_prop_target(interp, result, arginfo, si, match, sv) -> Union{Nothing,MethodInstance}
+
+The method instance to const-prop' a call with, for `LSAnalyzer` and `ASTTypeAnnotator`,
+when the native heuristics decline it. Like `aggressive_constant_propagation`, these
+interpreters const-prop' a call regardless of the native heuristics when an argument carries
+extended lattice information, such as a constant, a `Conditional`, a closure, or a partially
+known `Tuple` or `NamedTuple`, so that the callee is analyzed with it. Unlike it, they leave
+the call to the native heuristics when the only such information is the refined fields of
+an ordinary struct, e.g. `PartialStruct(Syntax, head=Const(:let))` from a
+`head(x) === :let` check: aggressive const-prop' passes such a refinement down to every call
+below the callee, and each distinct refinement adds an entry to the local inference cache,
+which is searched linearly. For a few methods of JETLSCore, this made a single signature
+analysis take seconds.
+"""
+function aggressive_const_prop_target(
+        interp::CC.AbstractInterpreter, result::CC.MethodCallResult, arginfo::CC.ArgInfo,
+        si::CC.StmtInfo, match::CC.MethodMatch, sv::CC.AbsIntState
+    )
+    any(is_aggressive_const_prop_argtype, arginfo.argtypes) || return nothing
+    CC.const_prop_rettype_heuristic(interp, result, si, sv, #=force=#true) || return nothing
+    CC.const_prop_argument_heuristic(interp, arginfo, sv) || return nothing
+    return CC.specialize_method(match)
+end
+
+function is_aggressive_const_prop_argtype(@nospecialize argtype)
+    argtype isa CC.Conditional && return true
+    argtype = CC.widenslotwrapper(argtype)
+    if argtype isa Core.PartialStruct
+        return argtype.typ <: Union{Tuple,NamedTuple,Function}
+    end
+    return CC.has_nontrivial_extended_info(CC.SimpleInferenceLattice.instance, argtype)
+end
+
 function CC.concrete_eval_eligible(
         analyzer::LSAnalyzer, @nospecialize(f), result::CC.MethodCallResult,
         arginfo::CC.ArgInfo, sv::CC.InferenceState
@@ -2570,7 +2615,6 @@ function LSAnalyzer(
         jetconfigs...
     )
     inf_params = CC.InferenceParams(;
-        aggressive_constant_propagation = true,
         # Enable the `assume_bindings_static` option to terminate analysis a bit earlier when
         # there are undefined bindings detected. Note that this option will cause inference
         # cache inconsistency until JuliaLang/julia#40399 is merged. But the analysis cache of

@@ -53,6 +53,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 >
 > Note: Path glob patterns use `/` as the separator on all platforms, including Windows; backslashes are not supported as separators.
 
+### Changed
+
+- Full analysis and type-aware features such as hover and inlay hints are now faster on code that narrows a field of a struct in a branch (e.g. `if x.kind === :call`) and then passes the struct to other functions along with other arguments.
+  For example, `jetls check` on the JETLS repository ([scripts/selfcheck.sh](https://github.com/aviatesk/JETLS.jl/blob/master/scripts/selfcheck.sh)) takes about 23% less time on Julia 1.13, and about 54% less on an optimized build of Julia nightly.
+  In exchange, the results of such calls may be inferred less precisely, which can occasionally change the reported diagnostics. Annotating the called method with `Base.@constprop :aggressive` restores the previous precision.
+
 ## 2026-12-16
 
 - Commit: [`5bd1876`](https://github.com/aviatesk/JETLS.jl/commit/5bd1876)
