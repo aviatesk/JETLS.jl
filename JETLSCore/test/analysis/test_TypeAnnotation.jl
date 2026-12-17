@@ -21,6 +21,9 @@ function eachint(f, xs::Vector{Int})
     end
     return nothing
 end
+# Callees for the test of the arguments that force const-prop'.
+constprop_struct(s::Some{Symbol}, n::Int) = (s.value, n)
+constprop_symbol(x::Symbol, n::Int) = (x, n)
 end
 
 module type_annotate_test_module
@@ -636,7 +639,7 @@ end
         # observed call-site argtypes across inference passes, instead of degrading
         # the body view to `Any`.
         @testset "untyped closure argument refinement" begin
-            # User higher-order function: `aggressive_constant_propagation` forwards
+            # User higher-order function: aggressive const-prop' forwards
             # the `PartialOpaque` into `callback`'s body, so the OC call inside it is
             # observed precisely — captured variables resolve too.
             @testset "user HOF with captured variable" begin
@@ -975,6 +978,25 @@ end
             rng = range_of(code, "NamedTuple{(:a,)}((b ? \"Z\" : nothing,))")
             @test widenconst(get_type_for_range(ctx, rng)) <:
                 NamedTuple{(:a,), <:Tuple{Union{Nothing, String}}}
+        end
+    end
+
+    # A constant argument forces const-prop' of the callee, while a struct argument whose
+    # only refinement is a field narrowed by a branch does not: see
+    # `JETLSCore.Analyzer.aggressive_const_prop_target`.
+    @testset "arguments that force const-prop'" begin
+        let code = """
+            function f(s::Some{Symbol}, n::Int)
+                if s.value === :let
+                    return constprop_struct(s, n), constprop_symbol(s.value, n)
+                end
+            end
+            """
+            _, ctx = type_annotate(code)
+            @test get_type_for_range(ctx, range_of(code, "constprop_struct(s, n)")) ===
+                Tuple{Symbol,Int}
+            typ = get_type_for_range(ctx, range_of(code, "constprop_symbol(s.value, n)"))
+            @test typ isa Core.PartialStruct && first(typ.fields) === Core.Const(:let)
         end
     end
 

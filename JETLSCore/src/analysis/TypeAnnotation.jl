@@ -268,9 +268,7 @@ struct ASTTypeAnnotator <: CC.AbstractInterpreter
             toptree::SyntaxTree,
             topmi::MethodInstance,
             filter::SyntheticFilter;
-            inf_params::CC.InferenceParams = CC.InferenceParams(;
-                aggressive_constant_propagation = true
-            ),
+            inf_params::CC.InferenceParams = CC.InferenceParams(),
             opt_params::CC.OptimizationParams = CC.OptimizationParams(),
             inf_cache::LocalInferenceCache = LocalInferenceCache(),
             annotations::TreeAnnotations = TreeAnnotations(),
@@ -347,6 +345,17 @@ function CC.concrete_eval_eligible(
         ret = :none
     end
     return ret
+end
+
+function CC.maybe_get_const_prop_profitable(
+        interp::ASTTypeAnnotator, result::CC.MethodCallResult, @nospecialize(f), arginfo::CC.ArgInfo,
+        si::CC.StmtInfo, match::CC.MethodMatch, sv::CC.AbsIntState
+    )
+    mi = @invoke CC.maybe_get_const_prop_profitable(
+        interp::CC.AbstractInterpreter, result::CC.MethodCallResult, f::Any, arginfo::CC.ArgInfo,
+        si::CC.StmtInfo, match::CC.MethodMatch, sv::CC.AbsIntState)
+    mi === nothing || return mi
+    return Analyzer.aggressive_const_prop_target(interp, result, arginfo, si, match, sv)
 end
 
 function CC.abstract_eval_partition_load(
