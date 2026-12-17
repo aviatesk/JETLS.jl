@@ -572,14 +572,18 @@ end
 
 @testset "Threads.@spawn" begin
     @testset "macro expansion" begin
-        # Single-argument form: returns the body unchanged.
+        # Single-argument form: emits `_unscheduled_task(block(body))`.
         let st1 = jlexpand("Threads.@spawn sin(xxx)")
             @test JS.head(st1) === :call
-            @test JS.sourcetext(st1[1]) == "sin"
-            @test JS.sourcetext(st1[2]) == "xxx"
+            @test JS.numchildren(st1) == 2
+            @test JS.head(st1[2]) === :block
+            body = st1[2][1]
+            @test JS.head(body) === :call
+            @test JS.sourcetext(body[1]) == "sin"
+            @test JS.sourcetext(body[2]) == "xxx"
         end
 
-        # Two-argument form: emits `block(threadpool, body)`.
+        # Two-argument form: emits `block(threadpool, _unscheduled_task(block(body)))`.
         let st1 = jlexpand("Threads.@spawn :default sin(xxx)")
             @test JS.head(st1) === :block
             @test JS.numchildren(st1) == 2
@@ -587,12 +591,21 @@ end
             @test JS.head(st1[2]) === :call
         end
 
+        # The result is an unscheduled `Task` that returns the value of the body.
+        for code in ("Threads.@spawn 1 + 1", "Threads.@spawn :default 1 + 1")
+            let t = jleval(code)
+                @test t isa Task
+                @test fetch(schedule(t)) == 2
+            end
+        end
+
         # `$x` in the body must be unwrapped: a surviving `:$` outside of a
         # quote context would fail later lowering passes.
         let st1 = jlexpand("Threads.@spawn sin(\$xxx)")
-            @test JS.head(st1) === :call
-            @test all(c -> JS.head(c) !== :$, JS.children(st1))
-            @test JS.sourcetext(st1[2]) == "xxx"
+            body = st1[2][1]
+            @test JS.head(body) === :call
+            @test all(c -> JS.head(c) !== :$, JS.children(body))
+            @test JS.sourcetext(body[2]) == "xxx"
         end
 
         # All allowed threadpool literals are accepted.

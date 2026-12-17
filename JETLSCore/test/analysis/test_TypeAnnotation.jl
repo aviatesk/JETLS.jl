@@ -1519,6 +1519,22 @@ end
         end
     end
 
+    # Inference gives `fetch(t)` the type of the body only through `Core.PartialTask`,
+    # which Julia 1.14 introduced; `fetch(::Task)` is `Any` on earlier versions.
+    @testset "Threads.@spawn returns a Task whose fetch has the body type" begin
+        for spawn_code in ("Threads.@spawn sum(xs)", "Threads.@spawn :default sum(xs)")
+            code = """
+            function f(xs::Vector{Int})
+                t = $spawn_code
+                return fetch(t)
+            end
+            """
+            _, ctx = type_annotate(code)
+            @test widenconst(get_type_for_range(ctx, range_of(code, spawn_code))) === Task
+            @test widenconst(get_type_for_range(ctx, range_of(code, "fetch(t)"))) === (@static isdefinedglobal(Core, :PartialTask) ? Int : Any)
+        end
+    end
+
     # `T[expr for ...]` should surface the constructed `Array{T,N}` type, not
     # widen to `Any` from the inlined loop's scaffolding calls.
     @testset "typed comprehension returns the constructed array type" begin
