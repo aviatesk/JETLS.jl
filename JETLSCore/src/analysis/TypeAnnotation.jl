@@ -337,13 +337,29 @@ With the `reuse_native_inference` initialization option, which `LSAnalyzer` foll
 well, the calls to methods defined outside `interp.native_boundary`, the root module of the
 analyzed code, are served from the native cache when it has them. Inferring the code of
 the dependencies again otherwise dominates the cost of annotating a package.
+
+The code of script analysis is rooted in `Main`, and its calls specialized on the types or
+the values of the script, e.g. `iterate` of a `Base.Generator` mapping a function of the
+script, are not served from the native cache, nor are the calls whose argument types are
+too deep to tell, e.g. `materialize` of a fused broadcast. The native results of such calls
+come from the native inference that JETLS itself runs on the script, e.g. for the
+completion of method signatures, or from the parts of the script that script analysis
+evaluates, e.g. macro expansion, and either may have read a `JET.AbstractBindingState`
+placeholder of script analysis as the value of its global.
 """
 function native_boundary_codeinst(
         interp::ASTTypeAnnotator, method::Method, @nospecialize(atype), sparams::Core.SimpleVector
     )
     boundary = @something interp.native_boundary return nothing
     Base.moduleroot(method.module) === boundary && return nothing
-    return Analyzer.native_codeinst(CC.specialize_method(method, atype, sparams), interp.world)
+    ci = @something Analyzer.native_codeinst(
+        CC.specialize_method(method, atype, sparams), interp.world) return nothing
+    if boundary === Main && Analyzer.mentions_type(atype; beyond = true) do @nospecialize t
+            t isa DataType && Base.moduleroot(t.name.module) === Main
+        end
+        return nothing
+    end
+    return ci
 end
 
 @static if hasmethod(CC.typeinf_edge,
