@@ -26,7 +26,8 @@ into inference context module (which the regular conversion would require).
   key so the per-block rewrite can skip every definition of that closure.
 - Bodies whose `:method_defs` shape doesn't contain exactly one method, or whose
   method declares its own static parameters (e.g. generated or generic local methods),
-  are likewise left untouched.
+  are likewise left untouched. So are bodies whose `ccall` or `@cfunction` types
+  refer to the enclosing method's static parameters, which an OC can't have.
 
 # Usage
 
@@ -235,8 +236,10 @@ end
 # `method_defs` is shaped like
 #   (method_defs func_name (block typevar_setup...)
 #     (block (block (method func_name inner_argtypes_svec lambda))))
-# Returns `nothing` for non-single-method scaffolding and methods with their own
-# static parameters.
+# Returns `nothing` for non-single-method scaffolding, methods with their own
+# static parameters, and bodies whose `ccall` or `@cfunction` types refer to the
+# enclosing method's static parameters: Julia evaluates these types when it defines
+# the method, so they can't refer to the values an OC captures.
 function try_build_oc_assignment(
         ctx::JL.VariableAnalysisContext, fd::SyntaxTree, method_defs::SyntaxTree
     )
@@ -267,6 +270,7 @@ function try_build_oc_assignment(
 
     lambda = method_node[3]
     JS.head(lambda) === :lambda || return nothing
+    static_eval_refers_to_static_parameter(ctx, lambda) && return nothing
 
     argt = JL.@ast ctx method_defs [:call
         "apply_type"::core
@@ -307,6 +311,19 @@ function find_single_method_node(root::SyntaxTree, target_var_id::Int)
         return node
     end
     return nothing
+end
+
+function static_eval_refers_to_static_parameter(
+        ctx::JL.VariableAnalysisContext, node::SyntaxTree, in_static_eval::Bool = false
+    )
+    k = JS.head(node)
+    if k === :bindingid
+        return in_static_eval && JL.get_binding(ctx, var_id(node)).kind === :static_parameter
+    end
+    in_static_eval |= k === :static_eval
+    JS.is_leaf(node) && return false
+    return any(c -> static_eval_refers_to_static_parameter(ctx, c, in_static_eval),
+        JS.children(node))
 end
 
 # Detect a vararg-typed entry in the user-argtypes svec. JL lowers both `(xs...)`

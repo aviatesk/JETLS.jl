@@ -287,6 +287,84 @@ end
         end
     end
 
+    # As for an unspecialized method, static parameters in these types are closed
+    # (aviatesk/JETLS.jl#1149).
+    @testset "`ccall` and `@cfunction` types that refer to static parameters" begin
+        let code = """
+            function copyto_ptr!(dst::Ptr{T}, src::Ptr{T}, n::Int) where T
+                res = ccall(:memmove, Ptr{T}, (Ptr{T}, Ptr{T}, Csize_t), dst, src, n)
+                return res
+            end
+            """
+            _, ctx = type_annotate(code)
+            @test get_type_for_range(ctx, range_of(code, "res")) === Ptr
+        end
+
+        let code = """
+            function load_ref(ptr::Ptr{Cvoid}, ::Type{T}) where T<:Integer
+                res = @ccall jl_value_ptr(ptr::Ptr{Cvoid})::Ref{T}
+                return res
+            end
+            """
+            _, ctx = type_annotate(code)
+            @test get_type_for_range(ctx, range_of(code, "res")) === Integer
+        end
+
+        let code = """
+            function load_ref(ptr::Ptr{Cvoid}, ::Type{T}) where T
+                res = @ccall jl_value_ptr(ptr::Ptr{Cvoid})::Ref{T}
+                return res
+            end
+            """
+            _, ctx = type_annotate(code)
+            @test get_type_for_range(ctx, range_of(code, "res")) === Any
+        end
+
+        let code = """
+            function roundtrip(fptr::Ptr{Cvoid}, x::T) where T<:Ref{Any}
+                res = ccall(fptr, Ref{T}, (Ref{T},), x)
+                return res
+            end
+            """
+            _, ctx = type_annotate(code)
+            @test get_type_for_range(ctx, range_of(code, "res")) === Ref{Any}
+        end
+
+        # The bound of `B` is not defined in the context module.
+        let code = """
+            function fill_zero!(ptr::Ptr{T}, xs::Vector{T}, ::Type{B}) where {B<:UndefinedType,T}
+                res = ccall(:memset, Ptr{T}, (Ptr{T}, Cint, Csize_t), ptr, 0, length(xs))
+                return res
+            end
+            """
+            _, ctx = type_annotate(code)
+            @test widenconst(get_type_for_range(ctx, range_of(code, "length(xs)"))) === Int
+            @test get_type_for_range(ctx, range_of(code, "res")) === Ptr
+        end
+
+        let code = """
+            function identity_cfunction(::Type{T}) where T
+                res = @cfunction(identity, Ptr{T}, (Ptr{T},))
+                return res
+            end
+            """
+            _, ctx = type_annotate(code)
+            @test get_type_for_range(ctx, range_of(code, "res")) === Ptr{Cvoid}
+        end
+
+        let code = """
+            function typeof_ptrs(ptrs::Vector{Ptr{T}}) where T
+                return map(ptrs) do ptr
+                    res = ccall(:jl_typeof, Ptr{T}, (Ptr{T},), ptr)
+                    return res
+                end
+            end
+            """
+            _, ctx = type_annotate(code)
+            @test get_type_for_range(ctx, range_of(code, "res")) === Ptr
+        end
+    end
+
     # Kwarg lowering produces three `:method` 3-arg statements (kwbody,
     # public, kwcall); the user's body lives in kwbody and we expect its
     # user-named slots to resolve.
