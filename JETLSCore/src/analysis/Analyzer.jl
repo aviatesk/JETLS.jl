@@ -605,9 +605,7 @@ function CC.typeinf_edge(analyzer::LSAnalyzer,
     )
     ci = native_boundary_codeinst(analyzer, method, atype, sparams)
     if ci !== nothing
-        effects = CC.decode_effects(ci.ipo_purity_bits)
-        return CC.Future(CC.MethodCallResult(
-            CC.cached_return_type(ci), ci.exctype, effects, ci, edgecycle, edgelimited))
+        return CC.return_cached_result(analyzer, method, ci, caller, edgecycle, edgelimited)
     end
     return @invoke CC.typeinf_edge(analyzer::ToplevelAbstractAnalyzer,
         method::Method, atype::Any, sparams::Core.SimpleVector,
