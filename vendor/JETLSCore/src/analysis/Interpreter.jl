@@ -342,7 +342,7 @@ function JET.try_read_file(interp::LSInterpreter, include_context::Module, filen
     # fallback to the default file-system-based include
     text = @invoke JET.try_read_file(
         interp::JET.ConcreteInterpreter, include_context::Module, filename::AbstractString)
-    text isa String && (interp.analyzed_texts[uri] = text)
+    interp.analyzed_texts[uri] = text
     return text
 end
 

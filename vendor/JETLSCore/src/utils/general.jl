@@ -1,6 +1,6 @@
 # Internal `@show` definition for JETLS: outputs information to `stderr` instead of `stdout`,
 # making it usable for LS debugging.
-macro show(exs...)
+macro show(exs...)  # jetls: expect-line=binding/unused/global -- for debugging
     blk = Expr(:block)
     for ex in exs
         push!(blk.args, :(println(stderr, $(sprint(Base.show_unquoted,ex)*" = "),
@@ -33,7 +33,7 @@ end
 Internal `@elapsed` definition for JETLS that is only active in `JETLS_DEV_MODE`.
 When `JETLS_DEV_MODE` is `false`, this macro simply evaluates the expression without timing.
 """
-macro elapsed(ex)
+macro elapsed(ex)  # jetls: expect-line=binding/unused/global -- for debugging
     @static if JETLS_DEV_MODE
         :(Base.@elapsed $(esc(ex)))
     else
