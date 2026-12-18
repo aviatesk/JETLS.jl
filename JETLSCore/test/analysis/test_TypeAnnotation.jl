@@ -291,64 +291,12 @@ end
         end
     end
 
-    # As for an unspecialized method, static parameters in these types are closed
-    # (aviatesk/JETLS.jl#1149).
-    @testset "`ccall` and `@cfunction` types that refer to static parameters" begin
+    # Those that Julia couldn't define here are typed as `Any`, and the rest of the code is
+    # still inferred (aviatesk/JETLS.jl#1149).
+    @testset "`ccall` and `@cfunction`" begin
         let code = """
-            function copyto_ptr!(dst::Ptr{T}, src::Ptr{T}, n::Int) where T
-                res = ccall(:memmove, Ptr{T}, (Ptr{T}, Ptr{T}, Csize_t), dst, src, n)
-                return res
-            end
-            """
-            _, ctx = type_annotate(code)
-            @test get_type_for_range(ctx, range_of(code, "res")) === Ptr
-        end
-
-        let code = """
-            function load_ref(ptr::Ptr{Cvoid}, ::Type{T}) where T<:Integer
-                res = @ccall jl_value_ptr(ptr::Ptr{Cvoid})::Ref{T}
-                return res
-            end
-            """
-            _, ctx = type_annotate(code)
-            @test get_type_for_range(ctx, range_of(code, "res")) === Integer
-        end
-
-        let code = """
-            function load_ref(ptr::Ptr{Cvoid}, ::Type{T}) where T
-                res = @ccall jl_value_ptr(ptr::Ptr{Cvoid})::Ref{T}
-                return res
-            end
-            """
-            _, ctx = type_annotate(code)
-            @test get_type_for_range(ctx, range_of(code, "res")) === Any
-        end
-
-        let code = """
-            function roundtrip(fptr::Ptr{Cvoid}, x::T) where T<:Ref{Any}
-                res = ccall(fptr, Ref{T}, (Ref{T},), x)
-                return res
-            end
-            """
-            _, ctx = type_annotate(code)
-            @test get_type_for_range(ctx, range_of(code, "res")) === Ref{Any}
-        end
-
-        # The bound of `B` is not defined in the context module.
-        let code = """
-            function fill_zero!(ptr::Ptr{T}, xs::Vector{T}, ::Type{B}) where {B<:UndefinedType,T}
-                res = ccall(:memset, Ptr{T}, (Ptr{T}, Cint, Csize_t), ptr, 0, length(xs))
-                return res
-            end
-            """
-            _, ctx = type_annotate(code)
-            @test widenconst(get_type_for_range(ctx, range_of(code, "length(xs)"))) === Int
-            @test get_type_for_range(ctx, range_of(code, "res")) === Ptr
-        end
-
-        let code = """
-            function identity_cfunction(::Type{T}) where T
-                res = @cfunction(identity, Ptr{T}, (Ptr{T},))
+            function call_foo(ptr::Ptr{Cvoid})
+                res = ccall(:foo, Ptr{Cvoid}, (Ptr{Cvoid},), ptr)
                 return res
             end
             """
@@ -357,15 +305,64 @@ end
         end
 
         let code = """
-            function typeof_ptrs(ptrs::Vector{Ptr{T}}) where T
-                return map(ptrs) do ptr
+            function call_foo(ptr::Ptr{Cvoid}, n::Int)
+                res = ccall(:foo, Ptr{UndefinedType}, (Ptr{UndefinedType}, Int), ptr, n)
+                succ = n + 1
+                return res, succ
+            end
+            """
+            _, ctx = type_annotate(code)
+            @test get_type_for_range(ctx, range_of(code, "res")) === Any
+            @test widenconst(get_type_for_range(ctx, range_of(code, "succ"))) === Int
+        end
+
+        let code = """
+            function copyto_ptr!(dst::Ptr{T}, src::Ptr{T}, n::Int) where T
+                res = ccall(:memmove, Ptr{T}, (Ptr{T}, Ptr{T}, Csize_t), dst, src, n)
+                succ = n + 1
+                return res, succ
+            end
+            """
+            _, ctx = type_annotate(code)
+            @test get_type_for_range(ctx, range_of(code, "res")) === Any
+            @test widenconst(get_type_for_range(ctx, range_of(code, "succ"))) === Int
+        end
+
+        let code = """
+            function typeof_ptrs(ptr::Ptr{T}, xs::Vector{Int}) where T
+                return map(xs) do x
                     res = ccall(:jl_typeof, Ptr{T}, (Ptr{T},), ptr)
-                    return res
+                    succ = x + 1
+                    return res, succ
                 end
             end
             """
             _, ctx = type_annotate(code)
-            @test get_type_for_range(ctx, range_of(code, "res")) === Ptr
+            @test get_type_for_range(ctx, range_of(code, "res")) === Any
+            @test widenconst(get_type_for_range(ctx, range_of(code, "succ"))) === Int
+        end
+
+        let code = """
+            let n = 1
+                res = @cfunction(identity, Ptr{Cvoid}, (Ptr{UndefinedType},))
+                succ = n + 1
+            end
+            """
+            _, ctx = type_annotate(code)
+            @test get_type_for_range(ctx, range_of(code, "res")) === Any
+            @test get_type_for_range(ctx, range_of(code, "identity")) === nothing
+            @test widenconst(get_type_for_range(ctx, range_of(code, "succ"))) === Int
+        end
+
+        let code = """
+            function get_foo(n::Int)
+                res = cglobal((:foo, Lib.libfoo))
+                succ = n + 1
+                return res, succ
+            end
+            """
+            _, ctx = type_annotate(code)
+            @test widenconst(get_type_for_range(ctx, range_of(code, "succ"))) === Int
         end
     end
 
