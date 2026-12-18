@@ -563,14 +563,8 @@ function native_boundary_codeinst(
         analyzer::LSAnalyzer, method::Method, @nospecialize(atype), sparams::Core.SimpleVector
     )
     is_native_boundary(analyzer, method) || return nothing
-    world = CC.get_inference_world(analyzer)
     mi = CC.specialize_method(method, atype, sparams)
-    ci = @static if isdefinedglobal(CC, :WorldView)
-        CC.get(CC.WorldView(CC.InternalCodeCache(nothing), world), mi, nothing)
-    else
-        CC.get(CC.InternalCodeCache(nothing, world), mi, nothing)
-    end
-    ci isa Core.CodeInstance || return nothing
+    ci = @something native_codeinst(mi, CC.get_inference_world(analyzer)) return nothing
     rt = CC.cached_return_type(ci)
     # `rt === Union{}` means this callee definitely errors. Let the analyzer infer it so that
     # reports created on the callee frame (builtin errors, which surface at their in-scope
@@ -580,6 +574,21 @@ function native_boundary_codeinst(
     # widening later at the boundary misses `Missing` nested in other values.
     cached_return_mentions_missing(rt) && return nothing
     return ci
+end
+
+"""
+    native_codeinst(mi::MethodInstance, world::UInt) -> Union{Nothing,Core.CodeInstance}
+
+Returns the `CodeInstance` of Julia's native inference cache for `mi` that is valid in
+`world`, or `nothing` if there is none.
+"""
+function native_codeinst(mi::MethodInstance, world::UInt)
+    ci = @static if isdefinedglobal(CC, :WorldView)
+        CC.get(CC.WorldView(CC.InternalCodeCache(nothing), world), mi, nothing)
+    else
+        CC.get(CC.InternalCodeCache(nothing, world), mi, nothing)
+    end
+    return ci isa Core.CodeInstance ? ci : nothing
 end
 
 @static if hasmethod(CC.typeinf_edge,

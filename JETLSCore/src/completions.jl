@@ -151,7 +151,9 @@ function get_inferred_ctx!(comp_ctx::CompletionCtx)
     toplevel = lowerable_toplevel_at(comp_ctx.st0_top, comp_ctx.offset)
     return comp_ctx.inferred_ctx = toplevel === nothing ? nothing :
         build_inferred_context_for_tree(toplevel, comp_ctx.context_module;
-            world=comp_ctx.world, cache=comp_ctx.snapshot.fi.inferred_context_cache)
+            world=comp_ctx.world, cache=comp_ctx.snapshot.fi.inferred_context_cache,
+            reuse_native_inference=get_init_option(
+                comp_ctx.state.init_options, :reuse_native_inference))
 end
 
 # Property completion only needs the prefix type. Build inference from a virtual
@@ -169,7 +171,9 @@ function get_dotprefix_inferred_ctx(comp_ctx::CompletionCtx, dotprefix::SyntaxTr
     virtual_st0_top = build_syntax_tree(virtual_fi)
     virtual_st0 = @something lowerable_toplevel_at(virtual_st0_top, JS.first_byte(dotprefix)) return nothing
     return build_inferred_context_for_tree(virtual_st0, comp_ctx.context_module;
-        world=comp_ctx.world, cache=nothing)
+        world=comp_ctx.world, cache=nothing,
+        reuse_native_inference=get_init_option(
+            comp_ctx.state.init_options, :reuse_native_inference))
 end
 
 function property_completion_hole_end(fi::FileInfo, offset::Int, hole_start::Int)

@@ -169,7 +169,17 @@ export InferredTreeContext,
 # ASTTypeAnnotator
 # ================
 
-struct ASTTypeAnnotatorToken end
+# `native_boundary` identifies the root module of the analyzed code with
+# `reuse_native_inference`, and is `nothing` otherwise. The results cached with different
+# boundaries are kept apart: a method inferred with one boundary may have reused the results
+# of Julia's native inference for the calls to the methods within another boundary (see
+# `native_boundary_codeinst`), which may differ from those `ASTTypeAnnotator` would infer.
+# It is the `Base.PkgId` of the module rather than the module itself, since JET analyzes a
+# package in a new root module with the same `Base.PkgId` every time, and each analysis
+# would otherwise infer the methods outside it again and keep the old module alive.
+struct ASTTypeAnnotatorToken
+    native_boundary::Union{Nothing,Base.PkgId}
+end
 
 # Keyed per OC body byte range plus the OC's parameter names — both stable across
 # re-lowering passes, unlike `Method` identity. The byte range alone is ambiguous:
@@ -264,6 +274,9 @@ struct ASTTypeAnnotator <: CC.AbstractInterpreter
     # `Method` and `Method`s are fresh per pass, so per-interp memoization is exact.
     # `nothing` marks Methods without a registered body tree.
     oc_key_memo::IdDict{Method,Union{Nothing,OCArgtypeKey}}
+    # See `ASTTypeAnnotatorToken` and `native_boundary_codeinst`.
+    native_boundary::Union{Nothing,Module}
+    owner::ASTTypeAnnotatorToken
     function ASTTypeAnnotator(
             world::UInt,
             toptree::SyntaxTree,
@@ -277,18 +290,23 @@ struct ASTTypeAnnotator <: CC.AbstractInterpreter
             oc_body_annotation_states::IdDict{Method,OCBodyAnnotationState} = IdDict{Method,OCBodyAnnotationState}(),
             oc_argtype_observations::OCArgtypeTable = OCArgtypeTable(),
             oc_argtype_refinements::Union{Nothing,OCArgtypeTable} = nothing,
-            oc_key_memo::IdDict{Method,Union{Nothing,OCArgtypeKey}} = IdDict{Method,Union{Nothing,OCArgtypeKey}}()
+            oc_key_memo::IdDict{Method,Union{Nothing,OCArgtypeKey}} = IdDict{Method,Union{Nothing,OCArgtypeKey}}(),
+            reuse_native_inference::Bool = false
         )
+        native_boundary = reuse_native_inference ? Base.moduleroot(topmi.def::Module) : nothing
+        owner = ASTTypeAnnotatorToken(
+            native_boundary === nothing ? nothing : Base.PkgId(native_boundary))
         return new(world, inf_params, opt_params, inf_cache, toptree, topmi,
             filter, annotations, oc_body_trees, oc_body_annotation_states,
-            oc_argtype_observations, oc_argtype_refinements, oc_key_memo)
+            oc_argtype_observations, oc_argtype_refinements, oc_key_memo,
+            native_boundary, owner)
     end
 end
 CC.InferenceParams(interp::ASTTypeAnnotator) = interp.inf_params
 CC.OptimizationParams(interp::ASTTypeAnnotator) = interp.opt_params
 CC.get_inference_world(interp::ASTTypeAnnotator) = interp.world
 CC.get_inference_cache(interp::ASTTypeAnnotator) = interp.inf_cache
-CC.cache_owner(::ASTTypeAnnotator) = ASTTypeAnnotatorToken()
+CC.cache_owner(interp::ASTTypeAnnotator) = interp.owner
 
 # The base lattices include `MustAliasesLattice` since JuliaLang/julia#47574 (v1.14)
 @static if !(CC.BaseInferenceLattice.instance isa CC.MustAliasesLattice)
@@ -308,6 +326,56 @@ CC.transform_result_for_cache(::ASTTypeAnnotator, ::CC.InferenceResult, ::Core.S
 CC.codeinst_as_edge(
     interp::ASTTypeAnnotator, sv::CC.InferenceState, @nospecialize(existing_edge)
 ) = Analyzer.codeinst_as_shared_edge(interp, sv, existing_edge)
+end
+
+"""
+    native_boundary_codeinst(interp::ASTTypeAnnotator, method::Method, atype, sparams)
+        -> Union{Nothing,Core.CodeInstance}
+
+Returns the `CodeInstance` of Julia's native inference cache that serves a call to `method`,
+or `nothing` if the call needs to be inferred.
+With the `reuse_native_inference` initialization option, which `LSAnalyzer` follows as
+well, the calls to methods defined outside `interp.native_boundary`, the root module of the
+analyzed code, are served from the native cache when it has them. Inferring the code of
+the dependencies again otherwise dominates the cost of annotating a package.
+"""
+function native_boundary_codeinst(
+        interp::ASTTypeAnnotator, method::Method, @nospecialize(atype), sparams::Core.SimpleVector
+    )
+    boundary = @something interp.native_boundary return nothing
+    Base.moduleroot(method.module) === boundary && return nothing
+    return Analyzer.native_codeinst(CC.specialize_method(method, atype, sparams), interp.world)
+end
+
+@static if hasmethod(CC.typeinf_edge,
+        Tuple{CC.AbstractInterpreter, Method, Any, Core.SimpleVector, CC.AbsIntState,
+              Bool, Bool, Bool})
+function CC.typeinf_edge(interp::ASTTypeAnnotator,
+        method::Method, @nospecialize(atype), sparams::Core.SimpleVector,
+        caller::CC.InferenceState, edgecycle::Bool, edgelimited::Bool, edgerecursed::Bool
+    )
+    ci = native_boundary_codeinst(interp, method, atype, sparams)
+    if ci !== nothing
+        return CC.return_cached_result(interp, method, ci, nothing, caller,
+            edgecycle, edgelimited, edgerecursed)
+    end
+    return @invoke CC.typeinf_edge(interp::CC.AbstractInterpreter,
+        method::Method, atype::Any, sparams::Core.SimpleVector,
+        caller::CC.InferenceState, edgecycle::Bool, edgelimited::Bool, edgerecursed::Bool)
+end
+else
+function CC.typeinf_edge(interp::ASTTypeAnnotator,
+        method::Method, @nospecialize(atype), sparams::Core.SimpleVector,
+        caller::CC.InferenceState, edgecycle::Bool, edgelimited::Bool
+    )
+    ci = native_boundary_codeinst(interp, method, atype, sparams)
+    if ci !== nothing
+        return CC.return_cached_result(interp, method, ci, caller, edgecycle, edgelimited)
+    end
+    return @invoke CC.typeinf_edge(interp::CC.AbstractInterpreter,
+        method::Method, atype::Any, sparams::Core.SimpleVector,
+        caller::CC.InferenceState, edgecycle::Bool, edgelimited::Bool)
+end
 end
 
 # `bail_out_toplevel_call(interp, sv::InferenceState) = sv.restrict_abstract_call_sites` is
@@ -1058,7 +1126,8 @@ const MAX_OC_REFINEMENT_PASSES = 3
     infer_toplevel_tree(
             ctx3::JL.VariableAnalysisContext, st3::SyntaxTree,
             st0::SyntaxTree, context_module::Module;
-            world::UInt = Base.get_world_counter()
+            world::UInt = Base.get_world_counter(),
+            reuse_native_inference::Bool = false
         ) -> interp::ASTTypeAnnotator | nothing
 
 [`TypeAnnotation`](@ref) pipeline step 2: take `(ctx3, st3)` (typically from
@@ -1078,13 +1147,18 @@ throughout. `interp.toptree` contains both top-level statements and method
 bodies, all annotated, so downstream lookups via [`get_type_for_range`](@ref)
 work for either without descending into bodies separately.
 
+`reuse_native_inference` lets the calls to methods defined outside the root module of
+`context_module` reuse the results of Julia's native inference; see
+`native_boundary_codeinst`.
+
 See the [`TypeAnnotation`](@ref) module docstring for the rest of the pipeline,
 the full-analysis prerequisite, and the current limitations.
 """
 function infer_toplevel_tree(
         ctx3::JL.VariableAnalysisContext, inferrable_tree3::SyntaxTree,
         st0::SyntaxTree, context_module::Module;
-        world::UInt = Base.get_world_counter()
+        world::UInt = Base.get_world_counter(),
+        reuse_native_inference::Bool = false
     )
     filter = SyntheticFilter(st0, ctx3.bindings)
     method_body_ranges = collect_method_body_ranges(st0)
@@ -1094,7 +1168,7 @@ function infer_toplevel_tree(
         observations = OCArgtypeTable()
         interp = @something infer_lowered_tree(
             ctx3, inferrable_tree3, context_module, world, filter, method_body_ranges,
-            observations, refinements, inf_cache) return interp
+            observations, refinements, inf_cache, reuse_native_inference) return interp
         nextrefinements = @something merge_refinements(
             refinements, viable_oc_argtype_refinements(observations)) break
         isequal(nextrefinements, refinements) && break
@@ -1163,7 +1237,7 @@ function infer_lowered_tree(
         context_module::Module, world::UInt, filter::SyntheticFilter,
         method_body_ranges::MethodBodyRangeIndex,
         observations::OCArgtypeTable, refinements::Union{Nothing,OCArgtypeTable},
-        inf_cache::LocalInferenceCache
+        inf_cache::LocalInferenceCache, reuse_native_inference::Bool
     )
     inferrable_tree = try
         # Route single-method local closures through `OpaqueClosure` instead of
@@ -1186,9 +1260,9 @@ function infer_lowered_tree(
 
     annotations = TreeAnnotations()
     interp = infer_thunk!(inferrable_tree, src, context_module, nothing, TypeVar[], world,
-        filter, annotations, observations, refinements, inf_cache)
+        filter, annotations, observations, refinements, inf_cache, reuse_native_inference)
     infer_method_defs!(inferrable_tree, src, context_module, world, filter, annotations,
-        method_body_ranges, observations, refinements, inf_cache)
+        method_body_ranges, observations, refinements, inf_cache, reuse_native_inference)
     return interp
 end
 
@@ -1200,13 +1274,13 @@ function infer_thunk!(
         argtypes::Union{Nothing,Vector{Any}}, sparams::Vector{TypeVar}, world::UInt,
         filter::SyntheticFilter, annotations::TreeAnnotations,
         observations::OCArgtypeTable, refinements::Union{Nothing,OCArgtypeTable},
-        inf_cache::LocalInferenceCache
+        inf_cache::LocalInferenceCache, reuse_native_inference::Bool
     )
     strip_latestworld!(src)
     mi = construct_toplevel_mi(src, context_module, sparams, world)
     interp = ASTTypeAnnotator(world, tree, mi, filter;
         annotations, oc_argtype_observations=observations,
-        oc_argtype_refinements=refinements, inf_cache)
+        oc_argtype_refinements=refinements, inf_cache, reuse_native_inference)
     register_oc_body_trees!(interp.oc_body_trees, tree, src)
     result = CC.InferenceResult(mi)
     if argtypes !== nothing
@@ -1347,7 +1421,7 @@ function infer_method_defs!(
         filter::SyntheticFilter, annotations::TreeAnnotations,
         method_body_ranges::MethodBodyRangeIndex,
         observations::OCArgtypeTable, refinements::Union{Nothing,OCArgtypeTable},
-        inf_cache::LocalInferenceCache
+        inf_cache::LocalInferenceCache, reuse_native_inference::Bool
     )
     block = code_info_stmts(inferred)
     nstmts = JS.numchildren(block)
@@ -1372,7 +1446,7 @@ function infer_method_defs!(
             resolve_method_signature(sig_ref, src, nargs, context_module, world),
             (; argtypes=Any[Any for _ in 1:nargs], sparams=TypeVar[]))
         infer_thunk!(body_tree, body_codeinfo, context_module, argtypes, sparams, world,
-            filter, annotations, observations, refinements, inf_cache)
+            filter, annotations, observations, refinements, inf_cache, reuse_native_inference)
     end
     return
 end
@@ -1807,14 +1881,16 @@ end
     build_inferred_context_for_tree(
             st0::SyntaxTree, context_module::Module;
             world::UInt = Base.get_world_counter(),
-            cache::Union{Nothing,InferredContextCache} = nothing
+            cache::Union{Nothing,InferredContextCache} = nothing,
+            reuse_native_inference::Bool = false
         ) -> ctx::InferredTreeContext | nothing
 
 Compose [`TypeAnnotation`](@ref) pipeline steps 1–3 into a single call for an
 already-selected lowerable top-level tree: run [`get_inferrable_tree`](@ref) and
 [`infer_toplevel_tree`](@ref), and wrap the result in an [`InferredTreeContext`](@ref).
 Returns `nothing` when the top-level form is skipped by type-annotation features,
-or when lowering / inference fails.
+or when lowering / inference fails. `reuse_native_inference` is passed to
+[`infer_toplevel_tree`](@ref).
 
 When `cache` is provided, inferred contexts are reused by `(context_module, world,
 top-level range)`, allowing repeated requests for the same synced document version to skip
@@ -1826,19 +1902,20 @@ same key, but unrelated cache hits/misses are not blocked.
 function build_inferred_context_for_tree(
         st0::SyntaxTree, context_module::Module;
         world::UInt = Base.get_world_counter(),
-        cache::Union{Nothing,InferredContextCache} = nothing
+        cache::Union{Nothing,InferredContextCache} = nothing,
+        reuse_native_inference::Bool = false
     )
     is_type_annotation_skipped_toplevel(st0) && return nothing
     top_rng = JS.byte_range(st0)
     if cache === nothing
-        return build_inferred_context(st0, context_module; world)
+        return build_inferred_context(st0, context_module; world, reuse_native_inference)
     end
     key = (context_module, world, top_rng)
     entries = load(cache)
     haskey(entries, key) && return entries[key]
     # Build outside the cache lock: racing requests may duplicate inference
     # for the same key, but they don't block unrelated cache hits/misses.
-    new_ctx = build_inferred_context(st0, context_module; world)
+    new_ctx = build_inferred_context(st0, context_module; world, reuse_native_inference)
     return store!(cache) do entries
         if haskey(entries, key)
             return entries, entries[key]
@@ -1851,7 +1928,8 @@ end
     build_inferred_context_for_range(
             st0_top::SyntaxTree, context_module::Module, rng::UnitRange{<:Integer};
             world::UInt = Base.get_world_counter(),
-            cache::Union{Nothing,InferredContextCache} = nothing
+            cache::Union{Nothing,InferredContextCache} = nothing,
+            reuse_native_inference::Bool = false
         ) -> ctx::InferredTreeContext | nothing
 
 Compose [`TypeAnnotation`](@ref) pipeline steps 1–3 into a single call: locate the
@@ -1859,7 +1937,8 @@ top-level subtree of `st0_top` that contains `rng`, run [`get_inferrable_tree`](
 and [`infer_toplevel_tree`](@ref) on it, and wrap the result in an
 [`InferredTreeContext`](@ref).
 Returns `nothing` when no top-level subtree contains `rng`, the top-level form is skipped
-by type-annotation features, or lowering / inference fails.
+by type-annotation features, or lowering / inference fails. `reuse_native_inference` is
+passed to [`infer_toplevel_tree`](@ref).
 
 This is the standard entry point for LSP features that need TypeAnnotation queries.
 Callers can then issue one or more [`get_type_for_range`](@ref) /
@@ -1874,21 +1953,25 @@ same key, but unrelated cache hits/misses are not blocked.
 function build_inferred_context_for_range(
         st0_top::SyntaxTree, context_module::Module, rng::UnitRange{<:Integer};
         world::UInt = Base.get_world_counter(),
-        cache::Union{Nothing,InferredContextCache} = nothing
+        cache::Union{Nothing,InferredContextCache} = nothing,
+        reuse_native_inference::Bool = false
     )
     return iterate_toplevel_tree(st0_top) do st0
         rng ⊆ JS.byte_range(st0) || return nothing
-        ctx = build_inferred_context_for_tree(st0, context_module; world, cache)
+        ctx = build_inferred_context_for_tree(st0, context_module;
+            world, cache, reuse_native_inference)
         return TraversalReturn(ctx; terminate=true)
     end
 end
 
 function build_inferred_context(
         st0::SyntaxTree, context_module::Module;
-        world::UInt = Base.get_world_counter()
+        world::UInt = Base.get_world_counter(),
+        reuse_native_inference::Bool = false
     )
     (; ctx3, st3) = @something get_inferrable_tree(st0, context_module, world) return nothing
-    interp = @something infer_toplevel_tree(ctx3, st3, st0, context_module; world) return nothing
+    interp = @something infer_toplevel_tree(ctx3, st3, st0, context_module;
+        world, reuse_native_inference) return nothing
     inferred = interp.toptree
     annotations = interp.annotations
     surface_kind_index, macrocall_types = collect_provenance_indexes(inferred, annotations)
