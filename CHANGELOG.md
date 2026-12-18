@@ -19,7 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## Unreleased
 
 - Commit: [`HEAD`](https://github.com/aviatesk/JETLS.jl/commit/HEAD)
-- Diff: [`3157c3f...HEAD`](https://github.com/aviatesk/JETLS.jl/compare/3157c3f...HEAD)
+- Diff: [`5bd1876...HEAD`](https://github.com/aviatesk/JETLS.jl/compare/5bd1876...HEAD)
 
 ### Announcement
 
@@ -52,6 +52,46 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 > Note that `analysis_overrides` is provided as a temporary workaround and may be removed or changed at any time. A proper fix is being worked on.
 >
 > Note: Path glob patterns use `/` as the separator on all platforms, including Windows; backslashes are not supported as separators.
+
+### Added
+
+- Added the [`binding/unused/global`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/binding/unused/global) diagnostic, which reports the global bindings that a package defines but never uses, such as functions, types, constants, macros, and global variables.
+  It is reported for the source files of a package, and the names listed in `export` and `public` statements count as used.
+  Usages outside the source files of the package, e.g. in its tests, are not detected yet; see the documentation for the limitations.
+
+### Changed
+
+- Full analysis and type-aware features such as hover and inlay hints are now faster on code that checks a field of a struct in a branch and then passes the struct, along with other arguments, to other functions.
+  For example, `jetls check` on JETLS itself ([scripts/selfcheck.sh](https://github.com/aviatesk/JETLS.jl/blob/master/scripts/selfcheck.sh)) takes about 23% less time on Julia 1.13, and about 54% less on an optimized build of Julia nightly.
+  In exchange, the functions called this way are no longer analyzed with what the branch found out about the field, so the results of these calls may be inferred less precisely.
+  This changed no diagnostics on the JETLS repository, but can cause a false diagnostic like the one below:
+  ```julia
+  struct Node
+      kind::Symbol
+      value::Any
+  end
+  getvalue(node::Node, default::String) = node.kind === :int ? node.value::Int : default
+
+  function increment(node::Node, default::String)
+      if node.kind === :int
+          # `getvalue(node, default)` is now inferred as `Union{Int,String}` instead of `Int`
+          return getvalue(node, default) + 1 # no matching method found `+(::String, ::Int64)` (JETLS call/no-method)
+      end
+      return 0
+  end
+  ```
+  Annotating the called method, `getvalue` here, with `Base.@constprop :aggressive` restores the previous precision.
+
+- The [`reuse_native_inference`](https://aviatesk.github.io/JETLS.jl/release/launching/#init-options/reuse_native_inference) initialization option now also applies to the type inference behind type-aware features such as hover, inlay hints and completion, so that it does not infer the code of dependencies again.
+
+## 2026-12-16
+
+- Commit: [`5bd1876`](https://github.com/aviatesk/JETLS.jl/commit/5bd1876)
+- Diff: [`3157c3f...5bd1876`](https://github.com/aviatesk/JETLS.jl/compare/3157c3f...5bd1876)
+- Installation:
+  ```bash
+  julia -e 'using Pkg; Pkg.Apps.add(; url="https://github.com/aviatesk/JETLS.jl", rev="2026-12-16")'
+  ```
 
 ### Breaking
 

@@ -1798,6 +1798,130 @@ function emit_undef_global_diagnostics!(
     end
 end
 
+# This analysis reports `binding/unused/global` for the globals that a package defines but
+# never uses, i.e. those whose references within the analysis unit are only definitions.
+# Like `binding/undef/global`, the per-file phase collects the definition sites, and
+# the cross-file phase reports those whose names the unit does not use. `export`/`public`
+# count as uses, and so do the names that full analysis made public, e.g. with
+# `@eval export $name`. Explicitly imported bindings, which a definition extends rather
+# than defines, are not reported, and neither are the definitions in the macro arguments
+# that occurrence analysis resolves only approximately, which the macros may turn into
+# anything, e.g. the field declarations `x::Int = 1` of a DSL, nor those that
+# `excluded_definition_ranges` covers.
+function collect_unused_global_candidates!(
+        candidates::Vector{UnusedGlobalCandidate}, fi::FileInfo, st0::SyntaxTree,
+        binding_occurrences::BindingOccurrencesResult, context_module::Module, world::UInt
+    )
+    excluded = nothing
+    textbuf = fi.parsed_stream.textbuf
+    for (binfo_key, occurrences) in binding_occurrences
+        binfo_key.kind === :global || continue
+        mod = @something binfo_key.mod continue
+        name = binfo_key.name
+        (startswith(name, '#') || startswith(name, "@#")) && continue
+        name == "__init__" && continue
+        def_trees = Dict{UnitRange{Int},CachedSyntaxTree}()
+        method_def_trees = Dict{UnitRange{Int},CachedSyntaxTree}()
+        decl_trees = Dict{UnitRange{Int},CachedSyntaxTree}()
+        for occ in occurrences
+            if occ.kind === :def
+                trees = def_trees
+            elseif occ.kind === :method_def
+                trees = method_def_trees
+            elseif occ.kind === :decl
+                trees = decl_trees
+            else
+                continue
+            end
+            occ.approximate && continue
+            byte_range = JS.byte_range(occ.tree)
+            checkbounds(Bool, textbuf, byte_range) || continue
+            excluded = @something excluded excluded_definition_ranges(
+                context_module, world, st0)
+            any(r -> byte_range ⊆ r, excluded) && continue
+            trees[byte_range] = occ.tree
+        end
+        # a definition also declares the binding at its name, so this leaves the declarations
+        # without a definition, e.g. `function f end` and `global x`
+        foreach(byte_range -> delete!(decl_trees, byte_range), keys(def_trees))
+        foreach(byte_range -> delete!(decl_trees, byte_range), keys(method_def_trees))
+        # the constructors of a type are reported with the type
+        isempty(def_trees) && (def_trees = method_def_trees)
+        merge!(def_trees, decl_trees)
+        isempty(def_trees) && continue
+        sym = Symbol(name)
+        Base.invoke_in_world(world, Base.ispublic, mod, sym)::Bool && continue
+        bpart = Base.lookup_binding_partition(world, GlobalRef(mod, sym))
+        Base.is_some_imported(Base.binding_kind(bpart)) && continue
+        for byte_range in sort!(collect(keys(def_trees)); by = first)
+            push!(candidates, UnusedGlobalCandidate(
+                mod, name, jsobj_to_range(def_trees[byte_range], fi)))
+        end
+    end
+    return candidates
+end
+
+# The byte ranges of `st0` whose definitions are not reported: quoted code, which may not be
+# evaluated as written, e.g. `:(f(x) = x)` passed to `Meta.lower`, and the entry points
+# called from outside the package, i.e. `main` of `(@main)(args) = ...` and the functions
+# defined with `Base.@ccallable`
+function excluded_definition_ranges(context_module::Module, world::UInt, st0::SyntaxTree)
+    ranges = UnitRange{Int}[]
+    traverse(st0) do node
+        head = JS.head(node)
+        if head === :macrocall
+            (is_mainfunc0(node) ||
+             is_macrocall_binding0(context_module, world, node, Base, Symbol("@ccallable"))) ||
+                return nothing
+        elseif !(head === :quote || head === :inert)
+            return nothing
+        end
+        push!(ranges, JS.byte_range(node))
+        return traversal_no_recurse
+    end
+    return ranges
+end
+
+# Usages outside the analysis unit, e.g. in tests, are not visible, so only the complete
+# unit of a package is reported.
+function reports_unused_globals(server::Server, uri::URI, search_uris::Set{URI})
+    state = server.state
+    analysis_info = get_analysis_info(state.analysis_manager, canonical_cache_uri(state, uri))
+    analysis_info isa AnalysisResult || return false
+    entry = analysis_info.entry
+    if entry isa PackageSourceAnalysisEntry
+        analysis_info.complete || return false
+    elseif !(entry isa NewAnalysisEntry)
+        return false
+    end
+    return all(search_uri::URI -> has_analyzed_context(state, search_uri), search_uris)
+end
+
+function emit_unused_global_diagnostics!(
+        diagnostics::Vector{Diagnostic}, candidates::Vector{UnusedGlobalCandidate},
+        mod_def_used_names::Dict{Module,DefUsedNames},
+    )
+    for c in candidates
+        def_used_names = get(mod_def_used_names, c.mod, nothing)
+        if def_used_names !== nothing
+            c.name in def_used_names.used && continue
+            c.name in def_used_names.imported && continue
+        end
+        # a qualified use in an unresolved statement may refer to a global of another module
+        any(names::DefUsedNames -> c.name in names.unresolved, values(mod_def_used_names)) &&
+            continue
+        push!(diagnostics, Diagnostic(;
+            range = c.range,
+            severity = DiagnosticSeverity.Information,
+            message = "Unused global binding `$(c.name)`",
+            source = DIAGNOSTIC_SOURCE_LIVE,
+            code = BINDING_UNUSED_GLOBAL_CODE,
+            codeDescription = diagnostic_code_description(BINDING_UNUSED_GLOBAL_CODE),
+            tags = DiagnosticTag.Ty[DiagnosticTag.Unnecessary]))
+    end
+    return diagnostics
+end
+
 # This analysis reports `deprecation/binding` for accesses to bindings deprecated by
 # `Base.deprecate` (e.g. through `@deprecate_binding`), both by name and as `Mod.name`.
 # As with Julia's deprecation warning, a binding accessed through an explicit import is
@@ -3509,6 +3633,10 @@ function compute_unit_def_used_names(
             binding_occurrences = @something get_binding_occurrences!(
                 state, search_uri, search_fi, st0) return
             update_def_used_names!(mod_def_used_names, binding_occurrences)
+            (; context_module, world) = get_context_info(
+                state, search_uri, offset_to_xy(search_fi, JS.first_byte(st0)))
+            update_unresolved_names!(
+                mod_def_used_names, context_module, world, st0, binding_occurrences)
         end
         update_import_used_names!(
             mod_def_used_names, state, search_uri, search_fi, search_st0_top)
@@ -3524,6 +3652,9 @@ function merge_def_used_names!(
         union!(dst_names.def, names.def)
         union!(dst_names.used, names.used)
         union!(dst_names.method_def, names.method_def)
+        union!(dst_names.qualified_method_def, names.qualified_method_def)
+        union!(dst_names.imported, names.imported)
+        union!(dst_names.unresolved, names.unresolved)
     end
     return dst
 end
@@ -3535,16 +3666,90 @@ function update_def_used_names!(
     for (binfo_key, occurrences) in binding_occurrences
         binfo_key.kind === :global || continue
         mod = @something binfo_key.mod continue
-        is_used = any(o -> o.kind === :use || o.kind === :qualified_method_def, occurrences)
+        is_used = any(o -> o.kind === :use, occurrences)
         is_def = any(o -> o.kind === :def || o.kind === :method_def, occurrences)
         has_method_def = any(o -> o.kind === :method_def, occurrences)
-        is_used || is_def || continue
+        has_qualified_method_def = any(o -> o.kind === :qualified_method_def, occurrences)
+        is_used || is_def || has_qualified_method_def || continue
         def_used_names = get!(DefUsedNames, mod_def_used_names, mod)
         is_used && push!(def_used_names.used, binfo_key.name)
         is_def && push!(def_used_names.def, binfo_key.name)
         has_method_def && push!(def_used_names.method_def, binfo_key.name)
+        has_qualified_method_def &&
+            push!(def_used_names.qualified_method_def, binfo_key.name)
     end
     return mod_def_used_names
+end
+
+# Occurrence analysis gives no occurrences for a statement that fails to lower even after
+# relaxing the macro arguments that are not valid code on their own, e.g. one using `_` as a
+# value outside of them, and doesn't see what the macros whose arguments it resolves only
+# approximately make of them, e.g. the field types of a DSL, nor which bindings the quoted
+# code that `inert_resolution_policy` leaves unresolved refers to, e.g. the escaped output
+# `esc(:(helper($x)))` of a macro and a `Symbol` like `:helper` passed to `getfield`. The
+# names that these may use are taken from their identifiers.
+function update_unresolved_names!(
+        mod_def_used_names::Dict{Module,DefUsedNames}, context_module::Module, world::UInt,
+        st0::SyntaxTree, binding_occurrences::BindingOccurrencesResult
+    )
+    unresolved = get!(DefUsedNames, mod_def_used_names, context_module).unresolved
+    if isempty(binding_occurrences)
+        collect_unresolved_names!(unresolved, st0)
+        return mod_def_used_names
+    end
+    traverse(st0) do node
+        JS.head(node) === :macrocall || return nothing
+        if (is_new_style_macrocall0(context_module, world, node) ||
+            ordinary_argument_macro_name0(context_module, world, node) !== nothing)
+            return nothing
+        end
+        collect_unresolved_names!(unresolved, node)
+        return traversal_no_recurse
+    end
+    foreach_quoted_code(context_module, world, st0) do content
+        policy = inert_resolution_policy(context_module, world, st0, JS.byte_range(content))
+        policy === :unresolved && collect_unresolved_names!(unresolved, content)
+        return nothing
+    end
+    collect_quoted_symbol_names!(unresolved, st0)
+    return mod_def_used_names
+end
+
+# Collects the names of atomic quotes like `:helper` at any depth, e.g. also in the code
+# that a macro returns, but not the field names of `lhs.rhs`
+function collect_quoted_symbol_names!(names::Set{String}, st0::SyntaxTree)
+    JS.is_leaf(st0) && return names
+    head = JS.head(st0)
+    nchildren = JS.numchildren(st0)
+    if head === :. && nchildren == 2 && JS.head(st0[2]) === :inert
+        return collect_quoted_symbol_names!(names, st0[1])
+    elseif (head === :quote || head === :inert) && nchildren == 1 &&
+            JS.head(st0[1]) === :identifier
+        name = get_name_val(st0[1])
+        name === nothing || push!(names, name)
+        return names
+    end
+    for i = 1:nchildren
+        collect_quoted_symbol_names!(names, st0[i])
+    end
+    return names
+end
+
+function collect_unresolved_names!(unresolved::Set{String}, st0::SyntaxTree)
+    traverse(st0) do node
+        head = JS.head(node)
+        if head === :macro_name
+            id_st = @something name_identifier(node) return traversal_no_recurse
+            name = @something get_name_val(id_st) return traversal_no_recurse
+            push!(unresolved, "@" * name)
+            return traversal_no_recurse
+        elseif head === :identifier
+            name = @something get_name_val(node) return nothing
+            push!(unresolved, name)
+        end
+        return nothing
+    end
+    return unresolved
 end
 
 # Memoizes `compute_unit_def_used_names` per analysis-unit key. Lock-serialized writes
@@ -3600,7 +3805,10 @@ function analyze_unused_imports!(
     for (context_module, imported_names) in mod_imported_names
         def_used_names = get(mod_def_used_names, context_module, nothing)
         for (name, infos) in imported_names
-            def_used_names !== nothing && name in def_used_names.used && continue
+            if def_used_names !== nothing
+                name in def_used_names.used && continue
+                name in def_used_names.qualified_method_def && continue
+            end
             for info in infos
                 if (def_used_names !== nothing && info.import_kind === :import &&
                     name in def_used_names.method_def)
@@ -3655,6 +3863,10 @@ function update_import_used_names!(
     foreach_effective_import(state, uri, fi, st0_top) do st0, context_module, world
         foreach_import_reference(st0, context_module, world) do name_st, mod
             push!(get!(DefUsedNames, mod_def_used_names, mod).used, name_val(name_st))
+        end
+        foreach_local_import_identifier(st0) do id_st
+            name = @something get_name_val(id_st) return
+            push!(get!(DefUsedNames, mod_def_used_names, context_module).imported, name)
         end
     end
     return mod_def_used_names
@@ -3728,8 +3940,9 @@ end
 
 # Runs `per_stmt_diagnostics!` over every top-level statement of `file_info`, returning
 # the per-file diagnostics together with the undef-global candidates collected while
-# `ctx3` is alive. `analyze_unused_imports!` and the cross-file emit step run later in
-# `toplevel_lowering_diagnostics!` because they depend on sibling files in the unit.
+# `ctx3` is alive and the unused-global candidates. `analyze_unused_imports!` and the
+# cross-file emit steps run later in `toplevel_lowering_diagnostics!` because they depend
+# on sibling files in the unit.
 function compute_per_file_diagnostics(
         server::Server, uri::URI, file_info::FileInfo, st0_top::SyntaxTree,
         cancel_flag::CancelFlag;
@@ -3737,6 +3950,7 @@ function compute_per_file_diagnostics(
     )
     diagnostics = Diagnostic[]
     candidates = UndefGlobalCandidate[]
+    unused_global_candidates = UnusedGlobalCandidate[]
     skip_analysis_requiring_context = !has_analyzed_context(server.state, uri; lookup_func)
     def_used_names = Dict{Module,DefUsedNames}()
     explicit_imports = skip_analysis_requiring_context ?
@@ -3767,20 +3981,27 @@ function compute_per_file_diagnostics(
             else
                 get_binding_occurrences!(server.state, uri, file_info, st0; lookup_func)
             end
-            binding_occurrences !== nothing &&
+            if binding_occurrences !== nothing
                 update_def_used_names!(def_used_names, binding_occurrences)
+                update_unresolved_names!(
+                    def_used_names, context_module, world, st0, binding_occurrences)
+                collect_unused_global_candidates!(unused_global_candidates, file_info,
+                    st0, binding_occurrences, context_module, world)
+            end
         end
     end
     skip_analysis_requiring_context ||
         update_import_used_names!(def_used_names, server.state, uri, file_info, st0_top)
-    return PerFileDiagnosticsResult(diagnostics, candidates, def_used_names, explicit_imports)
+    return PerFileDiagnosticsResult(
+        diagnostics, candidates, unused_global_candidates, def_used_names, explicit_imports)
 end
 
 # Cached accessor for the per-file `PerFileDiagnosticsResult`. The cached `diagnostics`
 # vector is treated as read-only; callers must copy before mutating (e.g. before appending
-# cross-file diagnostics). The cached `undef_global_candidates` are pre-filtered against
-# the lowering-time world + analyzer state, so the cross-file phase only needs to filter
-# them against the unit's `DefUsedNames` set. Cache misses and cancelled computations
+# cross-file diagnostics). The cached `undef_global_candidates` and
+# `unused_global_candidates` are pre-filtered against the lowering-time world (+ analyzer
+# state), so the cross-file phase only needs to filter them against the unit's
+# `DefUsedNames` set. Cache misses and cancelled computations
 # both return without caching; only a fully computed result is stored.
 function get_per_file_diagnostics!(
         server::Server, uri::URI, file_info::FileInfo, cancel_flag::CancelFlag;
@@ -3841,10 +4062,10 @@ function clear_per_file_diagnostics_cache!(state::ServerState)
     end
 end
 
-# Runs the cross-file phase of lowering diagnostics: emits undef-global diagnostics
-# from cached candidates filtered against the unit's def names, and detects unused
-# imports against the unit's used names. Both consult `compute_def_used_names!`
-# which is memoized per-unit on `def_used_names_cache`.
+# Runs the cross-file phase of lowering diagnostics: emits undef-global and unused-global
+# diagnostics from cached candidates filtered against the unit's def and used names, and
+# detects unused imports against the unit's used names. All consult
+# `compute_def_used_names!` which is memoized per-unit on `def_used_names_cache`.
 function cross_file_diagnostics!(
         diagnostics::Vector{Diagnostic}, def_used_names_cache::DefUsedNamesCache,
         server::Server, uri::URI, snapshot::Union{Nothing,DocumentSnapshot},
@@ -3856,6 +4077,10 @@ function cross_file_diagnostics!(
     mod_def_used_names = compute_def_used_names!(def_used_names_cache, server, search_uris, snapshot; cancel_flag, skip_context_check)
     is_cancelled(cancel_flag) && return diagnostics
     emit_undef_global_diagnostics!(diagnostics, per_file.undef_global_candidates, mod_def_used_names)
+    if !isempty(per_file.unused_global_candidates) && reports_unused_globals(server, uri, search_uris)
+        emit_unused_global_diagnostics!(
+            diagnostics, per_file.unused_global_candidates, mod_def_used_names)
+    end
     analyze_unused_imports!(diagnostics, def_used_names_cache, server, uri, snapshot, per_file.explicit_imports; cancel_flag, skip_context_check)
     return diagnostics
 end
@@ -4236,10 +4461,12 @@ end
 # fingerprint did not move, and `textDocument/diagnostic` returns it as the `resultId`.
 # Every unit member's text identity is folded in so a sibling edit invalidates this file's
 # cached diagnostics and the cross-file analyses
-# (`analyze_undefined_global_uses_for_file!`, `analyze_unused_imports!`) rerun; so are
+# (`emit_undef_global_diagnostics!`, `emit_unused_global_diagnostics!`,
+# `analyze_unused_imports!`) rerun; so are
 # the `[diagnostic]` config, so a config change recomputes every file, and the module
 # context of the unit (`analysis_context_hash`), so a file computed before full-analysis
-# resolved its module context is recomputed once the context is known.
+# resolved its module context is recomputed once the context is known, as is a file whose
+# unit is found complete or incomplete (see `reports_unused_globals`).
 const LiveDiagnosticsFingerprintCache = IdDict{Dict{URI,JET.AnalyzedFileInfo},String}
 
 function compute_live_diagnostics_fingerprint(
@@ -4282,13 +4509,13 @@ function compute_live_diagnostics_fingerprint(
     return string(hash((file_hash, config_hash, context_hash)))
 end
 
-# Live diagnostics take only the module context from full-analysis, so an analysis result
-# that keeps every unit member's `module_range_infos` (e.g. the final result following an
-# intermediate one) leaves the fingerprint alone, just as `update_analysis_cache!` keeps
-# the per-file caches then.
+# Live diagnostics take only the module context and the completeness of the unit from
+# full-analysis, so an analysis result that keeps them for every unit member (e.g. the
+# final result following an intermediate one) leaves the fingerprint alone, just as
+# `update_analysis_cache!` keeps the per-file caches then.
 function analysis_context_hash(analysis_info::Union{Nothing,AnalysisInfo})
     if analysis_info isa AnalysisResult
-        context_hash = zero(UInt)
+        context_hash = hash(analysis_info.complete)
         for (analyzed_uri, analyzed_file_info) in analysis_info.analyzed_file_infos
             context_hash ⊻= hash((analyzed_uri, analyzed_file_info.module_range_infos))
         end
@@ -4320,8 +4547,14 @@ function compute_live_diagnostics!(
     # without the module context of full analysis, live analysis skips the analyses that
     # need it and cannot expand macros, so its diagnostics do not tell what it would report
     judged = !is_cancelled(cancel_flag) && has_analyzed_context(server.state, uri; lookup_func)
-    return apply_diagnostic_directives(diagnostics, fi;
-        judged_source = judged ? DIAGNOSTIC_SOURCE_LIVE : nothing)
+    judged || return apply_diagnostic_directives(diagnostics, fi)
+    judged_source = DIAGNOSTIC_SOURCE_LIVE
+    judged_codes = LIVE_JUDGED_CODES
+    if !(isnothing(findfirst(codeunits(BINDING_UNUSED_GLOBAL_CODE), fi.parsed_stream.textbuf)) ||
+         reports_unused_globals(server, uri, collect_search_uris(server, uri)))
+        judged_codes = LIVE_JUDGED_CODES_WITHOUT_UNUSED_GLOBAL
+    end
+    return apply_diagnostic_directives(diagnostics, fi; judged_source, judged_codes)
 end
 
 # Rescans the workspace, recomputes the files whose fingerprint moved, and republishes

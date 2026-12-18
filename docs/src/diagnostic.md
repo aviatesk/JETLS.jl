@@ -71,6 +71,7 @@ and source:
 | [`binding/unused/argument`](@ref diagnostic/reference/binding/unused/argument)                           | `Information`         | `JETLS/live`               | Function arguments that are never used                       |
 | [`binding/unused/local`](@ref diagnostic/reference/binding/unused/local)                                 | `Information`         | `JETLS/live`               | Local variables that are never used                          |
 | [`binding/unused/assignment`](@ref diagnostic/reference/binding/unused/assignment)                       | `Information`         | `JETLS/live`               | Assignments whose values are never read                      |
+| [`binding/unused/global`](@ref diagnostic/reference/binding/unused/global)                               | `Information`         | `JETLS/live`               | Global bindings of a package that are never used             |
 | [`import/unused`](@ref diagnostic/reference/import/unused)                                               | `Information`         | `JETLS/live`               | Imported names that are never used                           |
 | [`import/unsorted-names`](@ref diagnostic/reference/import/unsorted-names)                               | `Hint`                | `JETLS/live`               | Import/export names not sorted alphabetically                |
 | [`docstring/orphaned`](@ref diagnostic/reference/docstring/orphaned)                                     | `Information`         | `JETLS/live`               | Docstrings not attached to any definition                    |
@@ -1478,6 +1479,93 @@ end
     Variables captured by closures are excluded from this analysis to
     avoid false positives, since the CFG cannot precisely model when
     closures are called.
+
+#### [Unused global binding (`binding/unused/global`)](@id diagnostic/reference/binding/unused/global)
+
+**Default severity**: `Information`
+
+Reported when a package defines a global binding, such as a function, a type, a
+constant, a macro, or a global variable, that is never used within the package.
+Every definition of the binding, including declarations such as `function f end`
+and `global x`, is marked with the `Unnecessary` tag.[^unnecessary_tag]
+
+Example (`src/Geometry2D.jl`):
+
+```@diagnostics-setup; workspace = "unused-global", file = "Project.toml"
+name = "Geometry2D"
+uuid = "3b8f2c1e-6d4a-4f7b-9e2c-5a1d8b3f7c60"
+```
+
+```@diagnostics; workspace = "unused-global", file = "src/Geometry2D.jl", codes = ["binding/unused/global"]
+module Geometry2D
+
+import Base: show
+
+export Point, norm2
+
+struct Point
+    x::Float64
+    y::Float64
+end
+
+show(io::IO, p::Point) = print(io, "Point(", p.x, ", ", p.y, ")")
+Base.isless(p::Point, q::Point) = norm2(p) < norm2(q)
+
+norm2(p::Point) = sq(p.x) + sq(p.y)
+sq(x) = x * x
+
+old_norm2(p::Point) = p.x * p.x + p.y * p.y
+
+const ORIGIN = Point(0.0, 0.0)
+
+function translate end
+translate(p::Point, dx, dy) = Point(p.x + dx, p.y + dy)
+
+global tolerance::Float64
+tolerance = 1e-9
+
+__init__() = @debug "Geometry2D is loaded"
+
+(@main)(args::Vector{String}) = println(norm2(Point(parse.(Float64, args)...)))
+
+end # module Geometry2D
+```
+
+This diagnostic scans all the source files of the package to detect usages, so
+a binding is only reported when no file of the package uses it. The names
+listed in `export` and `public` statements count as used, since they make up
+the interface of the package, and so do the names that become public when the
+package is loaded, e.g. with `@eval export $name`. The following definitions
+are not reported either:
+
+- Methods of the functions that the package does not own, such as
+  `show(io::IO, p::Point)` after `import Base: show`, and `Base.isless(p::Point, q::Point)`
+- `__init__`, which Julia calls when it loads the module, `main` defined with
+  `@main`, and the functions defined with `Base.@ccallable`, which C code calls
+- Definitions in quoted code, which may never be evaluated
+
+A method definition qualified with the module, such as `Geometry2D.area(p::Point) = 0.0`,
+adds a method rather than using the function, so it doesn't count as a usage.
+Thus a function declared with `function area end` for package extensions to
+add methods to is reported unless the package calls it. Mark it as `public` if
+the users of the package call it.
+
+This diagnostic is reported only for the [source files of a package](@ref analysis/full/files/package-source),
+once full analysis has loaded all of them, since usages in the files that the
+package does not include are not visible.
+
+!!! warning "Limitations"
+    - Usages outside the source files of the package, e.g. in its tests, its
+      package extensions, or other packages, are not detected. Mark the
+      bindings that are meant to be accessed from there as `public`, or turn
+      off the diagnostic for them with [`diagnostic.patterns`](@ref config/diagnostic/patterns).
+    - Names that the code builds at runtime are not detected as usages, e.g.
+      `getglobal(@__MODULE__, Symbol("handle_", kind))`. A quoted name such as
+      `:name` in `getglobal(@__MODULE__, :name)` counts as a usage of any
+      binding of that name.
+    - A binding used in its own definition, e.g. a recursive function that
+      nothing else calls, is not reported. Neither is a binding used only by
+      unused bindings, until they are removed.
 
 ### [Import diagnostic (`import/*`)](@id diagnostic/reference/import)
 

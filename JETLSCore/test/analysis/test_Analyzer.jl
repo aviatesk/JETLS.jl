@@ -2483,6 +2483,52 @@ float_or_string(::Union{Float64,String}) = nothing
     end
 end
 
+constprop_struct(s::Some{Symbol}, n::Int) = (s.value, n)
+constprop_symbol(x::Symbol, n::Int) = (x, n)
+function call_constprop_struct(s::Some{Symbol}, n::Int)
+    s.value === :let || error()
+    return constprop_struct(s, n)
+end
+function call_constprop_symbol(s::Some{Symbol}, n::Int)
+    s.value === :let || error()
+    return constprop_symbol(s.value, n)
+end
+constprop_kw(x::Int; mode::Symbol = :slow, n::Int = 0) = mode === :fast ? x + n : string(x)
+call_constprop_kw(x::Int, n::Int) = constprop_kw(x; mode = :fast, n)
+constprop_tuple(t::Tuple{Symbol,Int}, y::Int) = t[1] === :add ? t[2] + y : "skip"
+call_constprop_tuple(x::Int, y::Int) = constprop_tuple((:add, x), y)
+# not inlineable, so that the native heuristics decline to const-prop' it
+function constprop_apply(f, x::Int)
+    x < 0 && println("negative: ", x, " ", sqrt(abs(x)), " ", string(x; base = 16))
+    return f(x)
+end
+function call_constprop_closure(x::Int, mode::Symbol, n::Int)
+    mode === :double || return 0
+    return constprop_apply(y -> mode === :double ? 2y + n : string(y), x)
+end
+
+# A constant argument forces const-prop' of the callee, and so do a named tuple of keyword
+# arguments, a tuple and a closure that are partially constant, while a struct argument whose
+# only refinement is a field narrowed by a branch does not: see `aggressive_const_prop_target`
+@testset "arguments that force const-prop'" begin
+    let result = analyze_call(call_constprop_struct, (Some{Symbol}, Int))
+        @test JET.get_result(result) === Tuple{Symbol,Int}
+    end
+    let result = analyze_call(call_constprop_symbol, (Some{Symbol}, Int))
+        typ = JET.get_result(result)
+        @test typ isa Core.PartialStruct && first(typ.fields) === Core.Const(:let)
+    end
+    let result = analyze_call(call_constprop_kw, (Int, Int))
+        @test JET.get_result(result) === Int
+    end
+    let result = analyze_call(call_constprop_tuple, (Int, Int))
+        @test JET.get_result(result) === Int
+    end
+    let result = analyze_call(call_constprop_closure, (Int, Symbol, Int))
+        @test JET.get_result(result) === Int
+    end
+end
+
 function analyze_test_text(text::String; jetconfigs...)
     interp = JET.JETConcreteInterpreter(LSAnalyzer(; report_target_modules=nothing))
     result = JET.analyze_and_report_text!(interp, text; jetconfigs...)

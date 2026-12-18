@@ -1992,9 +1992,20 @@ end
             let same_context = JETLSCore.AnalysisResult(result.entry,
                     copy(result.uri2diagnostics), result.analyzer,
                     copy(result.analyzed_file_infos), result.actual2virtual,
-                    Base.get_world_counter())
+                    Base.get_world_counter(), result.complete)
                 JETLSCore.update_analysis_cache!(server.state, same_context)
                 @test JETLSCore.compute_live_diagnostics_fingerprint(server, uri) == fingerprint
+            end
+
+            # A change in the completeness of the unit, which `binding/unused/global`
+            # requires, moves it.
+            let other_completeness = JETLSCore.AnalysisResult(result.entry,
+                    copy(result.uri2diagnostics), result.analyzer,
+                    copy(result.analyzed_file_infos), result.actual2virtual,
+                    Base.get_world_counter(), !result.complete)
+                JETLSCore.update_analysis_cache!(server.state, other_completeness)
+                @test JETLSCore.compute_live_diagnostics_fingerprint(server, uri) != fingerprint
+                JETLSCore.update_analysis_cache!(server.state, result)
             end
 
             # A new module context, as every script reanalysis mints, moves it.
@@ -2005,7 +2016,7 @@ end
                     for (analyzed_uri, afi) in result.analyzed_file_infos)
                 new_context = JETLSCore.AnalysisResult(result.entry,
                     copy(result.uri2diagnostics), result.analyzer, analyzed_file_infos,
-                    result.actual2virtual, Base.get_world_counter())
+                    result.actual2virtual, Base.get_world_counter(), result.complete)
                 JETLSCore.update_analysis_cache!(server.state, new_context)
                 @test JETLSCore.compute_live_diagnostics_fingerprint(server, uri) != fingerprint
             end
@@ -2103,6 +2114,7 @@ end
 @testset "opening a file with cached full-analysis diagnostics" begin
     pkg_code = """
     module TestCachedDiagnosticOpen
+    export bad
     bad() = sin("x")
     end
     """

@@ -21,6 +21,9 @@ function eachint(f, xs::Vector{Int})
     end
     return nothing
 end
+# Callees for the test of the arguments that force const-prop'.
+constprop_struct(s::Some{Symbol}, n::Int) = (s.value, n)
+constprop_symbol(x::Symbol, n::Int) = (x, n)
 end
 
 module type_annotate_test_module
@@ -32,10 +35,14 @@ end
 # statement in `code`. The tests below either pass single-toplevel snippets
 # (the common case) or place the statement under test first. `fi` is returned
 # so tests can use `xy_to_offset` etc. against the source.
-function type_annotate(code::AbstractString, context_module::Module = type_annotate_module)
+function type_annotate(
+        code::AbstractString, context_module::Module = type_annotate_module;
+        reuse_native_inference::Bool = false
+    )
     fi = JETLSCore.FileInfo(1, code, @__FILE__; cache_tree0 = true)
     st0_top = JETLSCore.build_syntax_tree(fi)
-    ctx = build_inferred_context_for_range(st0_top, context_module, 1:1)
+    ctx = build_inferred_context_for_range(st0_top, context_module, 1:1;
+        reuse_native_inference)
     @test ctx !== nothing
     JETLSCore.check_syntax_tree0(fi)
     return fi, ctx
@@ -281,6 +288,81 @@ end
             eltype_type = widenconst(get_type_for_range(ctx, range_of(code, "eltype(y)")))
             @test eltype_type !== Any
             @test eltype_type <: Type
+        end
+    end
+
+    # Those that Julia couldn't define here are typed as `Any`, and the rest of the code is
+    # still inferred (aviatesk/JETLS.jl#1149).
+    @testset "`ccall` and `@cfunction`" begin
+        let code = """
+            function call_foo(ptr::Ptr{Cvoid})
+                res = ccall(:foo, Ptr{Cvoid}, (Ptr{Cvoid},), ptr)
+                return res
+            end
+            """
+            _, ctx = type_annotate(code)
+            @test get_type_for_range(ctx, range_of(code, "res")) === Ptr{Cvoid}
+        end
+
+        let code = """
+            function call_foo(ptr::Ptr{Cvoid}, n::Int)
+                res = ccall(:foo, Ptr{UndefinedType}, (Ptr{UndefinedType}, Int), ptr, n)
+                succ = n + 1
+                return res, succ
+            end
+            """
+            _, ctx = type_annotate(code)
+            @test get_type_for_range(ctx, range_of(code, "res")) === Any
+            @test widenconst(get_type_for_range(ctx, range_of(code, "succ"))) === Int
+        end
+
+        let code = """
+            function copyto_ptr!(dst::Ptr{T}, src::Ptr{T}, n::Int) where T
+                res = ccall(:memmove, Ptr{T}, (Ptr{T}, Ptr{T}, Csize_t), dst, src, n)
+                succ = n + 1
+                return res, succ
+            end
+            """
+            _, ctx = type_annotate(code)
+            @test get_type_for_range(ctx, range_of(code, "res")) === Any
+            @test widenconst(get_type_for_range(ctx, range_of(code, "succ"))) === Int
+        end
+
+        let code = """
+            function typeof_ptrs(ptr::Ptr{T}, xs::Vector{Int}) where T
+                return map(xs) do x
+                    res = ccall(:jl_typeof, Ptr{T}, (Ptr{T},), ptr)
+                    succ = x + 1
+                    return res, succ
+                end
+            end
+            """
+            _, ctx = type_annotate(code)
+            @test get_type_for_range(ctx, range_of(code, "res")) === Any
+            @test widenconst(get_type_for_range(ctx, range_of(code, "succ"))) === Int
+        end
+
+        let code = """
+            let n = 1
+                res = @cfunction(identity, Ptr{Cvoid}, (Ptr{UndefinedType},))
+                succ = n + 1
+            end
+            """
+            _, ctx = type_annotate(code)
+            @test get_type_for_range(ctx, range_of(code, "res")) === Any
+            @test get_type_for_range(ctx, range_of(code, "identity")) === nothing
+            @test widenconst(get_type_for_range(ctx, range_of(code, "succ"))) === Int
+        end
+
+        let code = """
+            function get_foo(n::Int)
+                res = cglobal((:foo, Lib.libfoo))
+                succ = n + 1
+                return res, succ
+            end
+            """
+            _, ctx = type_annotate(code)
+            @test widenconst(get_type_for_range(ctx, range_of(code, "succ"))) === Int
         end
     end
 
@@ -636,7 +718,7 @@ end
         # observed call-site argtypes across inference passes, instead of degrading
         # the body view to `Any`.
         @testset "untyped closure argument refinement" begin
-            # User higher-order function: `aggressive_constant_propagation` forwards
+            # User higher-order function: aggressive const-prop' forwards
             # the `PartialOpaque` into `callback`'s body, so the OC call inside it is
             # observed precisely — captured variables resolve too.
             @testset "user HOF with captured variable" begin
@@ -975,6 +1057,25 @@ end
             rng = range_of(code, "NamedTuple{(:a,)}((b ? \"Z\" : nothing,))")
             @test widenconst(get_type_for_range(ctx, rng)) <:
                 NamedTuple{(:a,), <:Tuple{Union{Nothing, String}}}
+        end
+    end
+
+    # A constant argument forces const-prop' of the callee, while a struct argument whose
+    # only refinement is a field narrowed by a branch does not: see
+    # `JETLSCore.Analyzer.aggressive_const_prop_target`.
+    @testset "arguments that force const-prop'" begin
+        let code = """
+            function f(s::Some{Symbol}, n::Int)
+                if s.value === :let
+                    return constprop_struct(s, n), constprop_symbol(s.value, n)
+                end
+            end
+            """
+            _, ctx = type_annotate(code)
+            @test get_type_for_range(ctx, range_of(code, "constprop_struct(s, n)")) ===
+                Tuple{Symbol,Int}
+            typ = get_type_for_range(ctx, range_of(code, "constprop_symbol(s.value, n)"))
+            @test typ isa Core.PartialStruct && first(typ.fields) === Core.Const(:let)
         end
     end
 
@@ -1516,6 +1617,22 @@ end
             _, ctx = type_annotate(code)
             @test widenconst(get_type_for_range(
                 ctx, range_of(code, "@invokelatest sum(v)"))) === Any
+        end
+    end
+
+    # Inference gives `fetch(t)` the type of the body only through `Core.PartialTask`,
+    # which Julia 1.14 introduced; `fetch(::Task)` is `Any` on earlier versions.
+    @testset "Threads.@spawn returns a Task whose fetch has the body type" begin
+        for spawn_code in ("Threads.@spawn sum(xs)", "Threads.@spawn :default sum(xs)")
+            code = """
+            function f(xs::Vector{Int})
+                t = $spawn_code
+                return fetch(t)
+            end
+            """
+            _, ctx = type_annotate(code)
+            @test widenconst(get_type_for_range(ctx, range_of(code, spawn_code))) === Task
+            @test widenconst(get_type_for_range(ctx, range_of(code, "fetch(t)"))) === (@static isdefinedglobal(Core, :PartialTask) ? Int : Any)
         end
     end
 
@@ -2443,6 +2560,162 @@ end
             @test ms isa Vector{Core.MethodMatch}
             @test all(m -> m.method.name === :setindex!, ms)
         end
+    end
+end
+
+# The analyzed package, a module of its own root as the modules of packages are, unlike
+# the modules of script analysis, which are submodules of `Main`
+const native_reuse_module = ccall(:jl_new_module, Ref{Module}, (Any, Ptr{Cvoid}), :native_reuse_module, C_NULL)
+Core.eval(native_reuse_module, :(using Base))
+Core.eval(native_reuse_module, quote
+    struct NativeReuseArg
+        x::Int
+    end
+    native_reuse_callee(a::NativeReuseArg) = a.x
+    # `precompile` puts these specializations into the native inference cache
+    precompile(isequal, (NativeReuseArg, NativeReuseArg))
+    precompile(native_reuse_callee, (NativeReuseArg,))
+end)
+
+function codeinst_owners(mi::Core.MethodInstance)
+    owners = Any[]
+    isdefined(mi, :cache) || return owners
+    ci = mi.cache
+    while true
+        push!(owners, ci.owner)
+        isdefined(ci, :next) || return owners
+        ci = ci.next
+    end
+end
+
+has_codeinst_owned_by(mi::Core.MethodInstance, @nospecialize(owner)) =
+    any(o -> o === owner, codeinst_owners(mi))
+
+@testset HierarchicalTestSet "reuse_native_inference" begin
+    (; NativeReuseArg, native_reuse_callee) = native_reuse_module
+    isequal_mi = CC.specialize_method(
+        Base._which(Tuple{typeof(isequal),NativeReuseArg,NativeReuseArg}))
+    callee_mi = CC.specialize_method(
+        Base._which(Tuple{typeof(native_reuse_callee),NativeReuseArg}))
+    code = """
+        function use_native_reuse_arg(a::NativeReuseArg)
+            return isequal(a, a), native_reuse_callee(a)
+        end
+        """
+    for reuse_native_inference in (true, false)
+        _, ctx = type_annotate(code, native_reuse_module; reuse_native_inference)
+        @test get_type_for_range(ctx, range_of(code, "isequal(a, a)")) === Bool
+        @test get_type_for_range(ctx, range_of(code, "native_reuse_callee(a)")) === Int
+        # only the calls to methods defined outside the root module of the analyzed code
+        # are served from the native cache
+        boundary = reuse_native_inference ?
+            Base.PkgId(Base.moduleroot(native_reuse_module)) : nothing
+        owner = JETLSCore.TypeAnnotation.ASTTypeAnnotatorToken(boundary)
+        @test has_codeinst_owned_by(isequal_mi, owner) == !reuse_native_inference
+        @test has_codeinst_owned_by(callee_mi, owner)
+    end
+end
+
+# A dependency of the analyzed code, a module of its own root unlike
+# `Module(:NativeReuseLib)`, which is a submodule of `Main`
+const native_reuse_lib = ccall(:jl_new_module, Ref{Module}, (Any, Ptr{Cvoid}), :NativeReuseLib, C_NULL)
+Core.eval(native_reuse_lib, :(using Base))
+Core.eval(native_reuse_lib, quote
+    @noinline choose(x, flag::Bool) = flag ? x : missing
+    inner(x) = choose(x, true)
+    wrap(x) = inner(x)
+    struct FunctionParam{f} end
+    apply(::FunctionParam{f}, x) where {f} = f(x)
+end)
+# native inference does not const-prop' `choose(x, true)`, while `ASTTypeAnnotator` does
+precompile(native_reuse_lib.inner, (Int,))
+Core.eval(native_reuse_module, :(const NativeReuseLib = $native_reuse_lib))
+
+@testset HierarchicalTestSet "reuse_native_inference with another root module" begin
+    # `wrap(::Int)`, which the native cache lacks, is inferred with the native result of
+    # `inner(::Int)`, and cached
+    code = "wrap_int(x::Int) = NativeReuseLib.wrap(x)"
+    _, ctx = type_annotate(code, native_reuse_module; reuse_native_inference = true)
+    @test get_type_for_range(ctx, range_of(code, "NativeReuseLib.wrap(x)")) == Union{Missing,Int}
+    # so does script analysis, whose code is rooted in `Main`
+    let context_module = Module(:NativeReuseScript)
+        Core.eval(context_module, :(const NativeReuseLib = $native_reuse_lib))
+        _, ctx = type_annotate(code, context_module; reuse_native_inference = true)
+        @test get_type_for_range(ctx, range_of(code, "NativeReuseLib.wrap(x)")) ==
+            Union{Missing,Int}
+    end
+    # the analysis of `NativeReuseLib` itself infers `inner(::Int)` instead of using that
+    # cache
+    code = "wrap_int(x::Int) = wrap(x)"
+    _, ctx = type_annotate(code, native_reuse_lib; reuse_native_inference = true)
+    @test get_type_for_range(ctx, range_of(code, "wrap(x)")) === Int
+end
+
+@testset HierarchicalTestSet "reuse_native_inference with the virtual modules of a package" begin
+    # JET analyzes a package in a new root module with the same UUID every time
+    uuid = Base.UUID("6f0b1a52-5d2e-4c7f-9a51-0c1d2e3f4a5b")
+    function new_package_root()
+        mod = ccall(:jl_new_module, Ref{Module}, (Any, Ptr{Cvoid}), :NativeReusePkg, C_NULL)
+        ccall(:jl_set_module_uuid, Cvoid, (Any, NTuple{2,UInt64}),
+            mod, convert(NTuple{2,UInt64}, uuid))
+        Core.eval(mod, :(using Base))
+        return mod
+    end
+    T = Tuple{Int8,UInt16,Float16,Int128} # not in the native cache
+    first_mi = CC.specialize_method(Base._which(Tuple{typeof(first),T}))
+    code = "use_first(x::Tuple{Int8,UInt16,Float16,Int128}) = first(x)"
+    for _ = 1:2
+        _, ctx = type_annotate(code, new_package_root(); reuse_native_inference = true)
+        @test get_type_for_range(ctx, range_of(code, "first(x)")) === Int8
+    end
+    # the analyses share the result of `first(::T)` that they inferred
+    @test count(o -> o isa JETLSCore.TypeAnnotation.ASTTypeAnnotatorToken,
+        codeinst_owners(first_mi)) == 1
+end
+
+@testset HierarchicalTestSet "reuse_native_inference with `JET.AbstractBindingState` placeholders" begin
+    let context_module = Module(:NativeReuseScript)
+        Core.eval(context_module, quote
+            # script analysis leaves the value of `NAMES` as a placeholder
+            const NAMES = $(JETLSCore.JET.AbstractBindingState(true, false, Vector{String}))
+            label(i::Int) = NAMES[i]
+            # native inference reads the placeholder as the value of `NAMES`, and caches
+            # `Core.Const(nothing)` for this
+            precompile(iterate, (Base.Generator{Vector{Int},typeof(label)},))
+        end)
+        code = "first_label(ids::Vector{Int}) = first(Iterators.map(label, ids))"
+        _, ctx = type_annotate(code, context_module; reuse_native_inference = true)
+        @test get_type_for_range(ctx, range_of(code, "first(Iterators.map(label, ids))")) ===
+            String
+    end
+    let script_module = Module(:NativeReuseScript)
+        # test files define their code in a module of the virtual module of script analysis
+        Core.eval(script_module, :(module Child
+            const COEFS = $(JETLSCore.JET.AbstractBindingState(true, false, Vector{Float64}))
+            score(i::Int) = COEFS[i]
+            # `typeof(score)` is too deep in the type of this fused broadcast to be checked
+            predict(ids::Vector{Int}) = 1 ./ (1 .+ exp.(-0.2 .* (score.(ids) .- 3.0)))
+            precompile(predict, (Vector{Int},))
+        end))
+        context_module = Core.eval(script_module, :Child)::Module
+        code = "predict2(ids::Vector{Int}) = 1 ./ (1 .+ exp.(-0.2 .* (score.(ids) .- 3.0)))"
+        _, ctx = type_annotate(code, context_module; reuse_native_inference = true)
+        @test get_type_for_range(ctx,
+            range_of(code, "1 ./ (1 .+ exp.(-0.2 .* (score.(ids) .- 3.0)))")) === Vector{Float64}
+    end
+    let context_module = Module(:NativeReuseScript)
+        Core.eval(context_module, quote
+            const NativeReuseLib = $native_reuse_lib
+            const NAMES = $(JETLSCore.JET.AbstractBindingState(true, false, Vector{String}))
+            label(i::Int) = NAMES[i]
+            # `uppercase ∘ label` is a value parameter of the argument type
+            precompile(NativeReuseLib.apply,
+                (NativeReuseLib.FunctionParam{uppercase ∘ label}, Int))
+        end)
+        target = "NativeReuseLib.apply(NativeReuseLib.FunctionParam{uppercase ∘ label}(), i)"
+        code = "first_label(i::Int) = $target"
+        _, ctx = type_annotate(code, context_module; reuse_native_inference = true)
+        @test get_type_for_range(ctx, range_of(code, target)) === String
     end
 end
 

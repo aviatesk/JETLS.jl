@@ -139,7 +139,7 @@ unwrapped to the analysis-inferred binding type via
 fallback observe a newer world than the rest of the request.
 """
 function resolve_global_const(context_module::Module, world::UInt, node::SyntaxTree)
-    if JS.head(node) === :identifier && has_name_val(node)
+    if JS.head(node) === :identifier
         sym = Symbol(name_val(node))
         Base.invoke_in_world(world, isdefinedglobal, context_module, sym) || return nothing
         val = Base.invoke_in_world(world, getglobal, context_module, sym)

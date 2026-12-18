@@ -577,7 +577,8 @@ function cursor_siginfos(
         fi::FileInfo, b::Int, context_module::Module;
         world::UInt = Base.get_world_counter(),
         postprocessor::LSPostProcessor = LSPostProcessor(),
-        no_active_parameter_support::Bool = false
+        no_active_parameter_support::Bool = false,
+        reuse_native_inference::Bool = false
     )
     st0 = build_syntax_tree(fi)
     call = cursor_call(fi.parsed_stream, st0, b)
@@ -593,7 +594,7 @@ function cursor_siginfos(
     # - (b) the call's head is a macro identifier that doesn't survive macroexpansion.
     # Both fall back to a global-binding lookup of `call[1]`.
     ctx = build_inferred_context_for_range(st0, context_module, JS.byte_range(call);
-        world, cache=fi.inferred_context_cache)
+        world, cache=fi.inferred_context_cache, reuse_native_inference)
     fntyp = ctx === nothing ? nothing : get_type_for_range(ctx, JS.byte_range(call[1]))
     if fntyp === nothing
         fntyp = resolve_global_const(context_module, world, call[1])
@@ -655,7 +656,8 @@ function handle_SignatureHelpRequest(
     no_active_parameter_support = supports(state,
         :textDocument, :signatureHelp, :signatureInformation, :noActiveParameterSupport)
     signatures = cursor_siginfos(fi, b, context_module;
-        world, postprocessor, no_active_parameter_support)
+        world, postprocessor, no_active_parameter_support,
+        reuse_native_inference=get_init_option(state.init_options, :reuse_native_inference))
     activeSignature = activeParameter = nothing
     return send(server,
         SignatureHelpResponse(;
