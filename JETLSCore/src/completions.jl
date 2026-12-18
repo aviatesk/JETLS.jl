@@ -1312,7 +1312,7 @@ function resolve_method_signature_completion_item(
     doc = @something lookup_doc_for_match(match, world) return item
     is_cancelled(cancel_flag) && return item
     docstr = postprocessor(string(doc))
-    _, result = infer_match!(world, match)
+    result = infer_match!(world, match)
     resulttyp = @something result.result return item
     rettyp = CC.widenconst(resulttyp)
     # TODO Show effects and exception type?

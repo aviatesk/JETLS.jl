@@ -161,7 +161,7 @@ using ..JETLSCore: get_name_val, is_string_literal, iterate_toplevel_tree,
     unwrap_funcdef_sig
 import ..JETLSCore: InferredTreeContext
 
-export InferredTreeContext,
+export InferredTreeContext, QueryInterpreter,
     build_inferred_context_for_range, build_inferred_context_for_tree,
     get_matches_for_range, get_type_for_range, is_type_annotation_skipped_toplevel
 
@@ -321,9 +321,42 @@ CC.may_optimize(::ASTTypeAnnotator) = false
 # ASTTypeAnnotator doesn't need any sources to be cached, so discard them aggressively
 CC.transform_result_for_cache(::ASTTypeAnnotator, ::CC.InferenceResult, ::Core.SimpleVector) = nothing
 
+# QueryInterpreter
+# ================
+
+"""
+    QueryInterpreter(world::UInt)
+
+The abstract interpreter of the inference that JETLS runs on its own, e.g. for the return
+type of a method signature completion item or for `iterator_upper_bound_type`.
+Unlike `CC.NativeInterpreter`, it reads a `JET.AbstractBindingState` placeholder of script
+analysis as the type of its global, as `ASTTypeAnnotator` does, and caches its results for
+its own cache owner. Native inference reads a placeholder as the value of its global, and
+its wrong results would be served from the native cache to `ASTTypeAnnotator` and
+`LSAnalyzer`. The calls that do not involve the code of script analysis are served from
+the native cache (see `native_boundary_codeinst`).
+"""
+struct QueryInterpreter <: CC.AbstractInterpreter
+    world::UInt
+    inf_params::CC.InferenceParams
+    opt_params::CC.OptimizationParams
+    inf_cache::LocalInferenceCache
+    QueryInterpreter(world::UInt) =
+        new(world, CC.InferenceParams(), CC.OptimizationParams(), LocalInferenceCache())
+end
+struct QueryInterpreterToken end
+CC.InferenceParams(interp::QueryInterpreter) = interp.inf_params
+CC.OptimizationParams(interp::QueryInterpreter) = interp.opt_params
+CC.get_inference_world(interp::QueryInterpreter) = interp.world
+CC.get_inference_cache(interp::QueryInterpreter) = interp.inf_cache
+CC.cache_owner(::QueryInterpreter) = QueryInterpreterToken()
+CC.may_optimize(::QueryInterpreter) = false
+CC.transform_result_for_cache(::QueryInterpreter, ::CC.InferenceResult, ::Core.SimpleVector) = nothing
+
 @static if isdefined(CC, :codeinst_as_edge)
 CC.codeinst_as_edge(
-    interp::ASTTypeAnnotator, sv::CC.InferenceState, @nospecialize(existing_edge)
+    interp::Union{ASTTypeAnnotator,QueryInterpreter}, sv::CC.InferenceState,
+    @nospecialize(existing_edge)
 ) = Analyzer.codeinst_as_shared_edge(interp, sv, existing_edge)
 end
 
@@ -338,14 +371,14 @@ well, the calls to methods defined outside `interp.native_boundary`, the root mo
 analyzed code, are served from the native cache when it has them. Inferring the code of
 the dependencies again otherwise dominates the cost of annotating a package.
 
-The code of script analysis is rooted in `Main`, and its calls specialized on the types or
-the values of the script, e.g. `iterate` of a `Base.Generator` mapping a function of the
-script, are not served from the native cache, nor are the calls whose argument types are
-too deep to tell, e.g. `materialize` of a fused broadcast. The native results of such calls
-come from the native inference that JETLS itself runs on the script, e.g. for the
-completion of method signatures, or from the parts of the script that script analysis
-evaluates, e.g. macro expansion, and either may have read a `JET.AbstractBindingState`
-placeholder of script analysis as the value of its global.
+The code of script analysis is rooted in `Main`, and its calls that
+[`mentions_script_type`](@ref) tells are not served from the native cache. The native
+results of such calls come from the code of the script that runs during the analysis, e.g.
+in macro expansion, or in the concrete evaluation of a call that constant propagation finds
+foldable, whose native compilation may read a `JET.AbstractBindingState` placeholder of
+script analysis as the value of its global. Apart from such concrete evaluation, the
+inference that JETLS runs on its own does not leave such results (see
+[`QueryInterpreter`](@ref)).
 """
 function native_boundary_codeinst(
         interp::ASTTypeAnnotator, method::Method, @nospecialize(atype), sparams::Core.SimpleVector
@@ -354,18 +387,44 @@ function native_boundary_codeinst(
     Base.moduleroot(method.module) === boundary && return nothing
     ci = @something Analyzer.native_codeinst(
         CC.specialize_method(method, atype, sparams), interp.world) return nothing
-    if boundary === Main && Analyzer.mentions_type(atype; beyond = true) do @nospecialize t
-            t isa DataType && Base.moduleroot(t.name.module) === Main
-        end
-        return nothing
-    end
+    boundary === Main && mentions_script_type(atype) && return nothing
     return ci
 end
+
+"""
+    native_boundary_codeinst(interp::QueryInterpreter, method::Method, atype, sparams)
+        -> Union{Nothing,Core.CodeInstance}
+
+Returns the `CodeInstance` of Julia's native inference cache that serves a call to `method`,
+unless the method or the call involves the code of script analysis, which is rooted in
+`Main` (see [`mentions_script_type`](@ref)).
+"""
+function native_boundary_codeinst(
+        interp::QueryInterpreter, method::Method, @nospecialize(atype), sparams::Core.SimpleVector
+    )
+    Base.moduleroot(method.module) === Main && return nothing
+    ci = @something Analyzer.native_codeinst(
+        CC.specialize_method(method, atype, sparams), interp.world) return nothing
+    mentions_script_type(atype) && return nothing
+    return ci
+end
+
+"""
+    mentions_script_type(atype) -> Bool
+
+Returns whether the argument types `atype` of a call mention a type of the code of script
+analysis, which is rooted in `Main`, e.g. `iterate` of a `Base.Generator` mapping a
+function of a script, or are too deep to tell, e.g. `materialize` of a fused broadcast.
+"""
+mentions_script_type(@nospecialize atype) =
+    Analyzer.mentions_type(atype; beyond = true) do @nospecialize t
+        t isa DataType && Base.moduleroot(t.name.module) === Main
+    end
 
 @static if hasmethod(CC.typeinf_edge,
         Tuple{CC.AbstractInterpreter, Method, Any, Core.SimpleVector, CC.AbsIntState,
               Bool, Bool, Bool})
-function CC.typeinf_edge(interp::ASTTypeAnnotator,
+function CC.typeinf_edge(interp::Union{ASTTypeAnnotator,QueryInterpreter},
         method::Method, @nospecialize(atype), sparams::Core.SimpleVector,
         caller::CC.InferenceState, edgecycle::Bool, edgelimited::Bool, edgerecursed::Bool
     )
@@ -379,7 +438,7 @@ function CC.typeinf_edge(interp::ASTTypeAnnotator,
         caller::CC.InferenceState, edgecycle::Bool, edgelimited::Bool, edgerecursed::Bool)
 end
 else
-function CC.typeinf_edge(interp::ASTTypeAnnotator,
+function CC.typeinf_edge(interp::Union{ASTTypeAnnotator,QueryInterpreter},
         method::Method, @nospecialize(atype), sparams::Core.SimpleVector,
         caller::CC.InferenceState, edgecycle::Bool, edgelimited::Bool
     )
@@ -416,15 +475,15 @@ function CC.widen_call_result(
 end
 
 function CC.concrete_eval_eligible(
-        interp::ASTTypeAnnotator, @nospecialize(f), result::CC.MethodCallResult,
-        arginfo::CC.ArgInfo, sv::CC.InferenceState
+        interp::Union{ASTTypeAnnotator,QueryInterpreter}, @nospecialize(f),
+        result::CC.MethodCallResult, arginfo::CC.ArgInfo, sv::CC.InferenceState
     )
     ret = @invoke CC.concrete_eval_eligible(
         interp::CC.AbstractInterpreter, f::Any, result::CC.MethodCallResult,
         arginfo::CC.ArgInfo, sv::CC.InferenceState)
     if ret === :semi_concrete_eval
         # while the base eligibility check probably won't permit semi-concrete evaluation
-        # for `ASTTypeAnnotator` (given it completely turns off optimization),
+        # for these interpreters (given they completely turn off optimization),
         # this ensures we don't inadvertently enter irinterp
         ret = :none
     end
@@ -432,8 +491,9 @@ function CC.concrete_eval_eligible(
 end
 
 function CC.maybe_get_const_prop_profitable(
-        interp::ASTTypeAnnotator, result::CC.MethodCallResult, @nospecialize(f), arginfo::CC.ArgInfo,
-        si::CC.StmtInfo, match::CC.MethodMatch, sv::CC.AbsIntState
+        interp::Union{ASTTypeAnnotator,QueryInterpreter}, result::CC.MethodCallResult,
+        @nospecialize(f), arginfo::CC.ArgInfo, si::CC.StmtInfo, match::CC.MethodMatch,
+        sv::CC.AbsIntState
     )
     mi = @invoke CC.maybe_get_const_prop_profitable(
         interp::CC.AbstractInterpreter, result::CC.MethodCallResult, f::Any, arginfo::CC.ArgInfo,
@@ -443,14 +503,17 @@ function CC.maybe_get_const_prop_profitable(
 end
 
 function CC.abstract_eval_partition_load(
-        interp::ASTTypeAnnotator, binding::Core.Binding, partition::Core.BindingPartition
+        interp::Union{ASTTypeAnnotator,QueryInterpreter}, binding::Core.Binding,
+        partition::Core.BindingPartition
     )
     res = @invoke CC.abstract_eval_partition_load(
         interp::CC.AbstractInterpreter, binding::Core.Binding, partition::Core.BindingPartition)
     return concretize_abstract_binding_state_load(interp, res)
 end
 @static if isdefinedglobal(CC, :LeafAccess)
-function CC.abstract_eval_partition_load(interp::ASTTypeAnnotator, leaf::CC.LeafAccess)
+function CC.abstract_eval_partition_load(
+        interp::Union{ASTTypeAnnotator,QueryInterpreter}, leaf::CC.LeafAccess
+    )
     res = @invoke CC.abstract_eval_partition_load(
         interp::CC.AbstractInterpreter, leaf::CC.LeafAccess)
     return concretize_abstract_binding_state_load(interp, res)
@@ -459,7 +522,9 @@ end
 
 # Script-mode full analysis may hand us a context module populated by JET's virtualprocess,
 # where inferred const globals are materialized as `AbstractBindingState`.
-function concretize_abstract_binding_state_load(interp::ASTTypeAnnotator, res::CC.RTEffects)
+function concretize_abstract_binding_state_load(
+        interp::Union{ASTTypeAnnotator,QueryInterpreter}, res::CC.RTEffects
+    )
     ⊑ = CC.partialorder(CC.typeinf_lattice(interp))
     if res.rt !== Union{} && res.rt ⊑ JET.AbstractBindingState
         # Native execution would read the placeholder rather than the binding value,
@@ -779,7 +844,8 @@ function iterator_upper_bound_type(interp::ASTTypeAnnotator, @nospecialize(iter_
     iter_type isa Type || return nothing
     iter_type === Any && return nothing
     try
-        return Base._return_type(Base._iterator_upper_bound, Tuple{iter_type}, interp.world)
+        return CC._return_type(QueryInterpreter(interp.world),
+            Tuple{typeof(Base._iterator_upper_bound),iter_type})
     catch
         return nothing
     end

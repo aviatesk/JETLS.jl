@@ -144,7 +144,6 @@ include("utils/docs.jl")
 include("utils/lsp.jl")
 include("utils/toml-source.jl")
 include("utils/server.jl")
-include("utils/native-inference.jl")
 
 include("analysis/Closure2Opaque.jl")
 using .Closure2Opaque
@@ -152,6 +151,7 @@ using .Closure2Opaque
 include("analysis/TypeAnnotation.jl")
 using .TypeAnnotation
 
+include("utils/query-inference.jl")
 include("utils/type-annotation-utils.jl")
 
 include("init-options.jl")

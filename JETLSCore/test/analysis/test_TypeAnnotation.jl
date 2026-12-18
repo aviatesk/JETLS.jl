@@ -2957,4 +2957,22 @@ end
     end
 end
 
+@testset HierarchicalTestSet "iterator_upper_bound_type with `JET.AbstractBindingState` placeholders" begin
+    let context_module = Module(:IteratorUpperBoundScript)
+        Core.eval(context_module, quote
+            const NAMES = $(JETLSCore.JET.AbstractBindingState(true, false, Vector{String}))
+            label(i::Int) = NAMES[i]
+        end)
+        target = "[uppercase(s) for s in Iterators.map(label, ids)]"
+        code = "let ids = [1, 2]; $target; end"
+        _, ctx = type_annotate(code, context_module; reuse_native_inference = true)
+        @test get_type_for_range(ctx, range_of(code, target)) === Vector{String}
+        # the inference of the element type leaves no result for the native cache
+        label = Core.eval(context_module, :label)
+        iterate_mi = CC.specialize_method(
+            Base._which(Tuple{typeof(iterate),Base.Generator{Vector{Int},typeof(label)}}))
+        @test !has_codeinst_owned_by(iterate_mi, nothing)
+    end
+end
+
 end # module test_type_annotation
