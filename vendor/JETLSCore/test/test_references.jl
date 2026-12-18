@@ -85,10 +85,11 @@ end
         mktempdir() do root_path
             server = JETLSCore.Server()
             server.state.root_path = root_path
-            server.state.init_options = JETLSCore.InitOptions(; analysis_overrides=[
-                JETLSCore.AnalysisOverride(;
-                    path=JETLSCore.Glob.FilenameMatch("*.jl", "dp"), full_analysis=false)
-            ])
+            server.state.init_options = JETLSCore.merge_init_options(server.state.init_options,
+                JETLSCore.InitOptions(; analysis_overrides=[
+                    JETLSCore.AnalysisOverride(;
+                        path=JETLSCore.Glob.FilenameMatch("*.jl", "dp"), full_analysis=false)
+                ]))
             uri = JETLSCore.filepath2uri(joinpath(root_path, "test.jl"))
 
             for (version, (prefix, wrap_module)) in enumerate(

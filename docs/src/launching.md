@@ -215,8 +215,9 @@ Configure initialization options in Zed's `settings.json`:
 - **Type**: array of tables
 - **Default**: `[]`
 
-Excludes the matched files from full analysis. This is primarily a workaround
-for the [known memory leak](https://github.com/aviatesk/JETLS.jl/issues/357), where
+Excludes the matched files from [full analysis](@ref analysis/full). This is
+primarily a workaround for the
+[known memory leak](https://github.com/aviatesk/JETLS.jl/issues/357), where
 memory usage grows with each re-analysis: limiting costly analysis helps keep
 the server usable until the leak is fixed.
 
@@ -272,6 +273,10 @@ See [Excluding files from full analysis](@ref analysis/full/exclude).
 When enabled, calls to methods defined outside the modules being analyzed reuse
 results from Julia's native inference cache instead of being analyzed
 recursively.
+This applies both to [full analysis](@ref analysis/full) and to the type
+inference behind type-aware features such as [hover](@ref features/hover),
+[inlay type hints](@ref features/inlay-hint/types) and
+[completion](@ref features/completion).
 
 This may substantially speed up full analysis of packages with large
 dependencies. The reused results come from the dependencies' precompiled

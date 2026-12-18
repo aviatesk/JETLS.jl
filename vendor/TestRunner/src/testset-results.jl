@@ -161,6 +161,7 @@ function testset_stats(ts::Test.DefaultTestSet)
 end
 
 function testset_duration(ts::Test.DefaultTestSet)
-    time_end = ts.time_end # `nothing` (Julia 1.12) or `0.0` (Julia 1.13+) until finished
-    return time_end isa Float64 && time_end > 0 ? time_end - ts.time_start : 0.0
+    # `nothing` (Julia 1.12) or `0.0` (Julia 1.13+) until finished
+    time_end = something(ts.time_end, 0.0)
+    return time_end > 0 ? time_end - ts.time_start : 0.0
 end

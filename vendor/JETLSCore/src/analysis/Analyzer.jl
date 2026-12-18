@@ -444,6 +444,51 @@ function CC.bail_out_const_call(
     return ret
 end
 
+function CC.maybe_get_const_prop_profitable(
+        analyzer::LSAnalyzer, result::CC.MethodCallResult, @nospecialize(f), arginfo::CC.ArgInfo,
+        si::CC.StmtInfo, match::CC.MethodMatch, sv::CC.AbsIntState
+    )
+    mi = @invoke CC.maybe_get_const_prop_profitable(
+        analyzer::ToplevelAbstractAnalyzer, result::CC.MethodCallResult, f::Any, arginfo::CC.ArgInfo,
+        si::CC.StmtInfo, match::CC.MethodMatch, sv::CC.AbsIntState)
+    mi === nothing || return mi
+    return aggressive_const_prop_target(analyzer, result, arginfo, si, match, sv)
+end
+
+"""
+    aggressive_const_prop_target(interp, result, arginfo, si, match, sv) -> Union{Nothing,MethodInstance}
+
+The method instance to const-prop' a call with, for `LSAnalyzer` and `ASTTypeAnnotator`,
+when the native heuristics decline it. Like `aggressive_constant_propagation`, these
+interpreters const-prop' a call regardless of the native heuristics when an argument carries
+extended lattice information, such as a constant, a `Conditional`, a closure, or a partially
+known `Tuple` or `NamedTuple`, so that the callee is analyzed with it. Unlike it, they leave
+the call to the native heuristics when the only such information is the refined fields of
+an ordinary struct, e.g. `PartialStruct(Syntax, head=Const(:let))` from a
+`head(x) === :let` check: aggressive const-prop' passes such a refinement down to every call
+below the callee, and each distinct refinement adds an entry to the local inference cache,
+which is searched linearly. For a few methods of JETLSCore, this made a single signature
+analysis take seconds.
+"""
+function aggressive_const_prop_target(
+        interp::CC.AbstractInterpreter, result::CC.MethodCallResult, arginfo::CC.ArgInfo,
+        si::CC.StmtInfo, match::CC.MethodMatch, sv::CC.AbsIntState
+    )
+    any(is_aggressive_const_prop_argtype, arginfo.argtypes) || return nothing
+    CC.const_prop_rettype_heuristic(interp, result, si, sv, #=force=#true) || return nothing
+    CC.const_prop_argument_heuristic(interp, arginfo, sv) || return nothing
+    return CC.specialize_method(match)
+end
+
+function is_aggressive_const_prop_argtype(@nospecialize argtype)
+    argtype isa CC.Conditional && return true
+    argtype = CC.widenslotwrapper(argtype)
+    if argtype isa Core.PartialStruct
+        return argtype.typ <: Union{Tuple,NamedTuple,Function}
+    end
+    return CC.has_nontrivial_extended_info(CC.SimpleInferenceLattice.instance, argtype)
+end
+
 function CC.concrete_eval_eligible(
         analyzer::LSAnalyzer, @nospecialize(f), result::CC.MethodCallResult,
         arginfo::CC.ArgInfo, sv::CC.InferenceState
@@ -496,7 +541,7 @@ function _cached_return_mentions_missing(@nospecialize(rt), depth::Int, budget::
     (depth > MAX_TYPE_PARAMETER_DEPTH || budget ≤ 0) && return false, budget
     # `Vararg` may be the last field of a tuple `PartialStruct`
     typ = rt isa TypeVar ? rt : rt isa Core.TypeofVararg ? rt : CC.widenconst(rt)
-    found, budget = _mentions_missing(typ, depth, budget)
+    found, budget = _mentions_type(Base.Fix2(===, Missing), typ, depth, budget, false)
     found && return true, budget
     if rt isa Core.PartialStruct
         for ft in rt.fields
@@ -518,14 +563,8 @@ function native_boundary_codeinst(
         analyzer::LSAnalyzer, method::Method, @nospecialize(atype), sparams::Core.SimpleVector
     )
     is_native_boundary(analyzer, method) || return nothing
-    world = CC.get_inference_world(analyzer)
     mi = CC.specialize_method(method, atype, sparams)
-    ci = @static if isdefinedglobal(CC, :WorldView)
-        CC.get(CC.WorldView(CC.InternalCodeCache(nothing), world), mi, nothing)
-    else
-        CC.get(CC.InternalCodeCache(nothing, world), mi, nothing)
-    end
-    ci isa Core.CodeInstance || return nothing
+    ci = @something native_codeinst(mi, CC.get_inference_world(analyzer)) return nothing
     rt = CC.cached_return_type(ci)
     # `rt === Union{}` means this callee definitely errors. Let the analyzer infer it so that
     # reports created on the callee frame (builtin errors, which surface at their in-scope
@@ -535,6 +574,21 @@ function native_boundary_codeinst(
     # widening later at the boundary misses `Missing` nested in other values.
     cached_return_mentions_missing(rt) && return nothing
     return ci
+end
+
+"""
+    native_codeinst(mi::MethodInstance, world::UInt) -> Union{Nothing,Core.CodeInstance}
+
+Returns the `CodeInstance` of Julia's native inference cache for `mi` that is valid in
+`world`, or `nothing` if there is none.
+"""
+function native_codeinst(mi::MethodInstance, world::UInt)
+    ci = @static if isdefinedglobal(CC, :WorldView)
+        CC.get(CC.WorldView(CC.InternalCodeCache(nothing), world), mi, nothing)
+    else
+        CC.get(CC.InternalCodeCache(nothing, world), mi, nothing)
+    end
+    return ci isa Core.CodeInstance ? ci : nothing
 end
 
 @static if hasmethod(CC.typeinf_edge,
@@ -560,9 +614,7 @@ function CC.typeinf_edge(analyzer::LSAnalyzer,
     )
     ci = native_boundary_codeinst(analyzer, method, atype, sparams)
     if ci !== nothing
-        effects = CC.decode_effects(ci.ipo_purity_bits)
-        return CC.Future(CC.MethodCallResult(
-            CC.cached_return_type(ci), ci.exctype, effects, ci, edgecycle, edgelimited))
+        return CC.return_cached_result(analyzer, method, ci, caller, edgecycle, edgelimited)
     end
     return @invoke CC.typeinf_edge(analyzer::ToplevelAbstractAnalyzer,
         method::Method, atype::Any, sparams::Core.SimpleVector,
@@ -932,38 +984,52 @@ const MAX_VISITED_TYPES = 1024
 """
     mentions_missing(t) -> Bool
 
-Returns whether `Missing` appears in `t`, including union components, type parameters and
-the upper bounds of type variables, e.g. `AbstractVector{<:Union{Missing,Int}}`.
+Returns whether `Missing` appears in `t`, including union components, type parameters, the
+types of value parameters and the upper bounds of type variables, e.g.
+`AbstractVector{<:Union{Missing,Int}}`.
 Types beyond the bounds of the traversal are assumed not to involve `Missing`.
 """
-mentions_missing(@nospecialize t) = first(_mentions_missing(t, 0, MAX_VISITED_TYPES))
+mentions_missing(@nospecialize t) = mentions_type(Base.Fix2(===, Missing), t)
+
+"""
+    mentions_type(pred, t; beyond::Bool = false) -> Bool
+
+Returns whether `pred` holds for `t` or for a type that appears in it, as
+[`mentions_missing`](@ref) traverses it. Returns `beyond` when the traversal reaches its
+bounds before finding such a type.
+"""
+mentions_type(pred, @nospecialize(t); beyond::Bool = false) =
+    first(_mentions_type(pred, t, 0, MAX_VISITED_TYPES, beyond))
 
 # Returns the result along with the remaining number of types to visit.
-function _mentions_missing(@nospecialize(t), depth::Int, budget::Int)
-    (depth > MAX_TYPE_PARAMETER_DEPTH || budget ≤ 0) && return false, budget
+function _mentions_type(pred, @nospecialize(t), depth::Int, budget::Int, beyond::Bool)
+    (depth > MAX_TYPE_PARAMETER_DEPTH || budget ≤ 0) && return beyond, budget
     budget -= 1
-    t === Missing && return true, budget
+    pred(t) && return true, budget
     if t isa Union
-        found, budget = _mentions_missing(t.a, depth, budget)
+        found, budget = _mentions_type(pred, t.a, depth, budget, beyond)
         found && return true, budget
-        return _mentions_missing(t.b, depth, budget)
+        return _mentions_type(pred, t.b, depth, budget, beyond)
     elseif t isa UnionAll
-        return _mentions_missing(Base.unwrap_unionall(t), depth, budget)
+        return _mentions_type(pred, Base.unwrap_unionall(t), depth, budget, beyond)
     elseif t isa TypeVar
-        return _mentions_missing(t.ub, depth, budget)
+        return _mentions_type(pred, t.ub, depth, budget, beyond)
     elseif t isa Core.TypeofVararg
         isdefined(t, :T) || return false, budget
-        return _mentions_missing(t.T, depth + 1, budget)
+        return _mentions_type(pred, t.T, depth + 1, budget, beyond)
     elseif t isa DataType
         params = t.parameters
         for i = 1:length(params)
             # skip repeated parameters, e.g. of `NTuple{128,T}`, without using up the budget
             i > 1 && params[i] === params[i-1] && continue
-            found, budget = _mentions_missing(params[i], depth + 1, budget)
+            found, budget = _mentions_type(pred, params[i], depth + 1, budget, beyond)
             found && return true, budget
         end
     elseif CC.isType(t)
-        return _mentions_missing(type_parameter(t), depth + 1, budget)
+        return _mentions_type(pred, type_parameter(t), depth + 1, budget, beyond)
+    elseif !(t isa Type)
+        # a value parameter, e.g. the function `f` of `Val{f}`
+        return _mentions_type(pred, typeof(t), depth + 1, budget, beyond)
     end
     return false, budget
 end
@@ -2570,7 +2636,6 @@ function LSAnalyzer(
         jetconfigs...
     )
     inf_params = CC.InferenceParams(;
-        aggressive_constant_propagation = true,
         # Enable the `assume_bindings_static` option to terminate analysis a bit earlier when
         # there are undefined bindings detected. Note that this option will cause inference
         # cache inconsistency until JuliaLang/julia#40399 is merged. But the analysis cache of

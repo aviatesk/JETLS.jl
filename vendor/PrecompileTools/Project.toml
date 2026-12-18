@@ -14,7 +14,7 @@ Preferences = "cc588e5a-7be0-5224-8a6a-549b21958db9"
 
 [sources.Preferences]
 subdir = "vendor/Preferences"
-rev = "707671b547269da871aa015d8babadc7fce82356"
+rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [targets]

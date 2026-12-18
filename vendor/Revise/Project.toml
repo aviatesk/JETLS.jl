@@ -17,27 +17,27 @@ Serialization = "9e88b42a-f829-5b0c-bbe9-9e923198166b"
 
 [sources.OrderedCollections]
 subdir = "vendor/OrderedCollections"
-rev = "707671b547269da871aa015d8babadc7fce82356"
+rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.CodeTracking]
 subdir = "vendor/CodeTracking"
-rev = "707671b547269da871aa015d8babadc7fce82356"
+rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.JuliaInterpreter]
 subdir = "vendor/JuliaInterpreter"
-rev = "707671b547269da871aa015d8babadc7fce82356"
+rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.LoweredCodeUtils]
 subdir = "vendor/LoweredCodeUtils"
-rev = "707671b547269da871aa015d8babadc7fce82356"
+rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.Preferences]
 subdir = "vendor/Preferences"
-rev = "707671b547269da871aa015d8babadc7fce82356"
+rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [compat]

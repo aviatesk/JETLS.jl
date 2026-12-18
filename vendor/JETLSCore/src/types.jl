@@ -651,6 +651,7 @@ const BINDING_UNDEF_IMPORT_CODE = "binding/undef/import"
 const BINDING_UNUSED_ARGUMENT_CODE = "binding/unused/argument"
 const BINDING_UNUSED_LOCAL_CODE = "binding/unused/local"
 const BINDING_UNUSED_ASSIGNMENT_CODE = "binding/unused/assignment"
+const BINDING_UNUSED_GLOBAL_CODE = "binding/unused/global"
 const BINDING_STATIC_PARAM_UNCONSTRAINED_CODE = "binding/static-param/unconstrained"
 const BINDING_CAPTURED_BOX_CODE = "binding/captured-box"
 const BINDING_AMBIGUOUS_SOFT_SCOPE_CODE = "binding/ambiguous-soft-scope"
@@ -704,6 +705,7 @@ const ALL_DIAGNOSTIC_CODES = Set{String}(String[
     BINDING_UNUSED_ARGUMENT_CODE,
     BINDING_UNUSED_LOCAL_CODE,
     BINDING_UNUSED_ASSIGNMENT_CODE,
+    BINDING_UNUSED_GLOBAL_CODE,
     BINDING_STATIC_PARAM_UNCONSTRAINED_CODE,
     BINDING_CAPTURED_BOX_CODE,
     BINDING_AMBIGUOUS_SOFT_SCOPE_CODE,
@@ -1099,7 +1101,13 @@ struct DefUsedNames
     def::Set{String}
     used::Set{String}
     method_def::Set{String}
-    DefUsedNames() = new(Set{String}(), Set{String}(), Set{String}())
+    qualified_method_def::Set{String}
+    imported::Set{String}
+    # the identifiers in the statements whose occurrences could not be computed
+    unresolved::Set{String}
+    DefUsedNames() = new(
+        Set{String}(), Set{String}(), Set{String}(), Set{String}(), Set{String}(),
+        Set{String}())
 end
 struct ImportInfo
     uri::URI
@@ -1122,9 +1130,15 @@ struct UndefGlobalCandidate
     message::String
     data::Union{Nothing,DeleteRangeData}
 end
+struct UnusedGlobalCandidate
+    mod::Module
+    name::String
+    range::Range
+end
 struct PerFileDiagnosticsResult
     diagnostics::Vector{Diagnostic}
     undef_global_candidates::Vector{UndefGlobalCandidate}
+    unused_global_candidates::Vector{UnusedGlobalCandidate}
     def_used_names::Dict{Module,DefUsedNames}
     explicit_imports::Dict{Module,Dict{String,Vector{ImportInfo}}}
 end

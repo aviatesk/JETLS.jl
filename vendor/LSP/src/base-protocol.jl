@@ -13,18 +13,18 @@ StructTypes.StructType(::Type{Null}) = StructTypes.CustomStruct()
 StructTypes.lower(::Null) = nothing
 push!(exports, :Null, :null)
 
-const boolean = Bool
+const boolean = Bool  # jetls: expect-line=binding/unused/global -- base type of the LSP spec
 const string = String
 
 """
 Defines an integer number in the range of -2^31 to 2^31 - 1.
 """
-const integer = Int
+const integer = Int  # jetls: expect-line=binding/unused/global -- base type of the LSP spec
 
 """
 Defines an unsigned integer number in the range of 0 to 2^31 - 1.
 """
-const uinteger = UInt
+const uinteger = UInt  # jetls: expect-line=binding/unused/global -- base type of the LSP spec
 
 """
 Defines a decimal number.
@@ -32,7 +32,7 @@ Since decimal numbers are very rare in the language server specification we deno
 range with every decimal using the mathematics interval notation (e.g. `[0, 1]` denotes all
 decimals `d` with `0 <= d <= 1`).
 """
-const decimal = Float64
+const decimal = Float64  # jetls: expect-line=binding/unused/global -- base type of the LSP spec
 
 """
 The LSP any type
@@ -53,7 +53,7 @@ LSP arrays.
 
 - `@since` 3.17.0
 """
-const LSPArray = Vector{Any}
+const LSPArray = Vector{Any}  # jetls: expect-line=binding/unused/global -- base type of the LSP spec
 
 # Abstract Message
 # ================

@@ -398,13 +398,18 @@ end
 # Stub new-style implementation of `Threads.@spawn`. The real macro wraps the
 # expression in a `Task` and schedules it on a thread pool, but for LSP
 # analysis we only care that identifiers in the user-written body keep
-# accurate provenance, so the threading constructs are dropped entirely.
+# accurate provenance, so the threading constructs are dropped: the stub
+# evaluates the expression in place and passes its value to
+# `_unscheduled_task`, which returns a `Task` that is never scheduled but would
+# return that value. The result thus has the type of that of the real macro,
+# including the `Core.PartialTask` with which inference on Julia 1.14 and later
+# gives `fetch(t)` the type of the body.
 #
 # `$x` interpolations in the body would normally copy the value of `x` into
 # the constructed closure; for scope resolution this is equivalent to a plain
 # reference to `x` in the enclosing scope, so we strip the `:$` wrappers
-# (`unwrap_interpolations`) before returning the body. Without this, a `$`
-# surviving outside of a quote context would fail later lowering passes.
+# (`unwrap_interpolations`) from the body. Without this, a `$` surviving
+# outside of a quote context would fail later lowering passes.
 #
 # The optional threadpool argument is preserved as a sibling in a `block` so
 # it shows up in find-references etc. when written as a variable; literal
@@ -425,8 +430,11 @@ end
 # rejected so the user gets immediate LSP feedback.
 const _SPAWN_THREADPOOLS = ("interactive", "default", "samepool")
 
+_unscheduled_task(x) = Task(Returns(x))
+
 function Base.Threads.var"@spawn"(__context__::BS.MacroContext, ex::SyntaxTree)
-    return JL.@ast(__context__, __context__.macrocall, unwrap_interpolations(ex))
+    return JL.@ast(__context__, __context__.macrocall,
+        [:call _unscheduled_task::value [:block unwrap_interpolations(ex)]])
 end
 
 function Base.Threads.var"@spawn"(
@@ -434,7 +442,7 @@ function Base.Threads.var"@spawn"(
     )
     _validate_spawn_threadpool(threadpool)
     return JL.@ast(__context__, __context__.macrocall,
-        [:block threadpool unwrap_interpolations(ex)])
+        [:block threadpool [:call _unscheduled_task::value [:block unwrap_interpolations(ex)]]])
 end
 
 function _validate_spawn_threadpool(threadpool::SyntaxTree)
@@ -446,15 +454,13 @@ function _validate_spawn_threadpool(threadpool::SyntaxTree)
         # `:identifier`, the EST analog of `QuoteNode(:foo)`).
         inner = threadpool[1]
         if JS.head(inner) === :identifier
-            name = get_name_val(inner)
-            if name !== nothing
-                name in _SPAWN_THREADPOOLS && return
-                # Base defers the threadpool check to runtime; flag it statically as an
-                # error but keep expanding so the body (and threadpool identifier, if any)
-                # still reaches scope analysis.
-                push_macro_error!(threadpool, "unsupported threadpool in `@spawn`: `:$name`")
-                return
-            end
+            name = name_val(inner)
+            name in _SPAWN_THREADPOOLS && return
+            # Base defers the threadpool check to runtime; flag it statically as an
+            # error but keep expanding so the body (and threadpool identifier, if any)
+            # still reaches scope analysis.
+            push_macro_error!(threadpool, "unsupported threadpool in `@spawn`: `:$name`")
+            return
         end
     end
     push_macro_error!(threadpool,

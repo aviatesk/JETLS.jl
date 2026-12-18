@@ -1,7 +1,9 @@
 using PrecompileTools
 
 # Full analysis in this module refers to it by its path `JETLSCore.__demo__` from within it
-module __demo__; const JETLSCore = parentmodule(@__MODULE__); end
+module __demo__
+const JETLSCore = parentmodule(@__MODULE__)  # jetls: expect-line=binding/unused/global -- used by full analysis
+end
 
 @setup_workload let
     save_text = """

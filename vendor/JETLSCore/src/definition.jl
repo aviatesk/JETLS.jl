@@ -175,7 +175,8 @@ function find_definition(
     else
         rng = JS.byte_range(node)
         ctx = build_inferred_context_for_range(st0, context_module, rng;
-            world, cache=fi.inferred_context_cache)
+            world, cache=fi.inferred_context_cache,
+            reuse_native_inference=get_init_option(server.state.init_options, :reuse_native_inference))
     end
 
     # Phase 1: matches-narrowing. Runs *before* the binding pass so

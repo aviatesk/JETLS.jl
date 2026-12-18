@@ -129,7 +129,8 @@ function _get_hover(
     type_query_rng = funcdef !== nothing ? JS.byte_range(funcdef) :
         JS.byte_range(symbol_literal_node === nothing ? display_node : node)
     ctx = build_inferred_context_for_range(st0_top, context_module, type_query_rng;
-        world, cache=fi.inferred_context_cache)
+        world, cache=fi.inferred_context_cache,
+        reuse_native_inference=get_init_option(state.init_options, :reuse_native_inference))
     is_cancelled(cancel_flag) && return nothing
 
     type_str = typ = display_typ = nothing
@@ -367,8 +368,8 @@ function resolve_dot_prefix_module(
         dotprefix::SyntaxTree, context_module::Module,
         ctx::Union{Nothing,InferredTreeContext}, world::UInt
     )
-    if JS.head(dotprefix) === :identifier && (nv = get_name_val(dotprefix)) !== nothing
-        name = Symbol(nv)
+    if JS.head(dotprefix) === :identifier
+        name = Symbol(name_val(dotprefix))
         if Base.invoke_in_world(world, isdefinedglobal, context_module, name)
             v = Base.invoke_in_world(world, getglobal, context_module, name)
             v isa Module && return v

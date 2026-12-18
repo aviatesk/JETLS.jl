@@ -452,6 +452,48 @@ end
     end
 end
 
+function get_package_live_diagnostics(text::AbstractString; complete::Bool)
+    uri = LOWERING_DIAGNOSTICS_URI
+    server = JETLSCore.Server()
+    fi = JETLSCore.cache_file_info!(server, uri, 1, text)
+    context_module = Module(:DirectivesPkg)
+    entry = JETLSCore.PackageSourceAnalysisEntry(@__DIR__, uri, Base.PkgId(context_module))
+    cache_analysis_result!(server, entry, [uri], context_module; complete)
+    diagnostics = JETLSCore.compute_live_diagnostics!(JETLSCore.DefUsedNamesCache(),
+        server, uri, fi, #=snapshot=#nothing, JETLSCore.DUMMY_CANCEL_FLAG)
+    JETLSCore.check_syntax_tree0(fi)
+    return diagnostics
+end
+
+@testset "`binding/unused/global` is judged only where it is reported" begin
+    text = """
+    export api
+    # jetls: disable-next=binding/unused/global, binding/unused/argument
+    api() = helper()
+    # jetls: expect-next=binding/unused/global
+    helper() = 1
+    # jetls: disable-next=binding/unused/global
+    dead() = 1
+    """
+    let diagnostics = get_package_live_diagnostics(text; complete = true)
+        @test !any(d -> d.code == JETLSCore.BINDING_UNUSED_GLOBAL_CODE, diagnostics)
+        unused = unused_diagnostics(diagnostics)
+        @test all(d -> d.range.start.line == 1, unused)
+        @test Set(d.message for d in unused) == Set((
+            "This directive suppresses no `binding/unused/global` diagnostic",
+            "This directive suppresses no `binding/unused/argument` diagnostic"))
+        unfulfilled = only(unfulfilled_diagnostics(diagnostics))
+        @test unfulfilled.range.start.line == 3
+        @test unfulfilled.message == "No `binding/unused/global` diagnostic is reported where this directive expects one"
+    end
+    # e.g. full analysis stopped at a top-level error
+    let diagnostics = get_package_live_diagnostics(text; complete = false)
+        @test !any(d -> d.code == JETLSCore.BINDING_UNUSED_GLOBAL_CODE, diagnostics)
+        @test only(unused_diagnostics(diagnostics)).message == "This directive suppresses no `binding/unused/argument` diagnostic"
+        @test isempty(unfulfilled_diagnostics(diagnostics))
+    end
+end
+
 @testset "directives on `@static` code are not judged" begin
     diagnostics = get_live_diagnostics("""
         @static if Sys.iswindows()
