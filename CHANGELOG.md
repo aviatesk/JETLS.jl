@@ -76,6 +76,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   ```
   Annotating the called method, `getvalue` here, with `Base.@constprop :aggressive` restores the previous precision.
 
+- The [`reuse_native_inference`](https://aviatesk.github.io/JETLS.jl/release/launching/#init-options/reuse_native_inference) initialization option now also applies to the type inference behind type-aware features such as hover, inlay hints and completion, so that it does not infer the code of dependencies again.
+
 ## 2026-12-16
 
 - Commit: [`5bd1876`](https://github.com/aviatesk/JETLS.jl/commit/5bd1876)
