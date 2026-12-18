@@ -5,6 +5,19 @@ using JETLSCore.LSP.URIs2
 const LOWERING_DIAGNOSTICS_URI =
     filepath2uri(joinpath(@__DIR__, "testfile_lowering_diagnostics.jl"))
 
+function cache_analysis_result!(
+        server::JETLSCore.Server, entry::JETLSCore.AnalysisEntry, uris::Vector{URI},
+        context_module::Module; complete::Bool = true
+    )
+    world = Base.get_world_counter()
+    analyzed_file_infos = Dict{URI,JETLSCore.JET.AnalyzedFileInfo}(
+        uri => JETLSCore.JET.AnalyzedFileInfo([1:typemax(Int) => context_module])
+        for uri in uris)
+    return JETLSCore.update_analysis_cache!(server.state, JETLSCore.AnalysisResult(entry,
+        JETLSCore.URI2Diagnostics(), JETLSCore.LSAnalyzer(entry, world), analyzed_file_infos,
+        context_module => context_module, world, complete))
+end
+
 # Compute the lowering diagnostics of `text` through `toplevel_lowering_diagnostics!`, as
 # a single-file analysis unit at `LOWERING_DIAGNOSTICS_URI` whose context module is
 # `context_module` (the `lowering_module` of the including test module by default).

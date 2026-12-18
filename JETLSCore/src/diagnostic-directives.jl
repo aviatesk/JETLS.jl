@@ -23,10 +23,11 @@ const LIVE_JUDGED_CODES = Set{String}((
     SYNTAX_PARSE_WARNING_CODE, LOWERING_ERROR_CODE, LOWERING_MACRO_EXPANSION_ERROR_CODE,
     LOWERING_INTERNAL_ERROR_CODE, BINDING_UNDEF_LOCAL_CODE, BINDING_UNDEF_EXPORT_CODE,
     BINDING_UNDEF_IMPORT_CODE, BINDING_UNUSED_ARGUMENT_CODE, BINDING_UNUSED_LOCAL_CODE,
-    BINDING_UNUSED_ASSIGNMENT_CODE, BINDING_STATIC_PARAM_UNCONSTRAINED_CODE,
-    BINDING_CAPTURED_BOX_CODE, BINDING_AMBIGUOUS_SOFT_SCOPE_CODE, IMPORT_UNUSED_CODE,
-    IMPORT_UNSORTED_NAMES_CODE, CONTROL_UNREACHABLE_CODE, CONTROL_INACTIVE_CODE,
-    CONTROL_UNUSED_LABEL_CODE, DOCSTRING_ORPHANED_CODE, DEPRECATION_BINDING_CODE))
+    BINDING_UNUSED_ASSIGNMENT_CODE, BINDING_UNUSED_GLOBAL_CODE,
+    BINDING_STATIC_PARAM_UNCONSTRAINED_CODE, BINDING_CAPTURED_BOX_CODE,
+    BINDING_AMBIGUOUS_SOFT_SCOPE_CODE, IMPORT_UNUSED_CODE, IMPORT_UNSORTED_NAMES_CODE,
+    CONTROL_UNREACHABLE_CODE, CONTROL_INACTIVE_CODE, CONTROL_UNUSED_LABEL_CODE,
+    DOCSTRING_ORPHANED_CODE, DEPRECATION_BINDING_CODE))
 const SAVE_JUDGED_CODES = Set{String}((
     CODE_LOADING_ERROR_CODE, CODE_LOADING_MISSING_CONCRETIZATION_CODE,
     CODE_LOADING_CONCRETIZATION_TIMEOUT_CODE, CODE_LOADING_UNSUPPORTED_FEATURE_CODE,
@@ -37,6 +38,10 @@ const SAVE_JUDGED_CODES = Set{String}((
     CALL_KEYWORD_TYPE_MISMATCH_CODE, TYPE_ASSERTION_FAILURE_CODE, FIELD_READ_MISSING_CODE,
     FIELD_WRITE_MISSING_CODE, FIELD_WRITE_READONLY_CODE, INDEX_READ_BOUNDS_CODE,
     TEST_ALWAYS_FAILING_CODE))
+# for the units that live analysis does not report `binding/unused/global` for (see
+# `reports_unused_globals`)
+const LIVE_JUDGED_CODES_WITHOUT_UNUSED_GLOBAL =
+    setdiff(LIVE_JUDGED_CODES, (BINDING_UNUSED_GLOBAL_CODE,))
 
 """
     DiagnosticDirective
@@ -308,20 +313,27 @@ function is_suppressed_by_directives(
 end
 
 """
-    apply_diagnostic_directives(diagnostics::Vector{Diagnostic}, fi::Union{FileInfo,SavedFileInfo}; judged_source=nothing) -> Vector{Diagnostic}
+    apply_diagnostic_directives(
+            diagnostics::Vector{Diagnostic}, fi::Union{FileInfo,SavedFileInfo};
+            judged_source::Union{Nothing,String} = nothing,
+            judged_codes::Set{String}
+        ) -> Vector{Diagnostic}
 
 Remove the diagnostics that the directives of `fi` suppress. `diagnostics` must be the
 diagnostics of the text of `fi`. When `judged_source` (`DIAGNOSTIC_SOURCE_LIVE` or
 `DIAGNOSTIC_SOURCE_SAVE`) is given, `diagnostics` must be all the diagnostics of that
-source, and for each code of the directives that the source judges and that has no
-diagnostic on the lines of the directive, a `directive/unfulfilled` diagnostic is added for
-an `expect-*` directive and a `directive/unused` one for a `disable-*` directive.
+source, and for each code of the directives that is in `judged_codes`, by default the codes
+that the source judges, and that has no diagnostic on the lines of the directive, a
+`directive/unfulfilled` diagnostic is added for an `expect-*` directive and a
+`directive/unused` one for a `disable-*` directive.
 `diagnostics` itself is never modified, and is returned as is when nothing is suppressed or
 added.
 """
 function apply_diagnostic_directives(
         diagnostics::Vector{Diagnostic}, fi::Union{FileInfo,SavedFileInfo};
-        judged_source::Union{Nothing,String} = nothing
+        judged_source::Union{Nothing,String} = nothing,
+        judged_codes::Set{String} = judged_source == DIAGNOSTIC_SOURCE_LIVE ?
+            LIVE_JUDGED_CODES : SAVE_JUDGED_CODES
     )
     judged_source === nothing && isempty(diagnostics) && return diagnostics
     directives = @something parse_diagnostic_directives(fi) return diagnostics
@@ -330,7 +342,6 @@ function apply_diagnostic_directives(
         applied = filter(d -> !is_suppressed_by_directives(d, directives), diagnostics)
     end
     judged_source === nothing && return applied
-    judged_codes = judged_source == DIAGNOSTIC_SOURCE_LIVE ? LIVE_JUDGED_CODES : SAVE_JUDGED_CODES
     static_lines = nothing
     for directive in directives
         for (code, code_range) in zip(directive.codes, directive.code_ranges)

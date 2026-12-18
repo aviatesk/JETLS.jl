@@ -53,6 +53,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 >
 > Note: Path glob patterns use `/` as the separator on all platforms, including Windows; backslashes are not supported as separators.
 
+### Added
+
+- Added the [`binding/unused/global`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/binding/unused/global) diagnostic, which reports the global bindings that a package defines but never uses, such as functions, types, constants, macros, and global variables.
+  It is reported for the source files of a package, and the names listed in `export` and `public` statements count as used.
+  Usages outside the source files of the package, e.g. in its tests, are not detected yet; see the documentation for the limitations.
+
 ### Changed
 
 - Full analysis and type-aware features such as hover and inlay hints are now faster on code that checks a field of a struct in a branch and then passes the struct, along with other arguments, to other functions.
