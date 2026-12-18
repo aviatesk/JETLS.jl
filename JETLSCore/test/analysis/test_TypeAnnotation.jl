@@ -2566,15 +2566,19 @@ end
     end
 end
 
-module native_reuse_module
-struct NativeReuseArg
-    x::Int
-end
-native_reuse_callee(a::NativeReuseArg) = a.x
-# `precompile` puts these specializations into the native inference cache
-precompile(isequal, (NativeReuseArg, NativeReuseArg))
-precompile(native_reuse_callee, (NativeReuseArg,))
-end
+# The analyzed package, a module of its own root as the modules of packages are, unlike
+# the modules of script analysis, which are submodules of `Main`
+const native_reuse_module = ccall(:jl_new_module, Ref{Module}, (Any, Ptr{Cvoid}), :native_reuse_module, C_NULL)
+Core.eval(native_reuse_module, :(using Base))
+Core.eval(native_reuse_module, quote
+    struct NativeReuseArg
+        x::Int
+    end
+    native_reuse_callee(a::NativeReuseArg) = a.x
+    # `precompile` puts these specializations into the native inference cache
+    precompile(isequal, (NativeReuseArg, NativeReuseArg))
+    precompile(native_reuse_callee, (NativeReuseArg,))
+end)
 
 function codeinst_owners(mi::Core.MethodInstance)
     owners = Any[]
@@ -2623,6 +2627,8 @@ Core.eval(native_reuse_lib, quote
     @noinline choose(x, flag::Bool) = flag ? x : missing
     inner(x) = choose(x, true)
     wrap(x) = inner(x)
+    struct FunctionParam{f} end
+    apply(::FunctionParam{f}, x) where {f} = f(x)
 end)
 # native inference does not const-prop' `choose(x, true)`, while `ASTTypeAnnotator` does
 precompile(native_reuse_lib.inner, (Int,))
@@ -2634,6 +2640,13 @@ Core.eval(native_reuse_module, :(const NativeReuseLib = $native_reuse_lib))
     code = "wrap_int(x::Int) = NativeReuseLib.wrap(x)"
     _, ctx = type_annotate(code, native_reuse_module; reuse_native_inference = true)
     @test get_type_for_range(ctx, range_of(code, "NativeReuseLib.wrap(x)")) == Union{Missing,Int}
+    # so does script analysis, whose code is rooted in `Main`
+    let context_module = Module(:NativeReuseScript)
+        Core.eval(context_module, :(const NativeReuseLib = $native_reuse_lib))
+        _, ctx = type_annotate(code, context_module; reuse_native_inference = true)
+        @test get_type_for_range(ctx, range_of(code, "NativeReuseLib.wrap(x)")) ==
+            Union{Missing,Int}
+    end
     # the analysis of `NativeReuseLib` itself infers `inner(::Int)` instead of using that
     # cache
     code = "wrap_int(x::Int) = wrap(x)"
@@ -2661,6 +2674,52 @@ end
     # the analyses share the result of `first(::T)` that they inferred
     @test count(o -> o isa JETLSCore.TypeAnnotation.ASTTypeAnnotatorToken,
         codeinst_owners(first_mi)) == 1
+end
+
+@testset HierarchicalTestSet "reuse_native_inference with `JET.AbstractBindingState` placeholders" begin
+    let context_module = Module(:NativeReuseScript)
+        Core.eval(context_module, quote
+            # script analysis leaves the value of `NAMES` as a placeholder
+            const NAMES = $(JETLSCore.JET.AbstractBindingState(true, false, Vector{String}))
+            label(i::Int) = NAMES[i]
+            # native inference reads the placeholder as the value of `NAMES`, and caches
+            # `Core.Const(nothing)` for this
+            precompile(iterate, (Base.Generator{Vector{Int},typeof(label)},))
+        end)
+        code = "first_label(ids::Vector{Int}) = first(Iterators.map(label, ids))"
+        _, ctx = type_annotate(code, context_module; reuse_native_inference = true)
+        @test get_type_for_range(ctx, range_of(code, "first(Iterators.map(label, ids))")) ===
+            String
+    end
+    let script_module = Module(:NativeReuseScript)
+        # test files define their code in a module of the virtual module of script analysis
+        Core.eval(script_module, :(module Child
+            const COEFS = $(JETLSCore.JET.AbstractBindingState(true, false, Vector{Float64}))
+            score(i::Int) = COEFS[i]
+            # `typeof(score)` is too deep in the type of this fused broadcast to be checked
+            predict(ids::Vector{Int}) = 1 ./ (1 .+ exp.(-0.2 .* (score.(ids) .- 3.0)))
+            precompile(predict, (Vector{Int},))
+        end))
+        context_module = Core.eval(script_module, :Child)::Module
+        code = "predict2(ids::Vector{Int}) = 1 ./ (1 .+ exp.(-0.2 .* (score.(ids) .- 3.0)))"
+        _, ctx = type_annotate(code, context_module; reuse_native_inference = true)
+        @test get_type_for_range(ctx,
+            range_of(code, "1 ./ (1 .+ exp.(-0.2 .* (score.(ids) .- 3.0)))")) === Vector{Float64}
+    end
+    let context_module = Module(:NativeReuseScript)
+        Core.eval(context_module, quote
+            const NativeReuseLib = $native_reuse_lib
+            const NAMES = $(JETLSCore.JET.AbstractBindingState(true, false, Vector{String}))
+            label(i::Int) = NAMES[i]
+            # `uppercase ∘ label` is a value parameter of the argument type
+            precompile(NativeReuseLib.apply,
+                (NativeReuseLib.FunctionParam{uppercase ∘ label}, Int))
+        end)
+        target = "NativeReuseLib.apply(NativeReuseLib.FunctionParam{uppercase ∘ label}(), i)"
+        code = "first_label(i::Int) = $target"
+        _, ctx = type_annotate(code, context_module; reuse_native_inference = true)
+        @test get_type_for_range(ctx, range_of(code, target)) === String
+    end
 end
 
 end # module test_type_annotation

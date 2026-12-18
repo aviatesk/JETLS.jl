@@ -541,7 +541,7 @@ function _cached_return_mentions_missing(@nospecialize(rt), depth::Int, budget::
     (depth > MAX_TYPE_PARAMETER_DEPTH || budget ≤ 0) && return false, budget
     # `Vararg` may be the last field of a tuple `PartialStruct`
     typ = rt isa TypeVar ? rt : rt isa Core.TypeofVararg ? rt : CC.widenconst(rt)
-    found, budget = _mentions_missing(typ, depth, budget)
+    found, budget = _mentions_type(Base.Fix2(===, Missing), typ, depth, budget, false)
     found && return true, budget
     if rt isa Core.PartialStruct
         for ft in rt.fields
@@ -984,38 +984,52 @@ const MAX_VISITED_TYPES = 1024
 """
     mentions_missing(t) -> Bool
 
-Returns whether `Missing` appears in `t`, including union components, type parameters and
-the upper bounds of type variables, e.g. `AbstractVector{<:Union{Missing,Int}}`.
+Returns whether `Missing` appears in `t`, including union components, type parameters, the
+types of value parameters and the upper bounds of type variables, e.g.
+`AbstractVector{<:Union{Missing,Int}}`.
 Types beyond the bounds of the traversal are assumed not to involve `Missing`.
 """
-mentions_missing(@nospecialize t) = first(_mentions_missing(t, 0, MAX_VISITED_TYPES))
+mentions_missing(@nospecialize t) = mentions_type(Base.Fix2(===, Missing), t)
+
+"""
+    mentions_type(pred, t; beyond::Bool = false) -> Bool
+
+Returns whether `pred` holds for `t` or for a type that appears in it, as
+[`mentions_missing`](@ref) traverses it. Returns `beyond` when the traversal reaches its
+bounds before finding such a type.
+"""
+mentions_type(pred, @nospecialize(t); beyond::Bool = false) =
+    first(_mentions_type(pred, t, 0, MAX_VISITED_TYPES, beyond))
 
 # Returns the result along with the remaining number of types to visit.
-function _mentions_missing(@nospecialize(t), depth::Int, budget::Int)
-    (depth > MAX_TYPE_PARAMETER_DEPTH || budget ≤ 0) && return false, budget
+function _mentions_type(pred, @nospecialize(t), depth::Int, budget::Int, beyond::Bool)
+    (depth > MAX_TYPE_PARAMETER_DEPTH || budget ≤ 0) && return beyond, budget
     budget -= 1
-    t === Missing && return true, budget
+    pred(t) && return true, budget
     if t isa Union
-        found, budget = _mentions_missing(t.a, depth, budget)
+        found, budget = _mentions_type(pred, t.a, depth, budget, beyond)
         found && return true, budget
-        return _mentions_missing(t.b, depth, budget)
+        return _mentions_type(pred, t.b, depth, budget, beyond)
     elseif t isa UnionAll
-        return _mentions_missing(Base.unwrap_unionall(t), depth, budget)
+        return _mentions_type(pred, Base.unwrap_unionall(t), depth, budget, beyond)
     elseif t isa TypeVar
-        return _mentions_missing(t.ub, depth, budget)
+        return _mentions_type(pred, t.ub, depth, budget, beyond)
     elseif t isa Core.TypeofVararg
         isdefined(t, :T) || return false, budget
-        return _mentions_missing(t.T, depth + 1, budget)
+        return _mentions_type(pred, t.T, depth + 1, budget, beyond)
     elseif t isa DataType
         params = t.parameters
         for i = 1:length(params)
             # skip repeated parameters, e.g. of `NTuple{128,T}`, without using up the budget
             i > 1 && params[i] === params[i-1] && continue
-            found, budget = _mentions_missing(params[i], depth + 1, budget)
+            found, budget = _mentions_type(pred, params[i], depth + 1, budget, beyond)
             found && return true, budget
         end
     elseif CC.isType(t)
-        return _mentions_missing(type_parameter(t), depth + 1, budget)
+        return _mentions_type(pred, type_parameter(t), depth + 1, budget, beyond)
+    elseif !(t isa Type)
+        # a value parameter, e.g. the function `f` of `Val{f}`
+        return _mentions_type(pred, typeof(t), depth + 1, budget, beyond)
     end
     return false, budget
 end
