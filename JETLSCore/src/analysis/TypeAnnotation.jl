@@ -141,9 +141,10 @@ types to `Any`.
 
 - **Parametric methods.** Signature types statically evaluated from the argtypes
   svec are normalized to contain no free `TypeVar`s: a bare `T` collapses to its
-  upper bound, while nested uses such as `Vector{T}` are existentially closed.
-  Furthermore, the thunk's `MethodInstance` is a thunk MI (`def isa Module`);
-  CC's `sptypes_from_meth_instance` forces `EMPTY_SPTYPES` for toplevel MIs, so an
+  upper bound, while nested uses such as `Vector{T}` are existentially closed. The
+  same goes for the `ccall` and `@cfunction` types in the body. Furthermore, the
+  thunk's `MethodInstance` is a thunk MI (`def isa Module`); CC's
+  `sptypes_from_meth_instance` forces `EMPTY_SPTYPES` for toplevel MIs, so an
   `Expr(:static_parameter, i)` reference inside the body cannot retrieve `T` and
   infers as `Any`.
 """
@@ -1184,8 +1185,8 @@ function infer_lowered_tree(
     src = lwr.args[1]::CodeInfo
 
     annotations = TreeAnnotations()
-    interp = infer_thunk!(inferrable_tree, src, context_module, nothing, world, filter,
-        annotations, observations, refinements, inf_cache)
+    interp = infer_thunk!(inferrable_tree, src, context_module, nothing, TypeVar[], world,
+        filter, annotations, observations, refinements, inf_cache)
     infer_method_defs!(inferrable_tree, src, context_module, world, filter, annotations,
         method_body_ranges, observations, refinements, inf_cache)
     return interp
@@ -1193,15 +1194,16 @@ end
 
 # `argtypes === nothing` keeps the `InferenceResult`'s default argtypes (intended
 # for nargs=0 thunks); a `Vector{Any}` overrides them with one entry per slot.
+# `sparams` are the static parameters of the method whose body `src` is, if any.
 function infer_thunk!(
         tree::SyntaxTree, src::CodeInfo, context_module::Module,
-        argtypes::Union{Nothing,Vector{Any}}, world::UInt, filter::SyntheticFilter,
-        annotations::TreeAnnotations,
+        argtypes::Union{Nothing,Vector{Any}}, sparams::Vector{TypeVar}, world::UInt,
+        filter::SyntheticFilter, annotations::TreeAnnotations,
         observations::OCArgtypeTable, refinements::Union{Nothing,OCArgtypeTable},
         inf_cache::LocalInferenceCache
     )
     strip_latestworld!(src)
-    mi = construct_toplevel_mi(src, context_module, world)
+    mi = construct_toplevel_mi(src, context_module, sparams, world)
     interp = ASTTypeAnnotator(world, tree, mi, filter;
         annotations, oc_argtype_observations=observations,
         oc_argtype_refinements=refinements, inf_cache)
@@ -1241,23 +1243,63 @@ function strip_latestworld!(src::CodeInfo)
     return src
 end
 
-function construct_toplevel_mi(src::CodeInfo, context_module::Module, world::UInt)
+function construct_toplevel_mi(
+        src::CodeInfo, context_module::Module, sparams::Vector{TypeVar}, world::UInt
+    )
     # Resolution evaluates e.g. `ccall` types in the task's world, which may predate
     # `context_module` (request tasks don't run in the latest world).
-    Base.invoke_in_world(world, resolve_toplevel_symbols!, src, context_module)
+    Base.invoke_in_world(world, resolve_toplevel_symbols!, src, context_module, sparams)
     return @ccall jl_method_instance_for_thunk(src::Any, context_module::Any)::Ref{MethodInstance}
 end
 
 # Perform some post-hoc mutation on lowered code, as expected by some abstract interpretation
-# routines, especially for `:foreigncall` and `:cglobal`.
-function resolve_toplevel_symbols!(src::CodeInfo, context_module::Module)
+# routines, especially for `:foreigncall` and `:cglobal`. Like `jl_method_set_source`, pass
+# the method's static parameters, which `ccall` and `@cfunction` types may refer to.
+function resolve_toplevel_symbols!(
+        src::CodeInfo, context_module::Module, sparams::Vector{TypeVar}
+    )
     @ccall jl_resolve_definition_effects_in_ir(
         #=jl_array_t *stmts=# src.code::Any,
         #=jl_module_t *m=# context_module::Any,
-        #=jl_svec_t *sparam_vals=# Core.svec()::Any,
+        #=jl_svec_t *sparam_vals=# Core.svec(sparams...)::Any,
         #=jl_value_t *binding_edge=# C_NULL::Ptr{Cvoid},
         #=int binding_effects=# 0::Int)::Cvoid
+    isempty(sparams) || close_foreign_sparams!(src, sparams)
     return src
+end
+
+# `CC.sp_type_rewrap` closes the static parameters in these types only for the instance
+# of a `Method`, so close them here as it does for an unspecialized method.
+function close_foreign_sparams!(src::CodeInfo, sparams::Vector{TypeVar})
+    for stmt in src.code
+        if Meta.isexpr(stmt, :(=), 2)
+            stmt = stmt.args[2]
+        end
+        if Meta.isexpr(stmt, :foreigncall) && length(stmt.args) >= 3
+            rtidx = 2 # (target, rt, at, nreq, cc, args...)
+        elseif Meta.isexpr(stmt, :cfunction) && length(stmt.args) == 5
+            rtidx = 3 # (type, func, rt, at, cc)
+        else
+            continue
+        end
+        stmt.args[rtidx] = close_foreign_type(stmt.args[rtidx], sparams)
+        at = stmt.args[rtidx+1]
+        if at isa Core.SimpleVector
+            stmt.args[rtidx+1] = Core.svec(Any[close_foreign_type(t, sparams) for t in at]...)
+        end
+    end
+    return src
+end
+
+# `sp_type_rewrap` reads `Ref{T}` as `T`, so close `T` inside the `Ref`: the closed
+# `Ref{T}` would read as `Ref`. It also reads a `Ref{Any}` return type as invalid.
+function close_foreign_type(@nospecialize(typ), sparams::Vector{TypeVar})
+    Base.has_free_typevars(typ) || return typ
+    if typ isa DataType && typ.name === Ref.body.name
+        closed = close_method_sig_typevars(typ.parameters[1], sparams)
+        return closed === Any ? Any : Ref{closed}
+    end
+    return close_method_sig_typevars(typ, sparams)
 end
 
 function is_core_define_method_call(st::SyntaxTree)
@@ -1326,11 +1368,11 @@ function infer_method_defs!(
 
         sig_ref = sig_ref_some.value
         nargs = Int(body_codeinfo.nargs)
-        argtypes = something(
-            resolve_method_argtypes(sig_ref, src, nargs, context_module, world),
-            Any[Any for _ in 1:nargs])
-        infer_thunk!(body_tree, body_codeinfo, context_module, argtypes, world, filter,
-            annotations, observations, refinements, inf_cache)
+        (; argtypes, sparams) = @something(
+            resolve_method_signature(sig_ref, src, nargs, context_module, world),
+            (; argtypes=Any[Any for _ in 1:nargs], sparams=TypeVar[]))
+        infer_thunk!(body_tree, body_codeinfo, context_module, argtypes, sparams, world,
+            filter, annotations, observations, refinements, inf_cache)
     end
     return
 end
@@ -1345,10 +1387,10 @@ end
 MethodSigEvalCache() = MethodSigEvalCache(Dict{Int,Any}(), Dict{Tuple{Int,Int},Any}())
 
 # `sig_ref` points to an outer `Core.svec(argtypes_svec, sparams_svec,
-# source_loc)`; the first element is the argtypes svec we evaluate. Slots whose
+# source_loc)`; we evaluate the first two elements. Slots whose
 # source expression can't be resolved (e.g.
 # references to synthetic kwbody self bindings) fall back to `Any`.
-function resolve_method_argtypes(
+function resolve_method_signature(
         @nospecialize(sig_ref), src::CodeInfo, nargs::Int,
         context_module::Module, world::UInt
     )
@@ -1367,9 +1409,12 @@ function resolve_method_argtypes(
             Any
         end
     end
-    return argtypes
+    return (; argtypes, sparams)
 end
 
+# `Expr(:static_parameter, i)` refers to the static parameters by position, so put an
+# unconstrained `TypeVar` in place of one that can't be evaluated, e.g. for an undefined
+# bound.
 function resolve_method_sparams(
         outer_args, src::CodeInfo, context_module::Module, world::UInt,
         cache::MethodSigEvalCache
@@ -1380,7 +1425,7 @@ function resolve_method_sparams(
     sparam_args = @something svec_call_args(sparams_expr) return sparams
     for arg in sparam_args
         val = eval_method_sig_value(arg, src, context_module, world, cache)
-        val isa TypeVar && push!(sparams, val)
+        push!(sparams, val isa TypeVar ? val : TypeVar(:_))
     end
     return sparams
 end

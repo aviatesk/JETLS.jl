@@ -166,6 +166,17 @@ end
             @test count_opaque_closures(tree) == 0
         end
     end
+
+    @testset "`ccall` types that refer to enclosing static parameters" begin
+        let tree = rewrite_only("""
+                function typeof_ptr(x::Ptr{T}) where T
+                    f = () -> ccall(:jl_typeof, Ptr{T}, (Ptr{T},), x)
+                    f()
+                end
+                """)
+            @test count_opaque_closures(tree) == 0
+        end
+    end
 end
 
 @testset "return type annotation" begin
