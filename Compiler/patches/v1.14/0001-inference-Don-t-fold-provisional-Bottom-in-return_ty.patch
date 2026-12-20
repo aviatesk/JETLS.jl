@@ -77,7 +77,7 @@ index 9748773b619d64d2cdcf6e8d24e5ab3fbc7df7e8..19023857a4a8ce1b0d917a78455e6965
              return CallMeta(Const(rt), Union{}, RT_CALL_EFFECTS, info)
          elseif isa(sv, InferenceState) && !isempty(sv.pclimitations)
 diff --git a/Compiler/test/inference.jl b/Compiler/test/inference.jl
-index 3688b4ac9edae49af2b825ddf1022bc16117c865..5b60509e5850886b96ace6d83ca0414267dc542a 100644
+index abd4fca610019b03e1b8db1b8a8ef5673974cf29..88f005c7ceb582e6b7e588795f3586c06ec0686d 100644
 --- a/Compiler/test/inference.jl
 +++ b/Compiler/test/inference.jl
 @@ -8993,6 +8993,24 @@ irinterp_scan_d2(t) = irinterp_scan_derivative(irinterp_scan_d1, t)
