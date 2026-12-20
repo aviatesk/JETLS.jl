@@ -3260,6 +3260,10 @@ function abstract_call_unknown(interp::AbstractInterpreter, @nospecialize(ft),
             return Future(CallMeta(rewrap_unionall(uft.parameters[2], wft), Any, Effects(), NoCallInfo()))
         end
         return Future(CallMeta(Any, Any, Effects(), NoCallInfo()))
+    elseif wft !== Union{} && wft <: Core.LazyLibraryCallback && !isconcretetype(wft)
+        # An abstract call of `LazyLibrary` on-load callbacks must be opaque to
+        # inference so that callback code is collected separately in `collectinvokes!`
+        return Future(CallMeta(Any, Any, Effects(), NoCallInfo()))
     end
     # non-constant function, but the number of arguments is known and the `f` is not a builtin or intrinsic
     atype = argtypes_to_type(arginfo.argtypes)
@@ -4003,9 +4007,13 @@ function abstract_eval_foreigncall(interp::AbstractInterpreter, e::Expr, sstate:
         abstract_eval_value(interp, x, sstate, sv)
     end
     cconv = e.args[5]
-    if isa(cconv, QuoteNode) && (v = cconv.value; isa(v, Tuple{Symbol, UInt16, Bool}))
-        override = decode_effects_override(v[2])
-        effects = override_effects(effects, override)
+    if isa(cconv, QuoteNode)
+        cc = cconv.value
+        cc isa SimpleVector && (cc = cc[3])
+        if isa(cc, Tuple{Symbol, UInt16, Bool})
+            override = decode_effects_override(cc[2])
+            effects = override_effects(effects, override)
+        end
     end
     return RTEffects(t, Any, effects)
 end
@@ -4051,6 +4059,20 @@ function merge_override_effects!(interp::AbstractInterpreter, effects::Effects, 
     effects = override_effects(effects, override)
     set_curr_ssaflag!(sv, flags_for_effects(effects), IR_FLAGS_EFFECTS)
     merge_effects!(interp, sv, effects)
+    return effects
+end
+
+# Resolve a callee's `:noub_if_noinbounds` against the `@inbounds` state of the call at `pc`.
+@inline function adjust_noub_for_inbounds(effects::Effects, sv::InferenceState, pc::Int)
+    if effects.noub === NOUB_IF_NOINBOUNDS
+        if has_flag(sv.ssaflags[pc], IR_FLAG_INBOUNDS)
+            return Effects(effects; noub=ALWAYS_FALSE)
+        elseif !propagate_inbounds(sv)
+            # The callee read our inbounds flag, but unless we propagate inbounds,
+            # we ourselves don't read our parent's inbounds.
+            return Effects(effects; noub=ALWAYS_TRUE)
+        end
+    end
     return effects
 end
 
@@ -4439,15 +4461,7 @@ end
                 end
                 result = result[]
                 (; rt, exct, effects, refinements) = result
-                if effects.noub === NOUB_IF_NOINBOUNDS
-                    if has_curr_ssaflag(frame, IR_FLAG_INBOUNDS)
-                        effects = Effects(effects; noub=ALWAYS_FALSE)
-                    elseif !propagate_inbounds(frame)
-                        # The callee read our inbounds flag, but unless we propagate inbounds,
-                        # we ourselves don't read our parent's inbounds.
-                        effects = Effects(effects; noub=ALWAYS_TRUE)
-                    end
-                end
+                effects = adjust_noub_for_inbounds(effects, frame, frame.currpc)
                 @assert !isa(rt, TypeVar) "unhandled TypeVar"
                 rt = maybe_singleton_const(rt)
                 if !isempty(frame.pclimitations)
