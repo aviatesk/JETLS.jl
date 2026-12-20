@@ -2278,17 +2278,23 @@ function _libdl_dlopen()
     return dlopen_fn
 end
 
+# The type of element `i` of a foreigncall / foreignglobal spec when the symbol is looked up
+# (see `jl_lookup_foreignsymbol`)
+function foreignsymbol_argextype(spec::Expr, i::Int, ci::CodeInfo)
+    x = spec.args[i]
+    x isa Core.BindingPartition && return partition_rt(x)
+    x isa GlobalRef && return globalref_rt(x, ci)
+    x isa QuoteNode && return Const(x.value)
+    (x isa Expr || x isa SSAValue || x isa Argument || x isa SlotNumber) && return Any
+    return Const(x)
+end
+
 # Returns the type of library that a foreigncall / foreignglobal spec (aka foreignsymbol)
 # makes the runtime `dlopen(lib)` on first use, or `nothing` if no such call is made
-function foreign_library_type(@nospecialize(spec), ci::CodeInfo, sptypes::Vector{VarState})
-    if isexpr(spec, :tuple) && length(spec.args) >= 2
-        lib = spec.args[2]
-    elseif spec isa Tuple && length(spec) >= 2
-        lib = spec[2]
-    else # either using a function pointer or an invalid foreigncall - no dlopen applies
-        return nothing
-    end
-    library_type = argextype_widened(lib, ci, sptypes)
+function foreign_library_type(@nospecialize(spec), ci::CodeInfo)
+    isexpr(spec, :tuple) || return nothing # a function pointer
+    length(spec.args) == 1 && return nothing # no library
+    library_type = widenconst(foreignsymbol_argextype(spec, 2, ci))
     library_type <: Union{Symbol,String} && return nothing # resolved natively by the runtime
     return library_type
 end
@@ -2427,7 +2433,7 @@ function collectinvokes!(workqueue::CompilationQueue, ci::CodeInfo, sptypes::Vec
         if trim && (isexpr(stmt, :foreigncall) || isexpr(stmt, :foreignglobal))
             # Enqueue (in this world) for `--trim`, but not otherwise since
             # this callback is relatively unlikely to run in any given world
-            library_type = foreign_library_type(stmt.args[1], ci, sptypes)
+            library_type = foreign_library_type(stmt.args[1], ci)
             dlopen_fn = library_type === nothing ? nothing : _libdl_dlopen()
             if dlopen_fn !== nothing
                 atype = Tuple{typeof(dlopen_fn), library_type}
@@ -2730,7 +2736,8 @@ function compile!(codeinfos::Vector{Any}, workqueue::CompilationQueue;
 end
 
 # This is a bridge for the C code calling `jl_typeinf_func()` on set of Method matches
-function typeinf_ext_toplevel(methods::Vector{Any}, worlds::Vector{UInt}, trim::Bool, external_linkage::Bool)
+function typeinf_ext_toplevel(methods::Vector{Any}, worlds::Vector{UInt}, trim::Bool, external_linkage::Bool;
+                              callbacks::Vector{Any} = Any[])
     # During `--trim`, infer against an isolated cache namespace. The owner is re-stamped
     # back to `nothing` at serialization time (see `src/staticdata.c`).
     cache_owner = trim ? :trim : nothing
@@ -2759,11 +2766,24 @@ function typeinf_ext_toplevel(methods::Vector{Any}, worlds::Vector{UInt}, trim::
                  trim, emitted)
     end
 
+    callback_cis = IdSet{CodeInstance}()
     if invokelatest_queue !== nothing
         # This queue is intentionally aliased, to handle e.g. a `finalizer` calling `Core.finalizer`
         # (it will enqueue into itself and immediately drain)
         compile!(codeinfos, invokelatest_queue; invokelatest_queue, external_linkage,
                  trim, emitted)
+
+        # `callbacks` are just another invokelatest target, but they are compiled separately to
+        # identify the CIs that are reachable exclusively from `callbacks`
+        first_cb = length(codeinfos) + 1
+        append!(invokelatest_queue, callbacks)
+        compile!(codeinfos, invokelatest_queue; invokelatest_queue, external_linkage,
+                 trim, emitted)
+
+        for item in codeinfos[first_cb:end]
+            item isa CodeInstance || continue
+            push!(callback_cis, item)
+        end
     end
 
     # `methods` is processed once per world, and may list the same entrypoint more than
@@ -2839,7 +2859,7 @@ function typeinf_ext_toplevel(methods::Vector{Any}, worlds::Vector{UInt}, trim::
             ccall(:jl_get_ci_equiv, Any, (Any, UInt), ci, 0x0)::CodeInstance !== ci
     end
 
-    return Core.svec(codeinfos, cis)
+    return Core.svec(codeinfos, cis, callback_cis)
 end
 
 function _return_type_opaque_closure(@nospecialize(oc::Core.OpaqueClosure), t::DataType)

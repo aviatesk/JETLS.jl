@@ -24,7 +24,7 @@ runtime = { lower = "1.14-", upper = "1.15-" }
 destination = "snapshots/v1.14"
 
 [snapshots."1.15"]
-base = "db69f1a5c7b4e5c9a4a2bab0b00b8ba59acb3b9e"
+base = "c769e659c441ccb3f26352557cf13cfb81409b5e"
 base-branch = "master"
 patches = "patches/v1.15"
 runtime = { lower = "1.15-", upper = "1.16-" }
