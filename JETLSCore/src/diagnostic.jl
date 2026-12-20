@@ -3706,8 +3706,8 @@ function update_unresolved_names!(
         collect_unresolved_names!(unresolved, node)
         return traversal_no_recurse
     end
-    foreach_quoted_code(context_module, world, st0) do content
-        policy = inert_resolution_policy(context_module, world, st0, JS.byte_range(content))
+    foreach_quoted_code(context_module, world, st0) do content, ancestors
+        policy = inert_resolution_policy(context_module, world, ancestors, JS.byte_range(content))
         policy === :unresolved && collect_unresolved_names!(unresolved, content)
         return nothing
     end

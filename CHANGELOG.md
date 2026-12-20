@@ -53,6 +53,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 >
 > Note: Path glob patterns use `/` as the separator on all platforms, including Windows; backslashes are not supported as separators.
 
+### Changed
+
+- Lowering-based diagnostics, semantic highlighting, references and rename are now faster on code with many quoted symbols such as `:name` or many macro calls in one top-level statement.
+  This also removes the slowdown that the [`binding/unused/global`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/binding/unused/global) diagnostic added in 2026-12-18 on such code:
+  for example, the lowering-based diagnostics of [JuliaInterpreter.jl](https://github.com/JuliaDebug/JuliaInterpreter.jl) now take about 25% less time than in [2026-12-18](#2026-12-18), and about 12% less than before it.
+
 ## 2026-12-18
 
 - Commit: [`3c2566a`](https://github.com/aviatesk/JETLS.jl/commit/3c2566a)

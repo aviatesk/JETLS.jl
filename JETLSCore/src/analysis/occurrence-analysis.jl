@@ -694,30 +694,56 @@ function collect_macrocall_occurrences!(
         context_module::Module, world::UInt, st0::SyntaxTree;
         soft_scope::Bool = false,
     )
-    traverse(st0) do st
-        JS.head(st) === :macrocall || return nothing
-        JS.numchildren(st) ≥ 1 || return nothing
-        macrocall_name = st[1]
-        is_synthesized_macro_name(macrocall_name) && return nothing
-        should_resolve_macrocall(
-            context_module, world, st0, JS.byte_range(st)) || return traversal_no_recurse
-        (; ctx3, st3) = try
-            jl_lower_for_scope_resolution(
-                context_module, world, macrocall_name; soft_scope)
-        catch err
-            is_user_lowering_error(err) || report_lowering_bug(err)
-            return traversal_no_recurse
-        end
-        for binfo in ctx3.bindings.info
-            if binfo.kind === :global
-                target_set = get!(Set{BindingOccurrence}, occurrences, binfo)
-                push!(target_set, BindingOccurrence(JL.binding_ex(ctx3, binfo), :use))
-            end
-        end
-        collect_qualified_global_occurrences!(occurrences, ctx3, st3, world)
-        return nothing # Don't TraversalNoRecurse since macro calls can be nested
-    end
+    _collect_macrocall_occurrences!(
+        occurrences, context_module, world, st0, SyntaxList(); soft_scope)
     return occurrences
+end
+
+function _collect_macrocall_occurrences!(
+        occurrences::Dict{JL.BindingInfo,Set{BindingOccurrence}},
+        context_module::Module, world::UInt, st::SyntaxTree, path::SyntaxList;
+        soft_scope::Bool,
+    )
+    JS.is_leaf(st) && return nothing
+    push!(path, st)
+    if (JS.head(st) !== :macrocall ||
+        collect_macrocall_name_occurrences!(
+            occurrences, context_module, world, st, path; soft_scope))
+        # Look into the arguments of a resolved macrocall too since macro calls can be nested
+        for i = 1:JS.numchildren(st)
+            _collect_macrocall_occurrences!(
+                occurrences, context_module, world, st[i], path; soft_scope)
+        end
+    end
+    pop!(path)
+    return nothing
+end
+
+function collect_macrocall_name_occurrences!(
+        occurrences::Dict{JL.BindingInfo,Set{BindingOccurrence}},
+        context_module::Module, world::UInt, st::SyntaxTree, path::SyntaxList;
+        soft_scope::Bool,
+    )
+    JS.numchildren(st) ≥ 1 || return true
+    macrocall_name = st[1]
+    is_synthesized_macro_name(macrocall_name) && return true
+    should_resolve_macrocall(
+        context_module, world, reverse(path), JS.byte_range(st)) || return false
+    (; ctx3, st3) = try
+        jl_lower_for_scope_resolution(
+            context_module, world, macrocall_name; soft_scope)
+    catch err
+        is_user_lowering_error(err) || report_lowering_bug(err)
+        return false
+    end
+    for binfo in ctx3.bindings.info
+        if binfo.kind === :global
+            target_set = get!(Set{BindingOccurrence}, occurrences, binfo)
+            push!(target_set, BindingOccurrence(JL.binding_ex(ctx3, binfo), :use))
+        end
+    end
+    collect_qualified_global_occurrences!(occurrences, ctx3, st3, world)
+    return true
 end
 
 function collect_resolved_inert_globals!(
@@ -760,11 +786,11 @@ function collect_inert_global_occurrences!(
         collect_resolved_inert_globals!(occurrences, resolution, world)
     end
 
-    foreach_quoted_code(context_module, world, st0) do content
+    foreach_quoted_code(context_module, world, st0) do content, ancestors
         range = JS.byte_range(content)
         # Generated ranges were handled above with their dedicated argument scope.
-        is_generated_inert_range(context_module, world, st0, range) && return nothing
-        policy = inert_resolution_policy(context_module, world, st0, range)
+        is_generated_inert_range(context_module, world, ancestors, range) && return nothing
+        policy = inert_resolution_policy(context_module, world, ancestors, range)
         policy === :unresolved && return nothing
         hard_scope = policy === :macro
         resolution = resolve_inert_tree(context_module, world, content; hard_scope, soft_scope)

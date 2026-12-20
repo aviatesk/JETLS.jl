@@ -723,27 +723,33 @@ end
 """
     foreach_quoted_code(f, context_module::Module, world::UInt, st0::SyntaxTree)
 
-Call `f(content)` for the code quoted by each `quote` or `:inert` (an atomic quote such as
-`:x`) in `st0` and the input quoted by each `@eval`, where they are entered from unquoted
-code, i.e. not nested in another quote except through interpolation.
+Call `f(content, ancestors)` for the code quoted by each `quote` or `:inert` (an atomic quote
+such as `:x`) in `st0` and the input quoted by each `@eval`, where they are entered from
+unquoted code, i.e. not nested in another quote except through interpolation.
+`ancestors` lists the nodes from `content` up to `st0`, innermost first, which is what
+`byte_ancestors(st0, JS.byte_range(content))` gives for the policy functions like
+[`inert_resolution_policy`](@ref) without traversing `st0` again.
 
 Quoted code is taken from the source tree rather than the lowered tree, where
 JuliaLowering expands it into code constructing its `Expr` without source locations.
 """
 function foreach_quoted_code(f, context_module::Module, world::UInt, st0::SyntaxTree)
-    _foreach_quoted_code(f, context_module, world, st0, 0)
+    _foreach_quoted_code(f, context_module, world, st0, 0, SyntaxList())
     return nothing
 end
 
 function _foreach_quoted_code(
-        f, context_module::Module, world::UInt, st0::SyntaxTree, depth::Int
+        f, context_module::Module, world::UInt, st0::SyntaxTree, depth::Int, path::SyntaxList
     )
     JS.is_leaf(st0) && return nothing
+    push!(path, st0)
     k = JS.head(st0)
     nchildren = JS.numchildren(st0)
     if k === :. && nchildren == 2 && JS.head(st0[2]) === :inert
         # The field name of `lhs.rhs` is wrapped in `:inert` but isn't quoted code
-        return _foreach_quoted_code(f, context_module, world, st0[1], depth)
+        _foreach_quoted_code(f, context_module, world, st0[1], depth, path)
+        pop!(path)
+        return nothing
     end
     quoted = if k in (:quote, :inert)
         nchildren == 1 ? 1 : 0
@@ -757,12 +763,13 @@ function _foreach_quoted_code(
     for i = 1:nchildren
         child = st0[i]
         if i == quoted
-            depth == 0 && f(child)
-            _foreach_quoted_code(f, context_module, world, child, depth + 1)
+            depth == 0 && f(child, pushfirst!(reverse(path), child))
+            _foreach_quoted_code(f, context_module, world, child, depth + 1, path)
         else
-            _foreach_quoted_code(f, context_module, world, child, depth - (k === :$))
+            _foreach_quoted_code(f, context_module, world, child, depth - (k === :$), path)
         end
     end
+    pop!(path)
     return nothing
 end
 
@@ -791,9 +798,9 @@ function collect_generated_inert_resolutions(
         return traversal_no_recurse
     end
     isempty(generators) && return resolutions
-    foreach_quoted_code(ctx3.layer.mod, world, st0) do content
+    foreach_quoted_code(ctx3.layer.mod, world, st0) do content, ancestors
         range = JS.byte_range(content)
-        is_generated_inert_range(ctx3.layer.mod, world, st0, range) || return nothing
+        is_generated_inert_range(ctx3.layer.mod, world, ancestors, range) || return nothing
         # The generator of the innermost generated function enclosing the quote
         generator = nothing
         for candidate in generators
@@ -827,20 +834,18 @@ function is_esc_call(st0::SyntaxTree)
     return get_name_val(rhs) == "esc"
 end
 
-function is_esc_enclosed_range(st0::SyntaxTree, range::UnitRange{Int})
-    for ancestor in byte_ancestors(st0, range)
+function is_esc_enclosed_range(ancestors::SyntaxList, range::UnitRange{Int})
+    for ancestor in ancestors
         JS.byte_range(ancestor) == range && continue
         is_esc_call(ancestor) && return true
     end
     return false
 end
 
-function is_quoted_range(st0::SyntaxTree, range::UnitRange{Int})
-    return any(a -> JS.head(a) in (:quote, :inert), byte_ancestors(st0, range))
-end
+is_quoted_range(ancestors::SyntaxList) = any(a -> JS.head(a) in (:quote, :inert), ancestors)
 
-function is_code_shaped_quote_range(st0::SyntaxTree, range::UnitRange{Int})
-    for ancestor in byte_ancestors(st0, range)
+function is_code_shaped_quote_range(ancestors::SyntaxList)
+    for ancestor in ancestors
         JS.head(ancestor) in (:quote, :inert) || continue
         JS.numchildren(ancestor) == 1 || return true
         return JS.head(ancestor[1]) !== :identifier
@@ -864,18 +869,18 @@ function generated_body0(context_module::Module, world::UInt, st0::SyntaxTree)
 end
 
 function is_generated_inert_range(
-        context_module::Module, world::UInt, st0::SyntaxTree, range::UnitRange{Int}
+        context_module::Module, world::UInt, ancestors::SyntaxList, range::UnitRange{Int}
     )
-    return any(byte_ancestors(st0, range)) do ancestor
+    return any(ancestors) do ancestor
         body = @something generated_body0(context_module, world, ancestor) return false
         return range ⊆ JS.byte_range(body)
     end
 end
 
 function eval_input_info(
-        context_module::Module, world::UInt, st0::SyntaxTree, range::UnitRange{Int}
+        context_module::Module, world::UInt, ancestors::SyntaxList, range::UnitRange{Int}
     )
-    for ancestor in byte_ancestors(st0, range)
+    for ancestor in ancestors
         is_ateval0(context_module, world, ancestor) || continue
         nchildren = JS.numchildren(ancestor)
         for i = 2:nchildren
@@ -892,8 +897,13 @@ end
     inert_resolution_policy(
         context_module::Module, world::UInt, st0::SyntaxTree, range::UnitRange{Int}
     ) -> Symbol
+    inert_resolution_policy(
+        context_module::Module, world::UInt, ancestors::SyntaxList, range::UnitRange{Int}
+    ) -> Symbol
 
-Choose how to resolve bindings in an inert source range. This deliberately uses
+Choose how to resolve bindings in an inert source range, given `st0` or the `ancestors` of
+the range in it as [`byte_ancestors`](@ref) or [`foreach_quoted_code`](@ref) gives them.
+This deliberately uses
 construction-site resolution for free globals in code-shaped quotes: it is a
 pragmatic approximation that supports helper-based AST generation without
 interprocedural output-flow analysis.
@@ -917,19 +927,22 @@ References and rename share this policy so they agree on binding identity and
 occurrences. Generated-function inert code is handled separately with its
 synthetic function scope and argument remapping.
 """
-function inert_resolution_policy(
+inert_resolution_policy(
         context_module::Module, world::UInt, st0::SyntaxTree, range::UnitRange{Int}
+    ) = inert_resolution_policy(context_module, world, byte_ancestors(st0, range), range)
+function inert_resolution_policy(
+        context_module::Module, world::UInt, ancestors::SyntaxList, range::UnitRange{Int}
     )
-    eval_input = eval_input_info(context_module, world, st0, range)
+    eval_input = eval_input_info(context_module, world, ancestors, range)
     if eval_input !== nothing
         eval_input.nargs == 1 || return :unresolved
-        if eval_input.is_direct && !is_quoted_range(st0, range)
+        if eval_input.is_direct && !is_quoted_range(ancestors)
             return :construction
         end
     end
-    if is_code_shaped_quote_range(st0, range)
-        if any(is_macro0, byte_ancestors(st0, range)) && eval_input === nothing
-            is_esc_enclosed_range(st0, range) && return :unresolved
+    if is_code_shaped_quote_range(ancestors)
+        if any(is_macro0, ancestors) && eval_input === nothing
+            is_esc_enclosed_range(ancestors, range) && return :unresolved
             return :macro
         end
         return :construction
@@ -937,9 +950,9 @@ function inert_resolution_policy(
     return :unresolved
 end
 
-function quote_stage_depth(st0::SyntaxTree, range::UnitRange{Int})
+function quote_stage_depth(ancestors::SyntaxList)
     depth = 0
-    for ancestor in byte_ancestors(st0, range)
+    for ancestor in ancestors
         kind = JS.head(ancestor)
         if kind === :quote
             depth += 1
@@ -952,16 +965,19 @@ end
 
 # `@eval` contributes an implicit quote stage. Interpolation removes a stage, so
 # a macrocall at depth zero executes in the surrounding lexical context.
-function should_resolve_macrocall(
+should_resolve_macrocall(
         context_module::Module, world::UInt, st0::SyntaxTree, range::UnitRange{Int}
+    ) = should_resolve_macrocall(context_module, world, byte_ancestors(st0, range), range)
+function should_resolve_macrocall(
+        context_module::Module, world::UInt, ancestors::SyntaxList, range::UnitRange{Int}
     )
-    eval_input = eval_input_info(context_module, world, st0, range)
-    depth = quote_stage_depth(st0, range) + (eval_input === nothing ? 0 : 1)
+    eval_input = eval_input_info(context_module, world, ancestors, range)
+    depth = quote_stage_depth(ancestors) + (eval_input === nothing ? 0 : 1)
     depth <= 0 && return true
     if eval_input !== nothing
         return eval_input.nargs == 1 && depth == 1
     end
-    return inert_resolution_policy(context_module, world, st0, range) !== :unresolved
+    return inert_resolution_policy(context_module, world, ancestors, range) !== :unresolved
 end
 
 function resolved_binding_at(resolution::InertResolution, offset::Int)
@@ -1018,7 +1034,7 @@ function enclosing_quoted_code(
     )
     best = Ref{Union{Nothing,SyntaxTree}}(nothing)
     best_len = Ref(typemax(Int))
-    foreach_quoted_code(context_module, world, st0) do content
+    foreach_quoted_code(context_module, world, st0) do content, _
         range = JS.byte_range(content)
         if offset in range && length(range) < best_len[]
             best[] = content
