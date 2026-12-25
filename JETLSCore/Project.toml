@@ -2,7 +2,7 @@ name = "JETLSCore"
 uuid = "d3d7b685-bb06-4d0a-88d8-0ccf75a29734"
 version = "0.1.0"
 BaseSyntax = "avi/base-syntax-2026-12-11"
-JET = "avi/JET-JETLS-head-2026-12-08"
+JET = "avi/JET-JETLS-head-2026-12-25"
 JuliaLowering = "avi/base-syntax-2026-12-11"
 JuliaSyntax = "avi/base-syntax-2026-12-11"
 authors = ["Shuhei Kadowaki <aviatesk@gmail.com>"]
@@ -34,7 +34,7 @@ TestRunner = "4efbe77e-ddf3-4ce7-be91-16409ca9e85f"
 [sources]
 BaseSyntax = {rev = "dc1135e1b3", subdir = "BaseSyntax", url = "https://github.com/JuliaLang/julia"}
 Compiler = {path = "../Compiler"}
-JET = {rev = "8ab39de757", url = "https://github.com/aviatesk/JET.jl"}
+JET = {rev = "e4772ad59a", url = "https://github.com/aviatesk/JET.jl"}
 JuliaLowering = {rev = "dc1135e1b3", subdir = "JuliaLowering", url = "https://github.com/JuliaLang/julia"}
 JuliaSyntax = {rev = "dc1135e1b3", subdir = "JuliaSyntax", url = "https://github.com/JuliaLang/julia"}
 LSP = {path = "../LSP"}
