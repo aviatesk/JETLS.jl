@@ -1,3 +1,11 @@
+function supports_dynamic_registration(server::Server, paths::Symbol...)
+    # Neovim fires `LspAttach` before it handles `client/registerCapability`, so the
+    # `supports_method` checks that users write there miss dynamically registered features
+    # (neovim/neovim#24229).
+    getobjpath(server.state, :init_params, :clientInfo, :name) == "Neovim" && return false
+    return supports(server, paths..., :dynamicRegistration)
+end
+
 """
 Receives `msg::InitializeRequest` and sets up the `server.state` based on `msg.params`.
 As a response to this `msg`, it returns an `InitializeResponse` and performs registration of
@@ -5,7 +13,8 @@ server capabilities and server information that should occur during initializati
 
 For server capabilities, it's preferable to register those that support dynamic/static
 registration in the `handle_InitializedNotification` handler using `RegisterCapabilityRequest`.
-When the client does not support dynamic registration, the corresponding static capability
+When the client does not support dynamic registration, or is better served by static
+registration (see `supports_dynamic_registration`), the corresponding static capability
 is returned from this handler instead.
 """
 function handle_InitializeRequest(
@@ -107,63 +116,63 @@ function handle_InitializeRequest(
     start_analysis_worker!(server)
     start_workspace_diagnostics_worker!(server)
 
-    if supports(server, :textDocument, :completion, :dynamicRegistration)
+    if supports_dynamic_registration(server, :textDocument, :completion)
         completionProvider = nothing # will be registered dynamically
     else
         completionProvider = completion_options()
         @static JETLS_DEV_MODE && @info "Registering 'textDocument/completion' with `InitializeResponse`"
     end
 
-    if supports(server, :textDocument, :signatureHelp, :dynamicRegistration)
+    if supports_dynamic_registration(server, :textDocument, :signatureHelp)
         signatureHelpProvider = nothing # will be registered dynamically
     else
         signatureHelpProvider = signature_help_options()
         @static JETLS_DEV_MODE && @info "Registering 'textDocument/signatureHelp' with `InitializeResponse`"
     end
 
-    if supports(server, :textDocument, :declaration, :dynamicRegistration)
+    if supports_dynamic_registration(server, :textDocument, :declaration)
         declarationProvider = nothing # will be registered dynamically
     else
         declarationProvider = declaration_options()
         @static JETLS_DEV_MODE && @info "Registering 'textDocument/declaration' with `InitializeResponse`"
     end
 
-    if supports(server, :textDocument, :definition, :dynamicRegistration)
+    if supports_dynamic_registration(server, :textDocument, :definition)
         definitionProvider = nothing # will be registered dynamically
     else
         definitionProvider = definition_options()
         @static JETLS_DEV_MODE && @info "Registering 'textDocument/definition' with `InitializeResponse`"
     end
 
-    if supports(server, :textDocument, :typeDefinition, :dynamicRegistration)
+    if supports_dynamic_registration(server, :textDocument, :typeDefinition)
         typeDefinitionProvider = nothing # will be registered dynamically
     else
         typeDefinitionProvider = type_definition_options()
         @static JETLS_DEV_MODE && @info "Registering 'textDocument/typeDefinition' with `InitializeResponse`"
     end
 
-    if supports(server, :textDocument, :documentHighlight, :dynamicRegistration)
+    if supports_dynamic_registration(server, :textDocument, :documentHighlight)
         documentHighlightProvider = nothing # will be registered dynamically
     else
         documentHighlightProvider = document_highlight_options()
         @static JETLS_DEV_MODE && @info "Registering 'textDocument/documentHighlight' with `InitializeResponse`"
     end
 
-    if supports(server, :textDocument, :documentSymbol, :dynamicRegistration)
+    if supports_dynamic_registration(server, :textDocument, :documentSymbol)
         documentSymbolProvider = nothing # will be registered dynamically
     else
         documentSymbolProvider = document_symbol_options()
         @static JETLS_DEV_MODE && @info "Registering 'textDocument/documentSymbol' with `InitializeResponse`"
     end
 
-    if supports(server, :textDocument, :references, :dynamicRegistration)
+    if supports_dynamic_registration(server, :textDocument, :references)
         referencesProvider = nothing # will be registered dynamically
     else
         referencesProvider = references_options(server)
         @static JETLS_DEV_MODE && @info "Registering 'textDocument/references' with `InitializeResponse`"
     end
 
-    if supports(server, :textDocument, :hover, :dynamicRegistration)
+    if supports_dynamic_registration(server, :textDocument, :hover)
         hoverProvider = nothing # will be registered dynamically
     else
         hoverProvider = hover_options()
@@ -172,28 +181,28 @@ function handle_InitializeRequest(
 
     if !pull_diagnostics_enabled(server)
         diagnosticProvider = nothing
-    elseif supports(server, :textDocument, :diagnostic, :dynamicRegistration)
+    elseif supports_dynamic_registration(server, :textDocument, :diagnostic)
         diagnosticProvider = nothing # will be registered dynamically
     else
         diagnosticProvider = diagnostic_options()
         @static JETLS_DEV_MODE && @info "Registering 'textDocument/diagnostic' with `InitializeResponse`"
     end
 
-    if supports(server, :textDocument, :codeLens, :dynamicRegistration)
+    if supports_dynamic_registration(server, :textDocument, :codeLens)
         codeLensProvider = nothing # will be registered dynamically
     else
         codeLensProvider = code_lens_options()
         @static JETLS_DEV_MODE && @info "Registering 'textDocument/codeLens' with `InitializeResponse`"
     end
 
-    if supports(server, :textDocument, :documentLink, :dynamicRegistration)
+    if supports_dynamic_registration(server, :textDocument, :documentLink)
         documentLinkProvider = nothing # will be registered dynamically
     else
         documentLinkProvider = document_link_options()
         @static JETLS_DEV_MODE && @info "Registering 'textDocument/documentLink' with `InitializeResponse`"
     end
 
-    if supports(server, :textDocument, :codeAction, :dynamicRegistration)
+    if supports_dynamic_registration(server, :textDocument, :codeAction)
         codeActionProvider = nothing # will be registered dynamically
     else
         codeActionProvider = code_action_options()
@@ -204,14 +213,14 @@ function handle_InitializeRequest(
     executeCommandProvider = execute_command_options()
     @static JETLS_DEV_MODE && @info "Registering 'workspace/executeCommand' with `InitializeResponse`"
 
-    if supports(server, :textDocument, :formatting, :dynamicRegistration)
+    if supports_dynamic_registration(server, :textDocument, :formatting)
         documentFormattingProvider = nothing # will be registered dynamically
     else
         documentFormattingProvider = formatting_options(server)
         @static JETLS_DEV_MODE && @info "Registering 'textDocument/formatting' with `InitializeResponse`"
     end
 
-    if supports(server, :textDocument, :rangeFormatting, :dynamicRegistration)
+    if supports_dynamic_registration(server, :textDocument, :rangeFormatting)
         documentRangeFormattingProvider = nothing # will be registered dynamically
     else
         documentRangeFormattingProvider = range_formatting_options(server)
@@ -225,7 +234,7 @@ function handle_InitializeRequest(
     # and ideally we would want to perform static registration, it seems that some
     # clients do not support static registration during `InitializedNotification` properly,
     # so we are forced to register here instead
-    if supports(server, :textDocument, :inlayHint, :dynamicRegistration)
+    if supports_dynamic_registration(server, :textDocument, :inlayHint)
         inlayHintProvider = nothing # will be registered dynamically
     else
         inlayHintProvider = inlay_hint_options()
@@ -240,21 +249,21 @@ function handle_InitializeRequest(
     # registration entirely so that they fall back to syntactic highlighting alone.
     if !supports(server, :textDocument, :semanticTokens, :augmentsSyntaxTokens)
         semanticTokensProvider = nothing
-    elseif supports(server, :textDocument, :semanticTokens, :dynamicRegistration)
+    elseif supports_dynamic_registration(server, :textDocument, :semanticTokens)
         semanticTokensProvider = nothing # will be registered dynamically
     else
         semanticTokensProvider = semantic_tokens_options()
         @static JETLS_DEV_MODE && @info "Registering 'textDocument/semanticTokens' with `InitializeResponse`"
     end
 
-    if supports(server, :textDocument, :rename, :dynamicRegistration)
+    if supports_dynamic_registration(server, :textDocument, :rename)
         renameProvider = nothing # will be registered dynamically
     else
         renameProvider = rename_options(server)
         @static JETLS_DEV_MODE && @info "Registering 'textDocument/rename' with `InitializeResponse`"
     end
 
-    if supports(server, :workspace, :symbol, :dynamicRegistration)
+    if supports_dynamic_registration(server, :workspace, :symbol)
         workspaceSymbolProvider = nothing # will be registered dynamically
     else
         workspaceSymbolProvider = workspace_symbol_options(server)
@@ -394,7 +403,7 @@ function handle_InitializedNotification(server::Server)
         @static JETLS_DEV_MODE && @info "Dynamically registering notebook synchronization"
     end
 
-    if supports(server, :textDocument, :completion, :dynamicRegistration)
+    if supports_dynamic_registration(server, :textDocument, :completion)
         push!(registrations, completion_registration())
         @static JETLS_DEV_MODE && @info "Dynamically registering 'textDocument/completion' upon `InitializedNotification`"
     else
@@ -403,7 +412,7 @@ function handle_InitializedNotification(server::Server)
         # since `CompletionRegistrationOptions` does not extend `StaticRegistrationOptions`.
     end
 
-    if supports(server, :textDocument, :signatureHelp, :dynamicRegistration)
+    if supports_dynamic_registration(server, :textDocument, :signatureHelp)
         push!(registrations, signature_help_registration())
         @static JETLS_DEV_MODE && @info "Dynamically registering 'textDocument/signatureHelp' upon `InitializedNotification`"
     else
@@ -412,12 +421,12 @@ function handle_InitializedNotification(server::Server)
         # since `SignatureHelpRegistrationOptions` does not extend `StaticRegistrationOptions`.
     end
 
-    if supports(server, :textDocument, :declaration, :dynamicRegistration)
+    if supports_dynamic_registration(server, :textDocument, :declaration)
         push!(registrations, declaration_registration())
         @static JETLS_DEV_MODE && @info "Dynamically registering 'textDocument/declaration' upon `InitializedNotification`"
     end
 
-    if supports(server, :textDocument, :definition, :dynamicRegistration)
+    if supports_dynamic_registration(server, :textDocument, :definition)
         push!(registrations, definition_registration())
         @static JETLS_DEV_MODE && @info "Dynamically registering 'textDocument/definition' upon `InitializedNotification`"
     else
@@ -426,12 +435,12 @@ function handle_InitializedNotification(server::Server)
         # since `DefinitionRegistrationOptions` does not extend `StaticRegistrationOptions`.
     end
 
-    if supports(server, :textDocument, :typeDefinition, :dynamicRegistration)
+    if supports_dynamic_registration(server, :textDocument, :typeDefinition)
         push!(registrations, type_definition_registration())
         @static JETLS_DEV_MODE && @info "Dynamically registering 'textDocument/typeDefinition' upon `InitializedNotification`"
     end
 
-    if supports(server, :textDocument, :documentHighlight, :dynamicRegistration)
+    if supports_dynamic_registration(server, :textDocument, :documentHighlight)
         push!(registrations, document_highlight_registration())
         @static JETLS_DEV_MODE && @info "Dynamically registering 'textDocument/documentHighlight' upon `InitializedNotification`"
     else
@@ -439,7 +448,7 @@ function handle_InitializedNotification(server::Server)
         # it needs to be registered along with initialization in the `InitializeResponse`.
     end
 
-    if supports(server, :textDocument, :documentSymbol, :dynamicRegistration)
+    if supports_dynamic_registration(server, :textDocument, :documentSymbol)
         push!(registrations, document_symbol_registration())
         @static JETLS_DEV_MODE && @info "Dynamically registering 'textDocument/documentSymbol' upon `InitializedNotification`"
     else
@@ -447,7 +456,7 @@ function handle_InitializedNotification(server::Server)
         # it needs to be registered along with initialization in the `InitializeResponse`.
     end
 
-    if supports(server, :textDocument, :references, :dynamicRegistration)
+    if supports_dynamic_registration(server, :textDocument, :references)
         push!(registrations, references_registration(server))
         @static JETLS_DEV_MODE && @info "Dynamically registering 'textDocument/references' upon `InitializedNotification`"
     else
@@ -455,7 +464,7 @@ function handle_InitializedNotification(server::Server)
         # it needs to be registered along with initialization in the `InitializeResponse`.
     end
 
-    if supports(server, :textDocument, :hover, :dynamicRegistration)
+    if supports_dynamic_registration(server, :textDocument, :hover)
         push!(registrations, hover_registration())
         @static JETLS_DEV_MODE && @info "Dynamically registering 'textDocument/hover' upon `InitializedNotification`"
     else
@@ -465,12 +474,12 @@ function handle_InitializedNotification(server::Server)
     end
 
     if (pull_diagnostics_enabled(server) &&
-        supports(server, :textDocument, :diagnostic, :dynamicRegistration))
+        supports_dynamic_registration(server, :textDocument, :diagnostic))
         push!(registrations, diagnostic_registration())
         @static JETLS_DEV_MODE && @info "Dynamically registering 'textDocument/diagnostic' upon `InitializedNotification`"
     end
 
-    if supports(server, :textDocument, :codeLens, :dynamicRegistration)
+    if supports_dynamic_registration(server, :textDocument, :codeLens)
         push!(registrations, code_lens_registration())
         @static JETLS_DEV_MODE && @info "Dynamically registering 'textDocument/codeLens' upon `InitializedNotification`"
     else
@@ -479,7 +488,7 @@ function handle_InitializedNotification(server::Server)
         # since `CodeLensRegistrationOptions` does not extend `StaticRegistrationOptions`.
     end
 
-    if supports(server, :textDocument, :documentLink, :dynamicRegistration)
+    if supports_dynamic_registration(server, :textDocument, :documentLink)
         push!(registrations, document_link_registration())
         @static JETLS_DEV_MODE && @info "Dynamically registering 'textDocument/documentLink' upon `InitializedNotification`"
     else
@@ -488,7 +497,7 @@ function handle_InitializedNotification(server::Server)
         # since `DocumentLinkRegistrationOptions` does not extend `StaticRegistrationOptions`.
     end
 
-    if supports(server, :textDocument, :codeAction, :dynamicRegistration)
+    if supports_dynamic_registration(server, :textDocument, :codeAction)
         push!(registrations, code_action_registration(server))
         @static JETLS_DEV_MODE && @info "Dynamically registering 'textDocument/codeAction' upon `InitializedNotification`"
     else
@@ -497,7 +506,7 @@ function handle_InitializedNotification(server::Server)
         # since `CodeActionRegistrationOptions` does not extend `StaticRegistrationOptions`.
     end
 
-    if supports(server, :textDocument, :formatting, :dynamicRegistration)
+    if supports_dynamic_registration(server, :textDocument, :formatting)
         push!(registrations, formatting_registration(server))
         @static JETLS_DEV_MODE && @info "Dynamically registering 'textDocument/formatting' upon `InitializedNotification`"
     else
@@ -506,7 +515,7 @@ function handle_InitializedNotification(server::Server)
         # since `DocumentFormattingRegistrationOptions` does not extend `StaticRegistrationOptions`.
     end
 
-    if supports(server, :textDocument, :rangeFormatting, :dynamicRegistration)
+    if supports_dynamic_registration(server, :textDocument, :rangeFormatting)
         push!(registrations, range_formatting_registration(server))
         @static JETLS_DEV_MODE && @info "Dynamically registering 'textDocument/rangeFormatting' upon `InitializedNotification`"
     else
@@ -515,7 +524,7 @@ function handle_InitializedNotification(server::Server)
         # since `DocumentRangeFormattingRegistrationOptions` does not extend `StaticRegistrationOptions`.
     end
 
-    if supports(server, :textDocument, :rename, :dynamicRegistration)
+    if supports_dynamic_registration(server, :textDocument, :rename)
         push!(registrations, rename_registration(server))
         @static JETLS_DEV_MODE && @info "Dynamically registering 'textDocument/rename' upon `InitializedNotification`"
     else
@@ -526,7 +535,7 @@ function handle_InitializedNotification(server::Server)
     # See the matching capability check in `handle_InitializeRequest` for why we
     # only register semantic tokens when `augmentsSyntaxTokens = true`.
     if (supports(server, :textDocument, :semanticTokens, :augmentsSyntaxTokens) &&
-        supports(server, :textDocument, :semanticTokens, :dynamicRegistration))
+        supports_dynamic_registration(server, :textDocument, :semanticTokens))
         push!(registrations, semantic_tokens_registration())
         @static JETLS_DEV_MODE && @info "Dynamically registering 'textDocument/semanticTokens' upon `InitializedNotification`"
     else
@@ -534,7 +543,7 @@ function handle_InitializedNotification(server::Server)
         # it needs to be registered along with initialization in the `InitializeResponse`.
     end
 
-    if supports(server, :textDocument, :inlayHint, :dynamicRegistration)
+    if supports_dynamic_registration(server, :textDocument, :inlayHint)
         push!(registrations, inlay_hint_registration(#=static=#false))
         @static JETLS_DEV_MODE && @info "Dynamically registering 'textDocument/inlayHint' upon `InitializedNotification`"
     # elseif getcapability(server,
@@ -547,7 +556,7 @@ function handle_InitializedNotification(server::Server)
     #     end
     end
 
-    if supports(server, :workspace, :symbol, :dynamicRegistration)
+    if supports_dynamic_registration(server, :workspace, :symbol)
         push!(registrations, workspace_symbol_registration(server))
         @static JETLS_DEV_MODE && @info "Dynamically registering 'workspace/symbol' upon `InitializedNotification`"
     end

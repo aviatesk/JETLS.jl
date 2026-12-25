@@ -103,6 +103,7 @@ end
 function withserver(
         f::Base.Callable;
         capabilities::ClientCapabilities = ClientCapabilities(),
+        clientInfo::Union{Nothing, ClientInfo} = nothing,
         live_diagnostics::Bool = false,
         pull_diagnostics::Bool = false,
         workspaceFolders::Union{Nothing, Vector{WorkspaceFolder}} = nothing,
@@ -259,6 +260,7 @@ function withserver(
                 id,
                 params = InitializeParams(;
                     processId = getpid(),
+                    clientInfo,
                     capabilities,
                     initializationOptions,
                     rootUri,
