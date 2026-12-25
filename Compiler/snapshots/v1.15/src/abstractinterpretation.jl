@@ -349,7 +349,7 @@ function abstract_call_gf_by_type(interp::AbstractInterpreter, @nospecialize(fun
                                     local mi = get_ci_mi(edge)
                                     local vw = valid_worlds
                                     ccall(:jl_recache_method_by_type, Cvoid, (Any, Any, Any, Any, UInt, UInt, UInt, UInt),
-                                            sig, match.sparams, mi, mi.specTypes, get_inference_world(interp),
+                                            sig, match.sparams, mi, mi.specTypes, get_inference_world(interp)::UInt,
                                             first(vw), last(vw), current_world)
                                 end
                                 return true
@@ -402,7 +402,7 @@ function find_union_split_method_matches(interp::AbstractInterpreter, argtypes::
         arg_n = split_argtypes[i]::Vector{Any}
         sig_n = argtypes_to_type(arg_n)
         sig_n === Bottom && continue
-        thismatches = findall(sig_n, method_table(interp); limit = max_methods)
+        thismatches = findall(sig_n, method_table(interp); limit = max_methods)::Union{MethodLookupResult,Nothing}
         if thismatches === nothing
             return FailedMethodMatch("For one of the union split cases, too many methods matched")
         end
@@ -423,7 +423,7 @@ function find_union_split_method_matches(interp::AbstractInterpreter, argtypes::
 end
 
 function find_simple_method_matches(interp::AbstractInterpreter, @nospecialize(atype), max_methods::Int)
-    matches = findall(atype, method_table(interp); limit = max_methods)
+    matches = findall(atype, method_table(interp); limit = max_methods)::Union{MethodLookupResult,Nothing}
     if matches === nothing
         # this means too many methods matched
         # (assume this will always be true, so we don't compute / update valid age in this case)
@@ -1539,7 +1539,7 @@ function const_prop_call(interp::AbstractInterpreter,
         @assert callstack[end] === frame && length(callstack) == frame.frameid
         pop!(callstack)
         # add to the cache to record that this will always fail
-        inf_result.cache_world = get_inference_world(interp)
+        inf_result.cache_world = get_inference_world(interp)::UInt
         push!(get_inference_cache(interp), inf_result)
         return nothing
     end
@@ -1796,10 +1796,15 @@ function precise_container_type(interp::AbstractInterpreter, @nospecialize(itft)
     elseif tti0 === Any
         return Future(AbstractIterationResult(Any[Vararg{Any}], nothing, Effects()))
     elseif tti0 <: Array || tti0 <: GenericMemory
-        if eltype(tti0) === Union{}
-            return Future(AbstractIterationResult(Any[], nothing))
-        end
-        return Future(AbstractIterationResult(Any[Vararg{eltype(tti0)}], nothing))
+        # Reading the elements has the effects of `memoryrefget`: the result depends on
+        # mutable memory, and an `#undef` element throws `UndefRefError`.
+        T = eltype(tti0)
+        maybe_atomic = !(tti0 <: Array || tti0 <: GenericMemory{:not_atomic})
+        nothrow = !element_undefable(T, maybe_atomic)
+        effects = Effects(EFFECTS_TOTAL; consistent=CONSISTENT_IF_INACCESSIBLEMEMONLY,
+            inaccessiblememonly=INACCESSIBLEMEM_OR_ARGMEMONLY, nothrow)
+        cti = T === Union{} ? Any[] : Any[Vararg{T}]
+        return Future(AbstractIterationResult(cti, nothing, effects))
     else
         return abstract_iteration(interp, itft, typ, vtypes, sv)
     end
@@ -2552,7 +2557,7 @@ function abstract_invoke(interp::AbstractInterpreter, arginfo::ArgInfo, si::Stmt
     ft = widenconst(ft′)
     ft === Bottom && return Future(CallMeta(Bottom, Any, EFFECTS_THROWS, NoCallInfo()))
     types = argtype_by_index(argtypes, 3)
-    our_world = get_inference_world(interp)
+    our_world = get_inference_world(interp)::UInt
     if types isa Const && types.val isa Union{Method, CodeInstance}
         method_or_ci = types.val
         if isa(method_or_ci, CodeInstance)
@@ -3579,7 +3584,7 @@ function abstract_eval_new(interp::AbstractInterpreter, e::Expr, sstate::Stateme
                         push!(ats, ft)
                         if ft === Union{} # `Union{}`-typed field is never initialized
                             push!(undefs, true)
-                        elseif isconcretetype(ft) && datatype_pointerfree(ft) # this check is probably incomplete
+                        elseif isconcretetype(ft) && allocatedinline(ft) && datatype_pointerfree(ft) # this check is probably incomplete
                             push!(undefs, false)
                         # TODO If we can implement the query such that it accurately
                         #      identifies fields that never be `#undef'd, we can make the
@@ -3838,11 +3843,13 @@ function abstract_eval_isdefinedglobal(interp::AbstractInterpreter, @nospecializ
             end
         else
             allow_import = allow_import_arg.val
+            isa(allow_import, Bool) || return CallMeta(Union{}, TypeError, EFFECTS_THROWS, NoCallInfo())
         end
     end
     if order_arg !== nothing
-        exct = global_order_exct(order_arg, #=loading=#true, #=storing=#false)
-        if !(isa(order_arg, Const) && get_atomic_order(order_arg.val, #=loading=#true, #=storing=#false).x >= MEMORY_ORDER_UNORDERED.x)
+        exct = Union{exct, global_order_exct(order_arg, #=loading=#true, #=storing=#false)}
+        order = isa(order_arg, Const) ? order_arg.val : nothing
+        if !(isa(order, Symbol) && get_atomic_order(order, #=loading=#true, #=storing=#false).x >= MEMORY_ORDER_UNORDERED.x)
             exct = Union{exct, ConcurrencyViolationError}
         end
     end
