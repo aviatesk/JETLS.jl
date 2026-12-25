@@ -31,7 +31,7 @@ Co-authored-by: Claude Opus 4.8 (1M context) <noreply@anthropic.com>
  2 files changed, 37 insertions(+)
 
 diff --git a/Compiler/src/tfuncs.jl b/Compiler/src/tfuncs.jl
-index 39b33a1dc494dbd8d43f709be9496838418ce9c1..bf6ad77ad9b2a07147e41be89c65a9b5e6f1748c 100644
+index 0b65c061a4decf370751a720c9c081fd11fd29a8..48cec4a4c0162cc63265d74c813f15dd2ff4b938 100644
 --- a/Compiler/src/tfuncs.jl
 +++ b/Compiler/src/tfuncs.jl
 @@ -1356,6 +1356,8 @@ end
@@ -55,10 +55,10 @@ index 39b33a1dc494dbd8d43f709be9496838418ce9c1..bf6ad77ad9b2a07147e41be89c65a9b5
      T = _fieldtype_tfunc(𝕃, o′, f, isconcretetype(o′))
      T === Bottom && return Bottom
 diff --git a/Compiler/test/inference.jl b/Compiler/test/inference.jl
-index 95e109b5cd02612dfd8c7c15900b07a30dd1a6da..9f4521108429760ca3dd8276ff8b7c75f4f3c31b 100644
+index 26bd7b94aa8ddfe462392a65fa6511edab1bd33b..1d39299e4713925844d1acc2e3bae8ca496a7ec7 100644
 --- a/Compiler/test/inference.jl
 +++ b/Compiler/test/inference.jl
-@@ -1883,6 +1883,37 @@ let setfield!_nothrow(@nospecialize xs...) =
+@@ -1894,6 +1894,37 @@ let setfield!_nothrow(@nospecialize xs...) =
      @test !setfield!_nothrow(Any, Any, Int)
  end
  

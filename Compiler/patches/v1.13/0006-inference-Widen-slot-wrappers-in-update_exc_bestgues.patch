@@ -25,10 +25,10 @@ index 5b55fd895fdcab425a37320c10d1dd3b63aef751..4ded011962c2c171b12b1cdd271ba689
          if !⊑(𝕃ₚ, exct, frame.exc_bestguess)
              frame.exc_bestguess = tmerge(𝕃ₚ, frame.exc_bestguess, exct)
 diff --git a/Compiler/test/inference.jl b/Compiler/test/inference.jl
-index dda2e1a2e4e940100069ed79ab04c667bcc53ae6..8f20354cb1c654de135016e2c862fda2d7315a2d 100644
+index 85087e618149f7f744a8e0da40e64e3ef88e2203..a5c1ca5d186094ab3ac7411ab5bbf12ab7c77145 100644
 --- a/Compiler/test/inference.jl
 +++ b/Compiler/test/inference.jl
-@@ -6825,6 +6825,11 @@ let rt = only(Base.return_types(map, (typeof(frec_rt_cycle), Vector{TreeRTCycle}
+@@ -6855,6 +6855,11 @@ let rt = only(Base.return_types(map, (typeof(frec_rt_cycle), Vector{TreeRTCycle}
      @test !any(T -> T === Vector{Union{}}, Compiler.uniontypes(rt))
  end
  
