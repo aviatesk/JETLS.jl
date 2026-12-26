@@ -1219,6 +1219,25 @@ end
             @test error isa ResponseError && occursin("property destructuring", error.message)
         end
     end
+
+    @testset "global sharing its name with a variable in a macro's quote" begin
+        # `const` keeps the quote from being lowered in the hard scope of a macro's output
+        code = """
+        │value(x) = x[]
+        macro defconst(name, ex)
+            quote
+                value = \$(esc(ex))
+                const \$(esc(name)) = value > 0 ? value : error("invalid")
+            end
+        end
+        """
+        (; fi, positions, furi, rename_binding) = global_rename_testcase(
+            server, code, 1, @__MODULE__; register_file=true)
+        (; result, error) = rename_binding(only(positions), "newvalue")
+        @test result isa WorkspaceEdit && isnothing(error)
+        @test apply_edits(fi, result.changes[furi]) ==
+            replace(code, "│value(x)" => "newvalue(x)")
+    end
 end
 
 function change_annotation_server(;
