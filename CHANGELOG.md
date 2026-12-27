@@ -93,6 +93,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   ```
   References and rename also missed the names used next to several interpolated arguments, such as `helper` in `:(f($a, $b) = helper($a, $b))`, and those interpolated into a quote within other quoted code, such as `x` in `@eval f(x) = :(g($x))`.
 
+- Fixed hover and inlay hints showing `Core.CodeInfo` in the type of the body of a short-form method definition.
+  For example, `x` in the body of `f(x::Int) = x` was shown as `Union{Int64, Core.CodeInfo}` instead of `Int64`.
+
 ## 2026-12-18
 
 - Commit: [`3c2566a`](https://github.com/aviatesk/JETLS.jl/commit/3c2566a)
