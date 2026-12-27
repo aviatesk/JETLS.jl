@@ -114,6 +114,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Fixed hover, inlay hints and other type-aware features not working on code with a closure argument annotated with a fixed-length `Vararg`, such as `(xs::Vararg{Int,2}) -> xs`.
   With `(xs::Vararg{Int}) -> xs`, `xs` was shown as `Int64` instead of `Tuple{Vararg{Int64}}`.
 
+- Fixed hover, inlay hints and other type-aware features not working on code that calls a local function with a wrong number of arguments when the types of its parameters can't be inferred, such as `f(y) = (g(x::typeof(y)) = x; g(1, 2))`.
+
 ## 2026-12-18
 
 - Commit: [`3c2566a`](https://github.com/aviatesk/JETLS.jl/commit/3c2566a)

@@ -357,6 +357,33 @@ end
         end
     end
 
+    @testset "closure that may not take the given number of arguments" begin
+        for (closure, call, expected) in (
+                # `Core.Vararg` isn't recognized as a vararg argument
+                ("g(x::Core.Vararg{Int,2}) = x", "g(1, 2)", Any),
+                ("g(x::Core.Vararg{Int,2}) = x", "g(v...)", Any),
+                ("g(x::Core.Vararg{Int}) = x", "g(1)", Any),
+                # The type of the argument is unknown
+                ("g(x::typeof(y)) = x", "g(1, 2)", Any),
+                ("g(x::typeof(y)) = x", "g(1)", Int),
+                # These calls are known to throw
+                ("g(x) = x", "g(1, 2)", Union{}),
+                ("g(x, xs...) = x", "g()", Union{}))
+            @testset "$closure; $call" begin
+                code = "f(y, n::Int, v::Vector{Int}) = ($closure; z = n + 1; ($call, z))"
+                _, ctx = type_annotate(code)
+                @test widenconst(get_type_for_range(ctx, range_of(code, call))) === expected
+                expected === Union{} && continue
+                @test widenconst(get_type_for_range(ctx, range_of(code, "n + 1"))) === Int
+            end
+        end
+        let code = "f() = (x::Core.Vararg{Int}) -> (x,)"
+            _, ctx = type_annotate(code)
+            x = last(range_of(code, "(x,)")) - 2
+            @test get_type_for_range(ctx, x:x) === nothing
+        end
+    end
+
     # Those that Julia couldn't define here are typed as `Any`, and the rest of the code is
     # still inferred (aviatesk/JETLS.jl#1149).
     @testset "`ccall` and `@cfunction`" begin

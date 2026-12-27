@@ -669,6 +669,8 @@ function CC.abstract_call_opaque_closure(
         si::CC.StmtInfo, vtypes::Union{Vector{CC.VarState},Nothing}, sv::CC.AbsIntState,
         check::Bool
     )
+    has_inferable_arity(closure, arginfo) ||
+        return CC.Future(CC.CallMeta(Any, Any, CC.Effects(), CC.NoCallInfo()))
     check && record_oc_argtype_observation!(interp, closure, arginfo)
     return @invoke CC.abstract_call_opaque_closure(
         interp::CC.AbstractInterpreter, closure::CC.PartialOpaque, arginfo::CC.ArgInfo,
@@ -680,12 +682,42 @@ function CC.abstract_call_opaque_closure(
         interp::ASTTypeAnnotator, closure::CC.PartialOpaque, arginfo::CC.ArgInfo,
         si::CC.StmtInfo, sv::CC.AbsIntState, check::Bool
     )
+    has_inferable_arity(closure, arginfo) ||
+        return CC.Future(CC.CallMeta(Any, Any, CC.Effects(), CC.NoCallInfo()))
     check && record_oc_argtype_observation!(interp, closure, arginfo)
     return @invoke CC.abstract_call_opaque_closure(
         interp::CC.AbstractInterpreter, closure::CC.PartialOpaque, arginfo::CC.ArgInfo,
         si::CC.StmtInfo, sv::CC.AbsIntState, check::Bool)
 end
 end
+
+# CC only checks the number of arguments against the declared argument types, and throws
+# if the body's method doesn't take as many. The two disagree when
+# - `Closure2Opaque` missed a vararg argument, e.g. one annotated with an alias of `Vararg`
+# - CC couldn't infer the declared types, as in `g(x::typeof(y)) = x` with `y::Any`, and so
+#   accepts any number of arguments
+function has_inferable_arity(closure::CC.PartialOpaque, arginfo::CC.ArgInfo)
+    argt = (Base.unwrap_unionall(closure.typ)::DataType).parameters[1]
+    is_declared = argt isa DataType
+    argt isa TypeVar && (argt = Base.unwrap_unionall(argt.ub))
+    argt isa DataType && argt <: Tuple || return true
+    params = argt.parameters
+    has_vararg = !isempty(params) && CC.isvarargtype(params[end])
+    min_nargs = length(params) - has_vararg
+    source = closure.source::Method
+    nparams = Int(source.nargs) - 1 # drop the implicit env slot
+    if is_declared || !has_vararg
+        return (source.isva || !has_vararg) && accepts_nargs(source.isva, nparams, min_nargs)
+    end
+    argtypes = arginfo.argtypes
+    CC.isvarargtype(argtypes[end]) && return true
+    nargs = length(argtypes) - 1
+    # CC itself rejects a call with too few arguments
+    return nargs < min_nargs || accepts_nargs(source.isva, nparams, nargs)
+end
+
+accepts_nargs(isva::Bool, nparams::Int, nargs::Int) =
+    isva ? nargs >= nparams - 1 : nargs == nparams
 
 # `Generator(f, iter)` and `Filter(f, iter)` invoke `f` as iteration advances. In
 # nested iterator pipelines, that invocation is mediated by iterator machinery, so
