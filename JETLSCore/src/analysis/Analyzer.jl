@@ -153,12 +153,21 @@ struct LSAnalyzer <: ToplevelAbstractAnalyzer
     """
     reuse_native_inference::Bool
 
+    """
+        `LSAnalyzer.is_script_analysis::Bool`
+
+    Whether the analyzed code is rooted in `Main`, as that of a script or of the tests of a
+    package is, unlike the source code of a package. See [`mentions_script_type`](@ref).
+    """
+    is_script_analysis::Bool
+
     invariable_analysis_hash::UInt
 
     """
         LSAnalyzer(state::AnalyzerState, analysis_token::AnalysisToken,
                    report_target_modules::Union{Nothing,Set{Module},ModuleTree},
-                   reuse_native_inference::Bool, invariable_analysis_hash::UInt)
+                   reuse_native_inference::Bool, is_script_analysis::Bool,
+                   invariable_analysis_hash::UInt)
 
     Internal constructor of `LSAnalyzer`.
     Used for both initial construction and creating a new [`LSAnalyzer`](@ref) from an existing one.
@@ -166,14 +175,16 @@ struct LSAnalyzer <: ToplevelAbstractAnalyzer
     function LSAnalyzer(
             state::AnalyzerState, analysis_token::AnalysisToken,
             report_target_modules::Union{Nothing,Set{Module},ModuleTree},
-            reuse_native_inference::Bool,
+            reuse_native_inference::Bool, is_script_analysis::Bool,
             invariable_analysis_hash::UInt
         )
         method_table = CC.CachedMethodTable(CC.OverlayMethodTable(state.world, JET.JET_METHOD_TABLE))
         return new(state, analysis_token, method_table, report_target_modules,
-            reuse_native_inference, invariable_analysis_hash)
+            reuse_native_inference, is_script_analysis, invariable_analysis_hash)
     end
 end
+
+is_script_analysis(::AnalysisEntry) = true
 
 const incremental_initial_hash = rand(UInt)
 const global_mode_hash = rand(UInt)
@@ -229,7 +240,7 @@ function LSAnalyzer(
     analysis_cache_key = JET.compute_hash(state.inf_params, invariable_analysis_hash)
     analysis_token = @lock LS_ANALYZER_CACHE_LOCK get!(AnalysisToken, LS_ANALYZER_CACHE, analysis_cache_key)
     return LSAnalyzer(state, analysis_token, report_target_modules, reuse_native_inference,
-        invariable_analysis_hash)
+        is_script_analysis(entry)::Bool, invariable_analysis_hash)
 end
 
 # AbstractInterpreter API
@@ -281,7 +292,8 @@ function JETInterface.AbstractAnalyzer(analyzer::LSAnalyzer, state::AnalyzerStat
     report_target_modules = analyzer.report_target_modules
     analysis_token = @lock LS_ANALYZER_CACHE_LOCK get!(AnalysisToken, LS_ANALYZER_CACHE, analysis_cache_key)
     return LSAnalyzer(state, analysis_token, report_target_modules,
-        analyzer.reuse_native_inference, analyzer.invariable_analysis_hash)
+        analyzer.reuse_native_inference, analyzer.is_script_analysis,
+        analyzer.invariable_analysis_hash)
 end
 JETInterface.AnalysisToken(analyzer::LSAnalyzer) = analyzer.analysis_token
 
@@ -557,7 +569,8 @@ end
         -> Union{Nothing,Core.CodeInstance}
 
 Returns the `CodeInstance` of Julia's native inference cache that serves a call to `method`
-at the [`is_native_boundary`](@ref), or `nothing` if the call needs to be analyzed.
+at the [`is_native_boundary`](@ref), or `nothing` if the call needs to be analyzed, as
+those of script analysis that [`mentions_script_type`](@ref) tells do.
 """
 function native_boundary_codeinst(
         analyzer::LSAnalyzer, method::Method, @nospecialize(atype), sparams::Core.SimpleVector
@@ -573,8 +586,26 @@ function native_boundary_codeinst(
     # Reanalyze nullable results too: native inference does not apply our widening, and
     # widening later at the boundary misses `Missing` nested in other values.
     cached_return_mentions_missing(rt) && return nothing
+    analyzer.is_script_analysis && mentions_script_type(atype) && return nothing
     return ci
 end
+
+"""
+    mentions_script_type(atype) -> Bool
+
+Returns whether the argument types `atype` of a call mention a type of the code of script
+analysis, which is rooted in `Main`, e.g. `iterate` of a `Base.Generator` mapping a
+function of a script, or are too deep to tell, e.g. `materialize` of a fused broadcast.
+
+Script analysis does not reuse the native results of such calls. They come from the code of
+the script that runs during the analysis, e.g. in macro expansion, or in the concrete
+evaluation of a call that constant propagation finds foldable, whose native compilation may
+read a `JET.AbstractBindingState` placeholder of script analysis as the value of its global.
+"""
+mentions_script_type(@nospecialize atype) =
+    mentions_type(atype; beyond = true) do @nospecialize t
+        t isa DataType && Base.moduleroot(t.name.module) === Main
+    end
 
 """
     native_codeinst(mi::MethodInstance, world::UInt) -> Union{Nothing,Core.CodeInstance}

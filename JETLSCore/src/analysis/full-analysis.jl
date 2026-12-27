@@ -1687,6 +1687,7 @@ struct PackageSourceAnalysisEntry <: AnalysisEntry
 end
 entryuri_impl(entry::PackageSourceAnalysisEntry) = entry.pkgfileuri
 progress_title_impl(entry::PackageSourceAnalysisEntry) = entry.pkgid.name * ".jl [package]"
+Analyzer.is_script_analysis(::PackageSourceAnalysisEntry) = false
 let jetconfigs = Dict{Symbol,Any}(
         :toplevel_logger => nothing,
         :analyze_from_definitions => true,
@@ -1711,6 +1712,7 @@ end
 entryuri_impl(::NewAnalysisEntry) = error("")
 progress_title_impl(entry::NewAnalysisEntry) = entry.pkgid.name * ".jl [package (incremental)]"
 analyzed_by_interpreter(::NewAnalysisEntry) = false
+Analyzer.is_script_analysis(::NewAnalysisEntry) = false
 
 struct PackageExtensionAnalysisEntry <: AnalysisEntry
     uri::URI

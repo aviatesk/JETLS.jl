@@ -372,10 +372,9 @@ The abstract interpreter of the inference that JETLS runs on its own, e.g. for t
 type of a method signature completion item or for `iterator_upper_bound_type`.
 Unlike `CC.NativeInterpreter`, it reads a `JET.AbstractBindingState` placeholder of script
 analysis as the type of its global, as `ASTTypeAnnotator` does, and caches its results for
-its own cache owner. Native inference reads a placeholder as the value of its global, and
-its wrong results would be served from the native cache to `ASTTypeAnnotator` and
-`LSAnalyzer`. The calls that do not involve the code of script analysis are served from
-the native cache (see `native_boundary_codeinst`).
+its own cache owner. Native inference would read a placeholder as the value of its global,
+and leave its wrong results in the native cache. The calls that do not involve the code of
+script analysis are served from the native cache (see `native_boundary_codeinst`).
 """
 struct QueryInterpreter <: CC.AbstractInterpreter
     world::UInt
@@ -412,13 +411,7 @@ analyzed code, are served from the native cache when it has them. Inferring the 
 the dependencies again otherwise dominates the cost of annotating a package.
 
 The code of script analysis is rooted in `Main`, and its calls that
-[`mentions_script_type`](@ref) tells are not served from the native cache. The native
-results of such calls come from the code of the script that runs during the analysis, e.g.
-in macro expansion, or in the concrete evaluation of a call that constant propagation finds
-foldable, whose native compilation may read a `JET.AbstractBindingState` placeholder of
-script analysis as the value of its global. Apart from such concrete evaluation, the
-inference that JETLS runs on its own does not leave such results (see
-[`QueryInterpreter`](@ref)).
+[`Analyzer.mentions_script_type`](@ref) tells are not served from the native cache.
 """
 function native_boundary_codeinst(
         interp::ASTTypeAnnotator, method::Method, @nospecialize(atype), sparams::Core.SimpleVector
@@ -427,7 +420,7 @@ function native_boundary_codeinst(
     Base.moduleroot(method.module) === boundary && return nothing
     ci = @something Analyzer.native_codeinst(
         CC.specialize_method(method, atype, sparams), interp.world) return nothing
-    boundary === Main && mentions_script_type(atype) && return nothing
+    boundary === Main && Analyzer.mentions_script_type(atype) && return nothing
     return ci
 end
 
@@ -437,7 +430,7 @@ end
 
 Returns the `CodeInstance` of Julia's native inference cache that serves a call to `method`,
 unless the method or the call involves the code of script analysis, which is rooted in
-`Main` (see [`mentions_script_type`](@ref)).
+`Main` (see [`Analyzer.mentions_script_type`](@ref)).
 """
 function native_boundary_codeinst(
         interp::QueryInterpreter, method::Method, @nospecialize(atype), sparams::Core.SimpleVector
@@ -445,21 +438,9 @@ function native_boundary_codeinst(
     Base.moduleroot(method.module) === Main && return nothing
     ci = @something Analyzer.native_codeinst(
         CC.specialize_method(method, atype, sparams), interp.world) return nothing
-    mentions_script_type(atype) && return nothing
+    Analyzer.mentions_script_type(atype) && return nothing
     return ci
 end
-
-"""
-    mentions_script_type(atype) -> Bool
-
-Returns whether the argument types `atype` of a call mention a type of the code of script
-analysis, which is rooted in `Main`, e.g. `iterate` of a `Base.Generator` mapping a
-function of a script, or are too deep to tell, e.g. `materialize` of a fused broadcast.
-"""
-mentions_script_type(@nospecialize atype) =
-    Analyzer.mentions_type(atype; beyond = true) do @nospecialize t
-        t isa DataType && Base.moduleroot(t.name.module) === Main
-    end
 
 @static if hasmethod(CC.typeinf_edge,
         Tuple{CC.AbstractInterpreter, Method, Any, Core.SimpleVector, CC.AbsIntState,
