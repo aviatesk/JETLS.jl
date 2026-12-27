@@ -65,7 +65,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Fixed `client:supports_method(...)` returning `false` in Neovim's `LspAttach` event for LSP features such as inlay hints, code actions and formatting.
   Configurations that check it there, such as the inlay hint toggle of [kickstart.nvim](https://github.com/nvim-lua/kickstart.nvim) and the format-on-save example of `:help lsp-attach`, silently skipped their setup for JETLS.
   (Closed https://github.com/aviatesk/JETLS.jl/issues/1157)
-- Fixed false positive [`binding/unused/global`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/binding/unused/global) diagnostics for globals used only in quoted code, such as `helper` in `:($MyPkg.helper($x))` or in a macro's `quote` that also contains `const` or `struct`.
 
 - Fixed false [`binding/undef/global`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/binding/undef/global) reports on the arguments of a short-form inner constructor in a `@kwdef` struct:
   ```julia
@@ -76,6 +75,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   ```
   Problems in the body of such a constructor, which were silently ignored, are now reported as well.
   (Closed https://github.com/aviatesk/JETLS.jl/issues/1158)
+
+- Fixed false positive [`binding/unused/global`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/binding/unused/global) diagnostics for globals used only in quoted code, such as `helper` in `:($MyPkg.helper($x))` or in a macro's `quote` that also contains `const` or `struct`.
+
+- Fixed false [`binding/unused/local`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/binding/unused/local) reports for local variables used only in quoted code within `Threads.@spawn`, such as `x` in `Threads.@spawn g(:(h($x)))`.
 
 - Fixed references and rename missing the names interpolated into quoted code within many macro calls.
   For example, renaming `val` or `name` below changed only its definition and broke the code:
@@ -89,7 +92,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   end
   ```
   References and rename also missed the names used next to several interpolated arguments, such as `helper` in `:(f($a, $b) = helper($a, $b))`, and those interpolated into a quote within other quoted code, such as `x` in `@eval f(x) = :(g($x))`.
-- Fixed false [`binding/unused/local`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/binding/unused/local) reports for local variables used only in quoted code within `Threads.@spawn`, such as `x` in `Threads.@spawn g(:(h($x)))`.
 
 ## 2026-12-18
 
