@@ -105,6 +105,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Fixed hover and inlay hints showing the types of internal variables for the argument of `x -> ...` when its type is unknown, and for the right-hand side of destructuring assignments.
   For example, `x` in `f(xs) = foreach(x -> println(x), xs)` was shown as `Core.OpaqueClosure{Tuple{Any}, Nothing}`, and `xs` in `a, b = xs` as `Union{Int64, Vector{Int64}}` instead of `Vector{Int64}`.
 
+- Fixed hover on an unannotated vararg argument, such as `x` in `f(x...) = x`, showing `Core.TypeofVararg`.
+  The inlay hint `x::TypeofVararg` on `(x...) -> x` is fixed as well.
+
 ## 2026-12-18
 
 - Commit: [`3c2566a`](https://github.com/aviatesk/JETLS.jl/commit/3c2566a)

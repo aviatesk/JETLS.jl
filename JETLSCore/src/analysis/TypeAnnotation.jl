@@ -2300,6 +2300,7 @@ function tmerge_at_range(ctx::InferredTreeContext, rng::UnitRange{<:Integer})
         # range; `tmerge`ing `Const(Type{T})` into `Const(T)` would surface
         # `Union{T, Type{T}}` for def-site name queries.
         is_synthetic_typeof_scaffolding(st) && continue
+        is_synthetic_vararg_type(st) && continue
         typ = typ === nothing ? ntyp : CC.tmerge(ntyp, typ)
     end
     return typ
@@ -2330,6 +2331,15 @@ function is_synthetic_typeof_scaffolding(st::SyntaxTree)
     c1 = st[1]
     JS.head(c1) === :core || return false
     return get_name_val(c1) == JL.TypeEqOf
+end
+
+# An unannotated `x...` is lowered to `x::Vararg{Any}`, whose type is located at `x`. Its
+# `Vararg` is `:core`, unlike that of a user-written `Vararg{Any}`.
+function is_synthetic_vararg_type(st::SyntaxTree)
+    JS.head(st) === :call || return false
+    JS.numchildren(st) >= 2 || return false
+    c2 = st[2]
+    return JS.head(c2) === :core && get_name_val(c2) == "Vararg"
 end
 
 """
