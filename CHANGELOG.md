@@ -132,6 +132,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Fixed method signature completion not showing the return type of methods without a docstring.
 
+- Fixed a memory leak where hover, inlay hints and other type-aware features kept a small amount of memory for each closure in the analyzed code every time they analyzed it, so that the memory usage of the server grew as you kept editing.
+
 ## 2026-12-18
 
 - Commit: [`3c2566a`](https://github.com/aviatesk/JETLS.jl/commit/3c2566a)
