@@ -127,6 +127,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Fixed hover, inlay hints and other type-aware features not working on code that calls a local function with a wrong number of arguments when the types of its parameters can't be inferred, such as `f(y) = (g(x::typeof(y)) = x; g(1, 2))`.
 
+- Fixed method signature completion not showing the return type of methods without a docstring.
+
 ## 2026-12-18
 
 - Commit: [`3c2566a`](https://github.com/aviatesk/JETLS.jl/commit/3c2566a)
