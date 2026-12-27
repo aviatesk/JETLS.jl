@@ -1830,6 +1830,15 @@ end
         @test any(m -> occursin("undef_b", m), undef_msgs)
     end
 
+    @testset "quoted code in `Threads.@spawn`" begin
+        @test isempty(get_lowering_diagnostics("""
+            function f()
+                x = 1
+                return Threads.@spawn identity(:(g(\$x)))
+            end
+            """; context_module = @__MODULE__))
+    end
+
     @testset "`\$` in `@atomic` does not suppress sibling lowering diagnostics" begin
         for code in ("""
                 function f(x)

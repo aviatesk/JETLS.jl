@@ -3722,7 +3722,7 @@ function update_unresolved_names!(
         resolution = resolve_inert_tree(context_module, world, content; hard_scope)
         resolution === nothing || return nothing
         # leaves out the interpolated code, which is resolved where it is evaluated
-        template, _ = prepare_inert_template(content; preserve_nested_interpolations = true)
+        template, _ = prepare_inert_template(content)
         collect_unresolved_names!(unresolved, template)
         return nothing
     end

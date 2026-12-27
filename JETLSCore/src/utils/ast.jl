@@ -218,21 +218,38 @@ end
 
 _is_empty_non_leaf(st0::SyntaxTree) = !JS.is_leaf(st0) && JS.numchildren(st0) == 0
 
-function _unwrap_interpolations(st::SyntaxTree)
+# The quote depth of the children of `st`, which is itself at `quote_depth`. `@eval` quotes its
+# input unless it is quoted itself. It is matched by name, since the macro stubs that unwrap
+# interpolations don't know the context module.
+function children_quote_depth(st::SyntaxTree, quote_depth::Int)
     k = JS.head(st)
-    if k === :$
+    if k === :quote
+        return quote_depth + 1
+    elseif k === :$
+        return max(0, quote_depth - 1)
+    elseif (k === :macrocall && quote_depth == 0 && JS.numchildren(st) >= 1 &&
+            endswith(macro_name_text(st[1]), "@eval"))
+        return 1
+    end
+    return quote_depth
+end
+
+function _unwrap_interpolations(st::SyntaxTree, quote_depth::Int)
+    k = JS.head(st)
+    if k === :$ && quote_depth == 0
         if JS.numchildren(st) >= 1
-            new_child, _ = _unwrap_interpolations(st[1])
+            new_child, _ = _unwrap_interpolations(st[1], quote_depth)
             return (new_child, true)
         end
         return (st, false)
     elseif JS.is_leaf(st)
         return (st, false)
     end
+    child_depth = children_quote_depth(st, quote_depth)
     new_children = SyntaxList()
     changed = false
     for child in JS.children(st)
-        new_child, child_changed = _unwrap_interpolations(child)
+        new_child, child_changed = _unwrap_interpolations(child, child_depth)
         changed |= child_changed
         push!(new_children, new_child)
     end
@@ -240,12 +257,16 @@ function _unwrap_interpolations(st::SyntaxTree)
 end
 
 """
-Return a tree where `:\$` interpolation nodes are replaced by their content.
+    unwrap_interpolations(st::SyntaxTree, quote_depth::Int=0) -> SyntaxTree
+
+Return a tree where the `:\$` interpolation nodes outside of quoted code are replaced by
+their content. Those that interpolate into a quote are kept, whether the quote is within
+`st`, e.g. `:(f(\$x))`, or encloses it, which `quote_depth` tells.
 Unlike `without_heads` which removes nodes entirely, this preserves the child
 so that parent nodes (e.g. dot expressions like `x.\$name`) remain well-formed.
 """
-function unwrap_interpolations(st::SyntaxTree)
-    return first(_unwrap_interpolations(st))
+function unwrap_interpolations(st::SyntaxTree, quote_depth::Int = 0)
+    return first(_unwrap_interpolations(st, quote_depth))
 end
 
 function is_macrocall_st0(st0::SyntaxTree, names::AbstractString...; from::Union{Nothing,Module}=nothing)
@@ -591,8 +612,10 @@ end
 function _remove_macrocalls(
         context_module::Union{Nothing,Module}, world::UInt, st0::SyntaxTree;
         strip_static::Bool = false,
-        removed_macro_ranges::Union{Nothing,Vector{UnitRange{Int}}} = nothing
+        removed_macro_ranges::Union{Nothing,Vector{UnitRange{Int}}} = nothing,
+        quote_depth::Int = 0
     )
+    child_depth = children_quote_depth(st0, quote_depth)
     if JS.head(st0) === :macrocall
         is_new_style = context_module !== nothing &&
             is_new_style_macrocall0(context_module, world, st0)
@@ -606,7 +629,8 @@ function _remove_macrocalls(
             changed = false
             for i = 2:JS.numchildren(st0)
                 child, child_changed = _remove_macrocalls(
-                    context_module, world, st0[i]; strip_static, removed_macro_ranges)
+                    context_module, world, st0[i]; strip_static, removed_macro_ranges,
+                    quote_depth = child_depth)
                 changed |= child_changed
                 push!(new_children, child)
             end
@@ -620,7 +644,8 @@ function _remove_macrocalls(
         if stripped !== nothing
             stripped === st0 && return st0, false
             return first(_remove_macrocalls(
-                context_module, world, stripped; strip_static, removed_macro_ranges)), true
+                context_module, world, stripped; strip_static, removed_macro_ranges,
+                quote_depth)), true
         end
         # Resolved even without `removed_macro_ranges`, e.g. within the arguments of another
         # removed macrocall, to keep the hard scope of `HARD_SCOPE_ARGUMENT_MACRO_NAMES`
@@ -647,11 +672,13 @@ function _remove_macrocalls(
             # macros that build a quoted expression, etc.). Once we lift the
             # arguments out of the macrocall into a bare `block`, any surviving
             # `$` would be out of context and fail lowering, so unwrap
-            # interpolations on the lifted child.
+            # interpolations on the lifted child, except those that interpolate
+            # into a quote in or around the macrocall.
             stripped, _ = _remove_macrocalls(
                 context_module, world, st0[i]; strip_static,
-                removed_macro_ranges = ordinary_arguments ? removed_macro_ranges : nothing)
-            arg = _unwrap_interpolations(stripped)[1]
+                removed_macro_ranges = ordinary_arguments ? removed_macro_ranges : nothing,
+                quote_depth)
+            arg = unwrap_interpolations(stripped, quote_depth)
             if takes_options && i < nargs && is_name_value_argument(arg)
                 arg = arg[2]
             end
@@ -679,7 +706,8 @@ function _remove_macrocalls(
         child_context = JS.head(st0) === :module && JS.head(c) === :block ?
             inner_context : context_module
         nc, cc = _remove_macrocalls(
-            child_context, world, c; strip_static, removed_macro_ranges)
+            child_context, world, c; strip_static, removed_macro_ranges,
+            quote_depth = child_depth)
         changed |= cc
         push!(new_children, nc)
     end
@@ -691,7 +719,7 @@ function _remove_macrocalls(
             filter!(r -> !(r ⊆ lambda_range), removed_macro_ranges)
             push!(removed_macro_ranges, lambda_range)
         end
-        lambda = unwrap_interpolations(new_children[2])
+        lambda = unwrap_interpolations(new_children[2], quote_depth)
         return JL.@ast(_, st0, [:block new_children[1] lambda]), true
     end
     return (changed ? BS.@mknode(st0; children=new_children) : st0, changed)

@@ -77,6 +77,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   Problems in the body of such a constructor, which were silently ignored, are now reported as well.
   (Closed https://github.com/aviatesk/JETLS.jl/issues/1158)
 
+- Fixed references and rename missing the names interpolated into quoted code within many macro calls.
+  For example, renaming `val` or `name` below changed only its definition and broke the code:
+  ```julia
+  macro m()
+      val = gensym()
+      return :(@views $val[1])
+  end
+  for name in (:f, :g)
+      @eval Base.@constprop :none $name(x) = x
+  end
+  ```
+  References and rename also missed the names used next to several interpolated arguments, such as `helper` in `:(f($a, $b) = helper($a, $b))`, and those interpolated into a quote within other quoted code, such as `x` in `@eval f(x) = :(g($x))`.
+- Fixed false [`binding/unused/local`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/binding/unused/local) reports for local variables used only in quoted code within `Threads.@spawn`, such as `x` in `Threads.@spawn g(:(h($x)))`.
+
 ## 2026-12-18
 
 - Commit: [`3c2566a`](https://github.com/aviatesk/JETLS.jl/commit/3c2566a)
