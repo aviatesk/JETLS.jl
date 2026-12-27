@@ -291,6 +291,22 @@ end
         end
     end
 
+    @testset "`@generated` function with interpolation" begin
+        type_annotate("@generated gen(x) = :(x + \$(1 + 2))")
+        let code = """
+            function gen(x)
+                if @generated
+                    :(x + \$(1 + 2))
+                else
+                    3 + 4
+                end
+            end
+            """
+            _, ctx = type_annotate(code)
+            @test widenconst(get_type_for_range(ctx, range_of(code, "3 + 4"))) === Int
+        end
+    end
+
     # Those that Julia couldn't define here are typed as `Any`, and the rest of the code is
     # still inferred (aviatesk/JETLS.jl#1149).
     @testset "`ccall` and `@cfunction`" begin
@@ -2106,6 +2122,43 @@ end
                     _, ctx = type_annotate(code)
                     outer_rng = range_of_kind(code, :if)
                     @test widenconst(get_type_for_range(ctx, outer_rng)) === Nothing
+                end
+            end
+        end
+
+        # A closure defined inside a branching expression returns to its caller, so its
+        # return value must not contribute to the value of the expression, even when a
+        # user-written `return` wraps the whole expression.
+        @testset "closure inside branching expression" begin
+            for (ex, expected) in (
+                    ("b ? [string(x) for x in xs] : String[]", Vector{String}),
+                    ("b ? [x for x in xs if x > 0] : xs", Vector{Int}),
+                    ("b ? map(x -> string(x), xs) : String[]", Vector{String}),
+                    ("if b; map(xs) do x; return string(x); end; else; String[]; end", Vector{String}),
+                    ("if b; g(y) = string(y); g(1); 1.0; else; 2.0; end", Float64),
+                    # These closures aren't converted to `OpaqueClosure`s
+                    ("if b; g(y, z=1) = string(y); g(1); 1.0; else; 2.0; end", Float64),
+                    ("if b; g(y::Int) = 1; g(y::String) = :a; g(1); 1.0; else; 2.0; end", Float64))
+                @testset "$ex" begin
+                    for body in (ex, "z = $ex\n    z", "return $ex")
+                        code = "function f(b::Bool, xs::Vector{Int})\n    $body\nend"
+                        _, ctx = type_annotate(code)
+                        rng = range_of_kind(code, :if)
+                        @test widenconst(get_type_for_range(ctx, rng)) === expected
+                    end
+                end
+            end
+            @testset "branching expression inside a closure" begin
+                let code = """
+                    function f(b::Bool, xs::Vector{Int})
+                        map(xs) do x
+                            b ? map(y -> string(y), xs) : nothing
+                        end
+                    end
+                    """
+                    _, ctx = type_annotate(code)
+                    rng = range_of_kind(code, :if)
+                    @test widenconst(get_type_for_range(ctx, rng)) === Union{Vector{String}, Nothing}
                 end
             end
         end

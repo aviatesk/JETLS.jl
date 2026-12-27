@@ -1383,7 +1383,9 @@ function is_core_define_method_call(st::SyntaxTree)
     JS.head(st) === :call || return false
     JS.numchildren(st) >= 1 || return false
     callee = st[1]
-    JS.head(callee) === :core || return false
+    # An interpolation in `@generated` functions is lowered to a call of `(core _expr)`,
+    # which isn't a leaf and thus has no name.
+    JS.head(callee) === :core && JS.is_leaf(callee) || return false
     return get_name_val(callee) == "define_method"
 end
 
@@ -1674,6 +1676,7 @@ function InferredTreeContext(
     by_byte_range = Dict{UnitRange{Int}, Vector{SyntaxTree}}()
     return_first_bytes = Int[]
     return_nodes = SyntaxTree[]
+    return_method_ranges = Dict{SyntaxTree,UnitRange{Int}}()
 
     traverse(inferred_tree) do st
         rng = JS.byte_range(st)
@@ -1681,6 +1684,10 @@ function InferredTreeContext(
         if JS.head(st) === :return
             push!(return_first_bytes, JS.first_byte(st))
             push!(return_nodes, st)
+        end
+        body_tree = @something method_body_tree(st) return nothing
+        for stmt in JS.children(code_info_stmts(body_tree))
+            JS.head(stmt) === :return && (return_method_ranges[stmt] = rng)
         end
         return nothing
     end
@@ -1700,7 +1707,7 @@ function InferredTreeContext(
 
     return InferredTreeContext(
         inferred_tree, annotations, surface_kind_index, by_byte_range,
-        macrocall_types, return_first_bytes, return_nodes,
+        macrocall_types, return_first_bytes, return_nodes, return_method_ranges,
         user_return_form_ranges, oc_body_scope, oc_argument_binding_types)
 end
 
@@ -2137,7 +2144,9 @@ end
 # User-written `:return`s strictly inside `rng` exit the function and must
 # not contribute (e.g. `out = if cond; return X; end` — the if's value is
 # `Nothing`, not `Union{Nothing, typeof(X)}`). They're filtered via
-# `ctx.user_return_form_ranges` containment.
+# `ctx.user_return_form_ranges` containment. Neither must the `:return`s of a closure
+# defined inside `rng` (e.g. `b ? [string(x) for x in xs] : String[]`), which are
+# filtered via `ctx.return_method_ranges`.
 function type_for_branching(ctx::InferredTreeContext, rng::UnitRange{<:Integer})
     typ = nothing
     # (1) equality match — any lowered kind, including merge-slot `:(=)`.
@@ -2146,8 +2155,9 @@ function type_for_branching(ctx::InferredTreeContext, rng::UnitRange{<:Integer})
         ntyp = @something get(ctx.annotations.types, st, nothing) continue
         typ = typ === nothing ? ntyp : CC.tmerge(ntyp, typ)
     end
-    # (2) containment match — `:return` strictly inside `rng`, excluding
-    #     user-written returns whose exit doesn't contribute to `rng`'s value.
+    # (2) containment match — `:return` strictly inside `rng`, excluding the returns of
+    #     closures defined inside `rng` and user-written returns, whose exit doesn't
+    #     contribute to `rng`'s value.
     rng_start = rng.start
     rng_stop = rng.stop
     lo = searchsortedfirst(ctx.return_first_bytes, rng_start)
@@ -2158,6 +2168,8 @@ function type_for_branching(ctx::InferredTreeContext, rng::UnitRange{<:Integer})
         last_byte = JS.last_byte(st)
         last_byte > rng_stop && continue
         first_byte == rng_start && last_byte == rng_stop && continue # already counted
+        method_rng = get(ctx.return_method_ranges, st, nothing)
+        method_rng !== nothing && strictly_contains(rng, method_rng) && continue
         form_rng = find_outermost_user_return_form(
             ctx.user_return_form_ranges, first_byte:last_byte)
         form_rng !== nothing && strictly_contains(rng, form_rng) && continue

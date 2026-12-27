@@ -91,6 +91,10 @@ struct InferredTreeContext
     # `user_return_form_ranges` below — @mlechu's idea.
     return_first_bytes::Vector{Int}
     return_nodes::Vector{SyntaxTree}
+    # For each `:return` node in a method body, the byte range of the method definition,
+    # closures included. Used by `type_for_branching` to exclude the `:return`s of the
+    # closures defined inside the queried range.
+    return_method_ranges::Dict{SyntaxTree,UnitRange{Int}}
     # Byte ranges of every user-written `:return` surface form in `st3`
     # (`st3` not `st0` so macro-expansion-introduced `:return`s are included).
     # Consumed by `type_for_branching`.

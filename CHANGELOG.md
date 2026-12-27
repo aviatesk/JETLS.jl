@@ -96,6 +96,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Fixed hover and inlay hints showing `Core.CodeInfo` in the type of the body of a short-form method definition.
   For example, `x` in the body of `f(x::Int) = x` was shown as `Union{Int64, Core.CodeInfo}` instead of `Int64`.
 
+- Fixed inlay hints on branching expressions, such as `if` blocks and `cond ? a : b`, including the return types of the closures defined inside them.
+  For example, `b ? [string(x) for x in xs] : String[]` was shown as `Union{String, Vector{String}}` instead of `Vector{String}`.
+
 ## 2026-12-18
 
 - Commit: [`3c2566a`](https://github.com/aviatesk/JETLS.jl/commit/3c2566a)
