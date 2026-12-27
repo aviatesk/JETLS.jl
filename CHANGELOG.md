@@ -65,6 +65,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Fixed `client:supports_method(...)` returning `false` in Neovim's `LspAttach` event for LSP features such as inlay hints, code actions and formatting.
   Configurations that check it there, such as the inlay hint toggle of [kickstart.nvim](https://github.com/nvim-lua/kickstart.nvim) and the format-on-save example of `:help lsp-attach`, silently skipped their setup for JETLS.
   (Closed https://github.com/aviatesk/JETLS.jl/issues/1157)
+- Fixed false positive [`binding/unused/global`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/binding/unused/global) diagnostics for globals used only in quoted code, such as `helper` in `:($MyPkg.helper($x))` or in a macro's `quote` that also contains `const` or `struct`.
 
 - Fixed false [`binding/undef/global`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/binding/undef/global) reports on the arguments of a short-form inner constructor in a `@kwdef` struct:
   ```julia
