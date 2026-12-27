@@ -66,6 +66,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   Configurations that check it there, such as the inlay hint toggle of [kickstart.nvim](https://github.com/nvim-lua/kickstart.nvim) and the format-on-save example of `:help lsp-attach`, silently skipped their setup for JETLS.
   (Closed https://github.com/aviatesk/JETLS.jl/issues/1157)
 
+- Fixed false [`binding/undef/global`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/binding/undef/global) reports on the arguments of a short-form inner constructor in a `@kwdef` struct:
+  ```julia
+  @kwdef struct A
+      x::Int = 1
+      A(y) = new(y)  # `y` was reported as undefined
+  end
+  ```
+  Problems in the body of such a constructor, which were silently ignored, are now reported as well.
+  (Closed https://github.com/aviatesk/JETLS.jl/issues/1158)
+
 ## 2026-12-18
 
 - Commit: [`3c2566a`](https://github.com/aviatesk/JETLS.jl/commit/3c2566a)
