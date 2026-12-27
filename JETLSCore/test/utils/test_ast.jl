@@ -770,6 +770,32 @@ end
     end
 end
 
+@testset "`remove_macrocalls` keeps interpolations into quoted code" begin
+    world = Base.get_world_counter()
+    for (code, ninterpolations) in (
+            ("@m \$x", 0),
+            ("@m(x) do\n    \$y\nend", 0),
+            # a quote around the macrocall
+            (":(@m \$x)", 1),
+            (":(@m(x) do\n    \$y\nend)", 1),
+            (":(f(\$(@m \$x)))", 1),
+            # a quote in the arguments
+            ("@m \$x :(f(\$y))", 1),
+            (":(@m :(f(\$\$x)))", 2),
+            # the implicit quote of `@eval`
+            ("Base.@eval @m \$x", 1),
+            ("@m Base.@eval f(\$x)", 1))
+        st0 = jlparse(code; rule=:statement)
+        transformed = JETLSCore.remove_macrocalls(varargs_macro_context, world, st0)
+        count = Ref(0)
+        JETLSCore.traverse(transformed) do node
+            count[] += JS.head(node) === :$
+            return nothing
+        end
+        @test count[] == ninterpolations
+    end
+end
+
 select_target_identifier(code::AbstractString, pos::Int) = JETLSCore.select_target_identifier(jlparse(code), pos)
 function get_target_identifier(code::AbstractString; kwargs...)
     clean_code, positions = JETLSCore.get_text_and_positions(code; kwargs...)

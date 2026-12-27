@@ -414,6 +414,59 @@ end
         end
     end
 
+    @testset "rename with macrocall and quoted code" begin
+        for (code, n) in (
+                """
+                func(│xxx│) = :(@views g(\$│xxx│))
+                """ => 4,
+                """
+                func(│xxx│) = :(@mymacro(g) do
+                    \$│xxx│
+                end)
+                """ => 4,
+                """
+                func(│xxx│) = @static true ? :(g(\$│xxx│)) : nothing
+                """ => 4,
+                """
+                for │xxx│ in (:a, :b)
+                    @eval Base.@constprop :none \$│xxx│(x) = x
+                end
+                """ => 4,
+                """
+                @static if true
+                    for │xxx│ in (:a, :b)
+                        @eval \$│xxx│(x) = x
+                    end
+                end
+                """ => 4,
+                # an interpolation into a quote nested in another refers to the quoted code
+                """
+                @eval func(\$a, \$b, │xxx│) = :(g(\$│xxx│))
+                """ => 4,
+                """
+                @eval macro \$name(│xxx│)
+                    return :(g(\$(esc(│xxx│))))
+                end
+                """ => 4,
+                """
+                macro m(name)
+                    return :(\$name(│xxx│) = :(g(\$│xxx│)))
+                end
+                """ => 4,
+            )
+            (; fi, positions, furi, rename_binding) = local_rename_testcase(server, code, n, @__MODULE__)
+            renamed = replace(JETLSCore.document_text(fi), "xxx" => "yyy")
+            for pos in positions
+                (; result, error) = rename_binding(pos, "yyy")
+                @test result isa WorkspaceEdit && isnothing(error)
+                for (uri, edits) in result.changes
+                    @test furi == uri
+                    @test apply_edits(fi, edits) == renamed
+                end
+            end
+        end
+    end
+
     # aviatesk/JETLS.jl#1052
     @testset "rename with cmd literal or lazy string" begin
         for (code, n) in (

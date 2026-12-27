@@ -609,7 +609,7 @@ struct InertResolution
     st3::SyntaxTree
     st0::SyntaxTree # the tree `st3` is lowered from
     argument_remap::Dict{JL.BindingInfo,SyntaxTree}
-    placeholder_name::String
+    placeholder_names::Set{String}
     source_range::UnitRange{Int}
 end
 
@@ -633,70 +633,72 @@ function synthetic_parameter_remap(
     return remap
 end
 
-function _make_inert_placeholder(st0::SyntaxTree, placeholder_name::String)
-    return newleaf(st0, :identifier, placeholder_name)
+# Placeholders for the interpolations in a quote, one for each interpolated expression, so
+# that e.g. the arguments of `f($a, $b) = ...` have distinct names
+struct InertPlaceholders
+    used_names::Set{String} # the names that the quote uses, which are not available
+    names::Dict{String,String} # source text of an interpolation => its placeholder name
 end
 
-function _mask_inert_interpolations(
-        st0::SyntaxTree, placeholder_name::String, preserve_nested_interpolations::Bool,
-        quote_depth::Int = 0
+function make_inert_placeholder!(placeholders::InertPlaceholders, st0::SyntaxTree)
+    name = get!(placeholders.names, JS.sourcetext(st0)) do
+        # Later lowering may intern this name, so reuse candidates across independent analyses.
+        index = length(placeholders.names)
+        while true
+            candidate = string("##JETLS_UNQUOTE_PLACEHOLDER#", string(index))
+            if candidate ∉ placeholders.used_names
+                push!(placeholders.used_names, candidate)
+                return candidate
+            end
+            index += 1
+        end
+    end
+    return newleaf(st0, :identifier, name)
+end
+
+function _mask_inert_interpolations!(
+        placeholders::InertPlaceholders, st0::SyntaxTree, quote_depth::Int = 0
     )
     kind = JS.head(st0)
-    if kind === :$
-        if preserve_nested_interpolations && quote_depth > 0
-            return (st0, false)
-        end
-        return (_make_inert_placeholder(st0, placeholder_name), true)
+    if kind === :$ && quote_depth == 0
+        return (make_inert_placeholder!(placeholders, st0), true)
     elseif JS.is_leaf(st0)
         return (st0, false)
     end
 
-    child_quote_depth = quote_depth + (kind === :quote)
+    child_quote_depth = quote_depth + (kind === :quote) - (kind === :$)
     new_children = SyntaxList()
     changed = false
     for child in JS.children(st0)
-        new_child, child_changed = _mask_inert_interpolations(
-            child, placeholder_name, preserve_nested_interpolations, child_quote_depth)
+        new_child, child_changed = _mask_inert_interpolations!(
+            placeholders, child, child_quote_depth)
         changed |= child_changed
         push!(new_children, new_child)
     end
     return (changed ? BS.@mknode(st0; children=new_children) : st0, changed)
 end
-mask_inert_interpolations(
-    st0::SyntaxTree, placeholder_name::String; preserve_nested_interpolations::Bool = false
-) = first(_mask_inert_interpolations(st0, placeholder_name, preserve_nested_interpolations))
 
-# Replace direct interpolation subtrees in quoted code with a synthetic identifier so
-# scope resolution cannot reinterpret interpolation values as free names. With
-# `preserve_nested_interpolations`, interpolations enclosed by nested quotes are kept
-# for JuliaLowering to resolve in the inert template's execution scope.
+# Replace direct interpolation subtrees in quoted code with synthetic identifiers so
+# scope resolution cannot reinterpret interpolation values as free names. Interpolations
+# into nested quotes are kept for JuliaLowering to resolve in the inert template's
+# execution scope.
 function prepare_inert_template(
         st0::SyntaxTree;
-        parameters::Dict{String,SyntaxTree} = Dict{String,SyntaxTree}(),
-        preserve_nested_interpolations::Bool = false
+        parameters::Dict{String,SyntaxTree} = Dict{String,SyntaxTree}()
     )
-    names = collect_identifier_names!(Set{String}(keys(parameters)), st0)
-    # Later lowering may intern this name, so reuse candidates across independent analyses.
-    index = 0
-    placeholder_name = "##JETLS_UNQUOTE_PLACEHOLDER#0"
-    while placeholder_name in names
-        index += 1
-        placeholder_name = string("##JETLS_UNQUOTE_PLACEHOLDER#", string(index))
-    end
-    template = mask_inert_interpolations(
-        st0, placeholder_name; preserve_nested_interpolations)
-    return template, placeholder_name
+    used_names = collect_identifier_names!(Set{String}(keys(parameters)), st0)
+    placeholders = InertPlaceholders(used_names, Dict{String,String}())
+    template, _ = _mask_inert_interpolations!(placeholders, st0)
+    return template, Set{String}(values(placeholders.names))
 end
 
 function resolve_inert_tree(
         context_module::Module, world::UInt, content::SyntaxTree;
         parameters::Dict{String,SyntaxTree} = Dict{String,SyntaxTree}(),
         hard_scope::Bool = false,
-        soft_scope::Bool = false,
-        preserve_nested_interpolations::Bool = false
+        soft_scope::Bool = false
     )
-    template, placeholder_name = prepare_inert_template(
-        content; parameters, preserve_nested_interpolations)
+    template, placeholder_names = prepare_inert_template(content; parameters)
     input = if hard_scope || !isempty(parameters)
         parameter_nodes = SyntaxList()
         for (name, source) in parameters
@@ -717,7 +719,7 @@ function resolve_inert_tree(
     argument_remap = synthetic_parameter_remap(ires.ctx3, ires.st3, parameters)
     source_range = JS.byte_range(content)
     return InertResolution(
-        ires.ctx3, ires.st3, ires.st0, argument_remap, placeholder_name, source_range)
+        ires.ctx3, ires.st3, ires.st0, argument_remap, placeholder_names, source_range)
 end
 
 """
@@ -811,8 +813,7 @@ function collect_generated_inert_resolutions(
         end
         generator === nothing && return nothing
         resolution = resolve_inert_tree(generator.context_module, world, content;
-            parameters=generator.args, hard_scope=true,
-            preserve_nested_interpolations=true)
+            parameters=generator.args, hard_scope=true)
         resolution === nothing || push!(resolutions, resolution)
         return nothing
     end
@@ -1002,7 +1003,7 @@ function select_inert_target_binding(
         source = get(resolution.argument_remap, binfo, nothing)
         if source !== nothing
             return (; ctx3, st3, st0, binding=source, target_range = JS.byte_range(binding))
-        elseif !binfo.is_internal && binfo.name != resolution.placeholder_name
+        elseif !binfo.is_internal && binfo.name ∉ resolution.placeholder_names
             return (; ctx3=resolution.ctx3, st3=resolution.st3, resolution.st0, binding,
                 target_range = JS.byte_range(binding))
         end
@@ -1021,7 +1022,7 @@ function select_inert_target_binding(
     binding = @something resolved_binding_at(resolution, offset) return nothing
     binfo = JL.get_binding(resolution.ctx3, binding)
     binfo.is_internal && return nothing
-    binfo.name == resolution.placeholder_name && return nothing
+    binfo.name in resolution.placeholder_names && return nothing
     binfo.kind === :global && policy === :unresolved && return nothing
     return (; ctx3=resolution.ctx3, st3=resolution.st3, resolution.st0, binding,
               target_range=JS.byte_range(binding))

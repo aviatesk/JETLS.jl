@@ -758,7 +758,7 @@ function collect_resolved_inert_globals!(
     for (binfo, boccs) in resolved_occurrences
         binfo.kind === :global || continue
         binfo.is_internal && continue
-        binfo.name == resolution.placeholder_name && continue
+        binfo.name in resolution.placeholder_names && continue
         target = get!(Set{BindingOccurrence}, occurrences, binfo)
         for occurrence in boccs
             JS.byte_range(occurrence.tree) ⊆ resolution.source_range || continue
