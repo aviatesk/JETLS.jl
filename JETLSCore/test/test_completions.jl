@@ -959,6 +959,12 @@ module completion_deprecated_user
 using ..completion_deprecated_owner
 end
 
+module completion_method_resolve
+"Area of a rectangle."
+area(w::Float64, h::Float64) = w * h
+scale(k::Float64, x::Float64) = k * x
+end
+
 @testset "global completion of deprecated bindings" begin
     is_deprecated(item::CompletionItem) =
         item.tags !== nothing && CompletionItemTag.Deprecated in item.tags
@@ -2025,6 +2031,32 @@ get_newText(item::CompletionItem) =
             end
             @test cnt[] == 1
         end
+    end
+
+    @testset "resolve with and without a docstring" begin
+        context = CompletionContext(;
+            triggerKind = CompletionTriggerKind.TriggerCharacter,
+            triggerCharacter = "(")
+        cnt = Ref(0)
+        for (text, docstring) in (
+                ("area(│", "Area of a rectangle."),
+                ("scale(│", nothing))
+            with_completion_items(text;
+                    context, context_module = completion_method_resolve) do (; result, state)
+                item = JETLSCore.resolve_completion_item(state, only(result.items))
+                @test item.detail == " -> Float64"
+                @test item.labelDetails.detail == " -> Float64"
+                documentation = item.documentation.value
+                @test occursin("$(item.label) -> Float64", documentation)
+                if docstring === nothing
+                    @test endswith(documentation, "```\n")
+                else
+                    @test occursin("---\n$docstring", documentation)
+                end
+                cnt[] += 1
+            end
+        end
+        @test cnt[] == 2
     end
 
     @testset "Tolerate invalid calls with `Union{}`-inferred call argument types" begin
