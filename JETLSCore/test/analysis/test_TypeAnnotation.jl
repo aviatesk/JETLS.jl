@@ -1378,6 +1378,21 @@ end
         end
     end
 
+    @testset "vararg parameter doesn't get the type `Vararg{Any}`" begin
+        for code in ("f(x...) = x", "function f(n, x...); g(n, x...); end",
+                "f(itr) = foreach((x...) -> println(x), itr)", "f(itr) = foreach((a, x...) -> x, itr)")
+            @testset "$code" begin
+                _, ctx = type_annotate(code)
+                rng = first(range_of(code, "x..."))
+                @test get_type_for_range(ctx, rng:rng) === nothing
+            end
+        end
+        let code = "f() = Vararg{Int}"
+            _, ctx = type_annotate(code)
+            @test get_type_for_range(ctx, range_of(code, "Vararg{Int}")) === Core.Const(Vararg{Int})
+        end
+    end
+
     @testset "OC construction noise at user expression byte range" begin
         @testset "comprehension with typed iterator yield" begin
             let code = "let xs = rand(3); [yld for yld::Float64 in xs]; end"
