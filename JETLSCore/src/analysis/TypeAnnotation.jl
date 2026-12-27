@@ -1549,8 +1549,22 @@ function eval_method_sig_type(
         cache::MethodSigEvalCache, sparams::Vector{TypeVar}
     )
     val = eval_method_sig_value(expr, src, context_module, world, cache)
+    val isa Core.TypeofVararg && return vararg_slot_type(val, sparams)
     val isa Type || val isa TypeVar || return Any
     return close_method_sig_typevars(val, sparams)
+end
+
+# The slot of a vararg argument holds the tuple of the values. As in CC, only the element
+# type is closed: closing the tuple would apply the diagonal rule to `T` and exclude
+# `f(Real, 1, 2.0)` for `f(::Type{T}, xs::T...) where T`.
+function vararg_slot_type(vararg::Core.TypeofVararg, sparams::Vector{TypeVar})
+    elt = close_method_sig_typevars(Base.unwrapva(vararg), sparams)
+    n = isdefined(vararg, :N) ? vararg.N : nothing
+    return try
+        n isa Int ? Tuple{Vararg{elt,n}} : Tuple{Vararg{elt}}
+    catch # e.g. `Vararg{Union{},2}`
+        Any
+    end
 end
 
 function close_method_sig_typevars(@nospecialize(typ), sparams::Vector{TypeVar})

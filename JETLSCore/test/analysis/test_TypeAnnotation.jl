@@ -309,6 +309,30 @@ end
 
     # Those that Julia couldn't define here are typed as `Any`, and the rest of the code is
     # still inferred (aviatesk/JETLS.jl#1149).
+    @testset "vararg argument is typed as a tuple" begin
+        for (code, expected) in (
+                ("f(x...) = (x,)", Tuple),
+                ("f(n::Int, x::Int...) = (x,)", Tuple{Vararg{Int}}),
+                ("f(n::Int, x::Int...; k::Int=1) = (x,)", Tuple{Vararg{Int}}),
+                ("f(x::Vararg{Int,2}) = (x,)", Tuple{Int,Int}),
+                ("f(x::Vararg{T,N}) where {T,N} = (x,)", Tuple),
+                ("f(x::Vector{T}...) where T = (x,)", Tuple{Vararg{Vector}}),
+                # `T` may be abstract, so the values may have different types
+                ("f(::Type{T}, x::T...) where T<:Real = (x,)", Tuple{Vararg{Real}}),
+                ("f(x::Vararg{Union{},2}) = (x,)", Any))
+            @testset "$code" begin
+                _, ctx = type_annotate(code)
+                x = last(range_of(code, "(x,)")) - 2
+                @test widenconst(get_type_for_range(ctx, x:x)) == expected
+            end
+        end
+        let code = "f(n::Int, x::Int...) = n + x[1]"
+            _, ctx = type_annotate(code)
+            @test widenconst(get_type_for_range(ctx, range_of(code, "x[1]"))) === Int
+            @test widenconst(get_type_for_range(ctx, range_of(code, "n + x[1]"))) === Int
+        end
+    end
+
     @testset "`ccall` and `@cfunction`" begin
         let code = """
             function call_foo(ptr::Ptr{Cvoid})
