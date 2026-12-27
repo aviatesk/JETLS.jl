@@ -111,6 +111,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Fixed hover, inlay hints and other type-aware features treating a vararg argument as `Any` in the body of a method.
   For example, `x` and `x[1]` in `f(x::Int...) = x[1]` are now shown as `Tuple{Vararg{Int64}}` and `Int64`.
 
+- Fixed hover, inlay hints and other type-aware features not working on code with a closure argument annotated with a fixed-length `Vararg`, such as `(xs::Vararg{Int,2}) -> xs`.
+  With `(xs::Vararg{Int}) -> xs`, `xs` was shown as `Int64` instead of `Tuple{Vararg{Int64}}`.
+
 ## 2026-12-18
 
 - Commit: [`3c2566a`](https://github.com/aviatesk/JETLS.jl/commit/3c2566a)
