@@ -60,6 +60,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   This also removes the slowdown that the [`binding/unused/global`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/binding/unused/global) diagnostic added in 2026-12-18 on such code:
   for example, the lowering-based diagnostics of [JuliaInterpreter.jl](https://github.com/JuliaDebug/JuliaInterpreter.jl) now take about 25% less time than in [2026-12-18](#2026-12-18), and about 12% less than before it.
 
+- The first method signature completion of a session now takes about a quarter of the time or less to show its return type and documentation:
+  for example, about 0.2 seconds instead of 1.1 for `replace(` on Julia 1.13.
+
 ### Fixed
 
 - Fixed `client:supports_method(...)` returning `false` in Neovim's `LspAttach` event for LSP features such as inlay hints, code actions and formatting.
@@ -79,6 +82,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Fixed false positive [`binding/unused/global`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/binding/unused/global) diagnostics for globals used only in quoted code, such as `helper` in `:($MyPkg.helper($x))` or in a macro's `quote` that also contains `const` or `struct`.
 
 - Fixed false [`binding/unused/local`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/binding/unused/local) reports for local variables used only in quoted code within `Threads.@spawn`, such as `x` in `Threads.@spawn g(:(h($x)))`.
+
+- Fixed completion, hover and inlay hints showing wrong or imprecise types in scripts, notebooks and tests for code that reads a constant that full analysis does not evaluate, such as `NAMES` below:
+  ```julia
+  const NAMES = readlines("names.txt")
+  label(i::Int) = NAMES[i]
+  first_label(ids::Vector{Int}) = first(Iterators.map(label, ids))  # the return type was shown as `Union{}`
+  shout(ids::Vector{Int}) = [uppercase(name) for name in Iterators.map(label, ids)]  # `name` was shown as `Any`
+  ```
 
 - Fixed references and rename missing the names interpolated into quoted code within many macro calls.
   For example, renaming `val` or `name` below changed only its definition and broke the code:

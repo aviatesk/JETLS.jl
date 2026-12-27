@@ -3,6 +3,8 @@ using PrecompileTools
 # Full analysis in this module refers to it by its path `JETLSCore.__demo__` from within it
 module __demo__
 const JETLSCore = parentmodule(@__MODULE__)  # jetls: expect-line=binding/unused/global -- used by full analysis
+"Scale `ys` by `factor`."
+scale(factor::Float64, ys::Vector{Float64}) = [factor * y for y in ys]  # jetls: expect-line=binding/unused/global -- used by the workload
 end
 
 @setup_workload let
@@ -21,8 +23,10 @@ end
             out = foo.│
             return out
         end
+        scale(factor::Float64, ys::Vector{Float64}) = [factor * y for y in ys]
+        scale(│
     """)
-    position = only(positions)
+    property_position, signature_position = positions
     # opened in the language server and checked by `jetls check` below
     script_text = """
         struct Account
@@ -170,6 +174,14 @@ end
             end
 
             server = Server()
+            server.state.init_params = InitializeParams(;
+                processId = nothing, rootUri = nothing,
+                capabilities = ClientCapabilities(;
+                    textDocument = TextDocumentClientCapabilities(;
+                        completion = CompletionClientCapabilities(;
+                            completionItem = ClientCompletionItemOptions(;
+                                resolveSupport = ClientCompletionItemResolveOptions(;
+                                    properties = ["documentation", "detail", "kind", "labelDetails"]))))))
             uri = filepath2uri(filename)
             entry = ScriptAnalysisEntry(uri)
             request = AnalysisRequest(entry, uri, #=generation=#1, #=token=#nothing, #=notify=#false)
@@ -179,9 +191,16 @@ end
 
             fi = cache_file_info!(server, uri, #=version=#1, live_text)
             snapshot = get_document_snapshot(server.state, uri)::DocumentSnapshot
-            (items, _) = get_completion_items(server.state, uri, snapshot, position, nothing; context_module=__demo__)
+            (items, _) = get_completion_items(server.state, uri, snapshot, property_position, nothing; context_module=__demo__)
             any(item->item.label=="x", items) || @warn "textDocument/completion is broken (field x)"
             any(item->item.label=="y", items) || @warn "textDocument/completion is broken (field y)"
+            any(item->resolve_completion_item(server.state, item).labelDetails !== nothing, items) ||
+                @warn "completionItem/resolve is broken (property)"
+            context = CompletionContext(;
+                triggerKind = CompletionTriggerKind.TriggerCharacter, triggerCharacter = "(")
+            (items, _) = get_completion_items(server.state, uri, snapshot, signature_position, context; context_module=__demo__)
+            any(item->resolve_completion_item(server.state, item).detail !== nothing, items) ||
+                @warn "completionItem/resolve is broken (method signature)"
 
             st0 = build_syntax_tree(fi)[2] # getx
             ctx = TypeAnnotation.build_inferred_context(st0, __demo__)
@@ -192,6 +211,9 @@ end
             inlay_hints = InlayHint[]
             collect_type_inlay_hints!(inlay_hints, st0, ctx, fi, uri, range, postprocessor)
             isempty(inlay_hints) && @warn "textDocument/inlayHint is broken"
+
+            st0 = build_syntax_tree(fi)[3] # scale
+            TypeAnnotation.build_inferred_context(st0, __demo__)
 
             # Warm up `jetls check`, every run of which pays for the compilation not cached
             # here, including full analysis, which shares most of its code with the
