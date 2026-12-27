@@ -690,6 +690,14 @@ end
             end
         end
 
+        @testset "name of a later method definition" begin
+            let code = "function f(x::Int); g(y::String) = y; g(y::Int) = x + y; g(x); end"
+                _, ctx = type_annotate(code)
+                rng = first(range_of(code, "g(y::Int)"))
+                @test get_type_for_range(ctx, rng:rng) === nothing
+            end
+        end
+
         @testset "do-block as closure argument to map" begin
             # Typed `do x::Int`: `ASTTypeAnnotator`'s override of
             # `abstract_eval_new_opaque_closure` refines `PartialOpaque.typ`'s
@@ -962,6 +970,31 @@ end
                     """
                     _, ctx = type_annotate(code)
                     @test widenconst(get_type_for_range(ctx, range_of(code, "x + 1"))) === Any
+                end
+            end
+
+            # The argument list of `x -> ...` shares its byte range with `x`, and lowering
+            # locates the variables for the closure and its captures there.
+            @testset "argument without refinement doesn't get the closure type" begin
+                for (closure, arg) in (
+                        ("x -> x", "x"), ("x -> x + n", "x"), ("(x) -> x + n", "x"),
+                        ("_ -> n", "_"), ("(x, y) -> x + n", "x"))
+                    @testset "$closure" begin
+                        code = "f(itr, n::Int) = foreach($closure, itr)"
+                        _, ctx = type_annotate(code)
+                        @test get_type_for_range(ctx, range_of(code, arg)) === nothing
+                    end
+                end
+                # The type of the closure is still that of the variable and the return value
+                let code = "f(n::Int) = x -> x + n"
+                    _, ctx = type_annotate(code)
+                    @test get_type_for_range(ctx, range_of(code, "x")) === nothing
+                    @test widenconst(get_type_for_range(ctx, 1:ncodeunits(code))) <: Core.OpaqueClosure
+                end
+                let code = "function f(itr); pred = x -> iseven(x); filter(pred, itr); end"
+                    fi, ctx = type_annotate(code)
+                    @test query_all_types(fi, ctx, "x") == Any[nothing, Any]
+                    @test all(t -> widenconst(t) <: Core.OpaqueClosure, query_all_types(fi, ctx, "pred"))
                 end
             end
         end
@@ -2297,6 +2330,12 @@ end
             rhs_rng = range_of(code, "sincos(x)")
             @test widenconst(get_type_for_range(ctx, rhs_rng)) ===
                 Tuple{Float64, Float64}
+        end
+
+        # The iteration state is located at the RHS, too.
+        let code = "function f(xs::Vector{Int}); a, b = xs; a + b; end"
+            fi, ctx = type_annotate(code)
+            @test query_all_types(fi, ctx, "xs") == Any[nothing, Vector{Int}]
         end
 
         # A user-written `:(=)` inside a destructure RHS sits within the destructure's

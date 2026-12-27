@@ -976,7 +976,8 @@ function annotate_types!(
             end
             for j = 1:length(stmt.args)
                 arg = stmt.args[j]
-                if arg isa SlotNumber && !is_internal_binding_leaf(filter, treeref[j])
+                if arg isa SlotNumber
+                    is_internal_binding_leaf(filter, treeref[j]) && continue
                     argtyp = slot_type_at(arg, i, frame)
                     annotate_type!(annotations, filter, treeref[j], argtyp)
                 elseif (!is_synthesized_stmt && is_call && !(arg isa SSAValue) &&
@@ -2288,6 +2289,8 @@ function tmerge_at_range(ctx::InferredTreeContext, rng::UnitRange{<:Integer})
         # (`Const(Any)` etc.) must not leak into surface queries.
         JS.head(st) === :core && continue
         has_binding_slot && JS.head(st) === :symbol && continue
+        is_method_definition_residue(st) && continue
+        is_arrow_closure_variable(st) && continue
         is_from_assignment_at_rhs(st) && continue
         ntyp = @something get(ctx.annotations.types, st, nothing) continue
         if is_oc_site && get(ctx.oc_body_scope, st, nothing) !== rng
@@ -2300,6 +2303,21 @@ function tmerge_at_range(ctx::InferredTreeContext, rng::UnitRange{<:Integer})
         typ = typ === nothing ? ntyp : CC.tmerge(ntyp, typ)
     end
     return typ
+end
+
+# JL lowers the definitions of a local function with several methods to a `nothing` located
+# at the function name, besides the methods.
+function is_method_definition_residue(st::SyntaxTree)
+    JS.head(st) === :nothing || return false
+    src = st.source
+    return src isa SyntaxTree && JS.head(src) === :bindingid
+end
+
+# JL stores the closure `x -> ...` in a variable named `#->#`, located at the argument
+# list, which has the same byte range as `x`. Its uses are skipped here instead of in
+# `annotate_types!`, since `type_for_funcdef` needs the type of a `:return` of it.
+is_arrow_closure_variable(st::SyntaxTree) = any(BS.provenance(st)) do s
+    JS.head(s) === :identifier && get_name_val(s) == "#->#"
 end
 
 # `:core` callee can't appear in user source — user-written
