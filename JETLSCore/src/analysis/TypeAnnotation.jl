@@ -895,6 +895,27 @@ end
 is_synthetic_arg_leaf(stmttree::SyntaxTree, leaf::SyntaxTree) =
     JS.byte_range(leaf) == JS.byte_range(stmttree)
 
+# JL keeps a variable that is captured by a closure and reassigned in a `Core.Box`. The
+# nodes that allocate or load the box are located at the variable or at the whole scope
+# that declares it, so annotating them would surface `Core.Box` there. The loads and
+# stores of the boxed value are typed on their own.
+function is_variable_box(filter::SyntheticFilter, node::SyntaxTree, @nospecialize(typ))
+    CC.widenconst(typ) === Core.Box || return false
+    return any(BS.provenance(node)) do s
+        binding = JS.head(s) === :local && JS.numchildren(s) >= 1 ? s[1] : s
+        JS.head(binding) === :bindingid || return false
+        return JL.is_boxed(JL.get_binding(filter.bindings, binding))
+    end
+end
+
+function annotate_type!(
+        annotations::TreeAnnotations, filter::SyntheticFilter, node::SyntaxTree,
+        @nospecialize(typ)
+    )
+    is_variable_box(filter, node, typ) || (annotations.types[node] = typ)
+    return nothing
+end
+
 function annotate_types!(
         annotations::TreeAnnotations, citree::SyntaxTree, frame::CC.InferenceState,
         filter::SyntheticFilter
@@ -922,7 +943,7 @@ function annotate_types!(
         # annotating them (or their inner `:call` / args, below) would shadow
         # source-range queries.
         is_synthesized_stmt = is_synthetic_destructure_stmt(filter, stmttree)
-        is_synthesized_stmt || (annotations.types[stmttree] = stmttype)
+        is_synthesized_stmt || annotate_type!(annotations, filter, stmttree, stmttype)
         if stmt isa Expr
             stmt.head === :meta && continue
             # TODO: properly annotate static-parameter references once CC supports
@@ -941,12 +962,12 @@ function annotate_types!(
                     # lowering-introduced (e.g. tuple destructure's
                     # `iterstate` / `rhs_tmp`) — those slot leaves share the
                     # user's RHS source position and would pollute queries.
-                    annotations.types[treeref[1]] = stmttype
+                    annotate_type!(annotations, filter, treeref[1], stmttype)
                 end
                 stmt = stmt.args[2]
                 stmt isa Expr || continue
                 treeref = treeref[2]
-                is_synthesized_stmt || (annotations.types[treeref] = stmttype)
+                is_synthesized_stmt || annotate_type!(annotations, filter, treeref, stmttype)
             end
             is_call = stmt.head === :call
             if is_call && !is_synthesized_stmt
@@ -957,7 +978,7 @@ function annotate_types!(
                 arg = stmt.args[j]
                 if arg isa SlotNumber && !is_internal_binding_leaf(filter, treeref[j])
                     argtyp = slot_type_at(arg, i, frame)
-                    annotations.types[treeref[j]] = argtyp
+                    annotate_type!(annotations, filter, treeref[j], argtyp)
                 elseif (!is_synthesized_stmt && is_call && !(arg isa SSAValue) &&
                         !(arg isa CodeInfo) && !is_synthetic_arg_leaf(treeref, treeref[j]))
                     # `is_synthetic_arg_leaf` filters lowering-inserted leaves
