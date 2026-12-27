@@ -959,7 +959,7 @@ function annotate_types!(
                     argtyp = slot_type_at(arg, i, frame)
                     annotations.types[treeref[j]] = argtyp
                 elseif (!is_synthesized_stmt && is_call && !(arg isa SSAValue) &&
-                        !is_synthetic_arg_leaf(treeref, treeref[j]))
+                        !(arg isa CodeInfo) && !is_synthetic_arg_leaf(treeref, treeref[j]))
                     # `is_synthetic_arg_leaf` filters lowering-inserted leaves
                     # (synthetic call heads like `Base.vect` for `[1,2,3]` /
                     # `Core.apply_type` / `Core.kwcall` for kwarg calls, and
@@ -968,6 +968,8 @@ function annotate_types!(
                     # queries (`:vect`, `:typed_vcat`, …) as a union with the real type.
                     # SSAValue args are skipped separately since the producing stmt already
                     # annotates the value.
+                    # So is the body `CodeInfo` of a `Core.define_method` call, whose node
+                    # shares the byte range of `ex` in a short-form definition `f(x) = ex`.
                     argtyp = CC.argextype(arg, frame.src, frame.sptypes)
                     annotations.types[treeref[j]] = argtyp
                 end

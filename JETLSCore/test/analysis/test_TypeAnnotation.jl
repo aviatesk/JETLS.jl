@@ -1248,6 +1248,29 @@ end
         end
     end
 
+    # The body of a short-form method definition shares its byte range with the
+    # `:code_info` node of the method.
+    @testset "short-form method body doesn't include the method's `CodeInfo`" begin
+        for (sig, body, expected) in (
+                ("f(x::Int)", "x", Int),
+                ("f(x::Int; k::Int=1)", "x", Int),
+                ("f(xs::Vector{Int})", "[x + 1 for x in xs]", Vector{Int}),
+                ("f(x::Int)", "\"a\$x\"", String),
+                ("f(x::Int)", "x > 0 ? x : 0", Int),
+                ("f(x::Int)", "x > 0 || nothing", Union{Bool,Nothing}),
+                ("f(x::Int)", "if x > 0; return 1.0; end", Nothing),
+                # Querying these forms returns `nothing` in a `function` body, too
+                ("f(x::Int)", "(x; x)", nothing),
+                ("f(x::Int)", "let y = x; y; end", nothing))
+            @testset "$sig = $body" begin
+                code = "$sig = $body"
+                _, ctx = type_annotate(code)
+                rng = (ncodeunits(code)-ncodeunits(body)+1):ncodeunits(code)
+                @test widenconst(get_type_for_range(ctx, rng)) === expected
+            end
+        end
+    end
+
     # OC construction scaffolding shares its byte range with the user's yield expression
     # for comprehension/`map` lambdas; queries at that range should surface only the body's
     # value type. See `tmerge_at_range`.
