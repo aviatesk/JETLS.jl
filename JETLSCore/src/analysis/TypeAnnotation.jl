@@ -517,6 +517,14 @@ function CC.abstract_eval_new_opaque_closure(
     rt = CC.opaque_closure_tfunc(CC.typeinf_lattice(interp),
         argtypes[1], argtypes[2], argtypes[3], argtypes[5], argtypes[6:end],
         CC.frame_instance(sv))
+    if rt === Union{}
+        # Julia 1.15 types the creation as throwing when argt doesn't fit the method. The
+        # original closure doesn't throw when `Closure2Opaque` missed its vararg argument, so
+        # keep the following code reachable by hiding the method from the check.
+        rt = CC.opaque_closure_tfunc(CC.typeinf_lattice(interp),
+            argtypes[1], argtypes[2], argtypes[3], Method, argtypes[6:end],
+            CC.frame_instance(sv))
+    end
     if ea[4] !== true && rt isa CC.PartialOpaque
         rt = CC.widenconst(rt) # propagation of `PartialOpaque` disabled
     end
