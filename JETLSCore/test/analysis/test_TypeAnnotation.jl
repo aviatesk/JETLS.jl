@@ -307,8 +307,6 @@ end
         end
     end
 
-    # Those that Julia couldn't define here are typed as `Any`, and the rest of the code is
-    # still inferred (aviatesk/JETLS.jl#1149).
     @testset "vararg argument is typed as a tuple" begin
         for (code, expected) in (
                 ("f(x...) = (x,)", Tuple),
@@ -333,6 +331,34 @@ end
         end
     end
 
+    @testset "vararg argument of a closure is typed as a tuple" begin
+        for (code, expected) in (
+                ("f() = (x...) -> (x,)", Tuple),
+                ("f() = (x::Int...) -> (x,)", Tuple{Vararg{Int}}),
+                ("f() = (x::Vararg) -> (x,)", Tuple),
+                ("f() = (x::Vararg{Int}) -> (x,)", Tuple{Vararg{Int}}),
+                ("f() = (x::Vararg{Int,2}) -> (x,)", Tuple{Int,Int}),
+                ("f(n::Int) = (y::Int, x::Vararg{Int,2}) -> (x,)", Tuple{Int,Int}),
+                ("f() = (g(x::Vararg{Int,2}) = (x,); g(1, 2))", Tuple{Int,Int}),
+                ("f(xs, ys) = map(xs, ys) do x::Vararg{Int,2}; (x,); end", Tuple{Int,Int}),
+                # Unannotated element types are refined at the call site
+                ("f() = map((y, x::Vararg{Any,2}) -> (x,), [1.0], [1], [true])", Tuple{Int,Bool}))
+            @testset "$code" begin
+                _, ctx = type_annotate(code)
+                x = last(range_of(code, "(x,)")) - 2
+                @test widenconst(get_type_for_range(ctx, x:x)) == expected
+            end
+        end
+        # The argument itself must not get the type of its single value
+        let code = "f() = (x::Vararg{Int,1}) -> (x,)"
+            _, ctx = type_annotate(code)
+            x = first(range_of(code, "x::"))
+            @test get_type_for_range(ctx, x:x) === nothing
+        end
+    end
+
+    # Those that Julia couldn't define here are typed as `Any`, and the rest of the code is
+    # still inferred (aviatesk/JETLS.jl#1149).
     @testset "`ccall` and `@cfunction`" begin
         let code = """
             function call_foo(ptr::Ptr{Cvoid})

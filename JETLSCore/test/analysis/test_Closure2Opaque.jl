@@ -215,6 +215,23 @@ end
         @test val == 15
         @test count_opaque_closures(tree) == 1
     end
+
+    for (vararg, args, expected) in (
+            ("xs::Int...", "1, 2, 3", (1, 2, 3)),
+            ("xs::Vararg", "1, 2.0", (1, 2.0)),
+            ("xs::Vararg{Int}", "1, 2, 3", (1, 2, 3)),
+            ("xs::Vararg{Int,2}", "1, 2", (1, 2)),
+            ("x, xs::Vararg{Int,2}", "0, 1, 2", (1, 2)))
+        @testset "$vararg" begin
+            val, tree = rewrite_lower_eval("""
+                let f = ($vararg) -> xs
+                    f($args)
+                end
+                """)
+            @test val === expected
+            @test count_opaque_closures(tree) == 1
+        end
+    end
 end
 
 @testset "sibling closures (different names)" begin

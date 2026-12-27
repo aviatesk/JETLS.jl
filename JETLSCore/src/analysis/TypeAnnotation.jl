@@ -1889,6 +1889,7 @@ function oc_argtypes_for_node(@nospecialize(typ), rng::UnitRange{Int})
     typ isa CC.PartialOpaque || return nothing
     source = typ.source
     source isa Method || return nothing
+    source.isva && return nothing
     argnames = (Base.method_argnames(source)[2:end]...,)
     argtypes = @something opaque_closure_argtypes(typ) return nothing
     length(argnames) == length(argtypes) || return nothing
