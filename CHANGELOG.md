@@ -99,6 +99,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Fixed inlay hints on branching expressions, such as `if` blocks and `cond ? a : b`, including the return types of the closures defined inside them.
   For example, `b ? [string(x) for x in xs] : String[]` was shown as `Union{String, Vector{String}}` instead of `Vector{String}`.
 
+- Fixed hover and inlay hints showing `Core.Box` for variables that are reassigned and captured by a closure, and for the `let` blocks that declare them.
+  For example, the `let` block in `f(xs::Vector{Int}) = let s = 0; foreach(x -> s += x, xs); s; end` was shown as `Core.Box`.
+
 ## 2026-12-18
 
 - Commit: [`3c2566a`](https://github.com/aviatesk/JETLS.jl/commit/3c2566a)

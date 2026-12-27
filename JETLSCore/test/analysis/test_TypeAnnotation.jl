@@ -586,6 +586,37 @@ end
             end
         end
 
+        # The box is an artifact of lowering, so its type must not be surfaced at the
+        # variable or at the scope that declares it.
+        @testset "box of a captured variable is not surfaced" begin
+            for code in (
+                    "f(xs::Vector{Int}) = let s = 0; foreach(x -> s += x, xs); s; end",
+                    "function f(xs::Vector{Int}); let s = 0; foreach(x -> s += x, xs); s; end; end",
+                    "function f(xs::Vector{Int}); z = let s = 0; foreach(x -> s += x, xs); s; end; z; end")
+                @testset "$code" begin
+                    fi, ctx = type_annotate(code)
+                    @test get_type_for_range(ctx, range_of_kind(code, :let)) === nothing
+                    @test query_all_types(fi, ctx, "s") == Any[nothing, Any, Any]
+                end
+            end
+            let code = "f(b::Bool, xs::Vector{Int}) = if b; s = 0; foreach(x -> s += x, xs); 1.0; else; 2.0; end"
+                _, ctx = type_annotate(code)
+                @test widenconst(get_type_for_range(ctx, range_of_kind(code, :if))) === Float64
+            end
+            let code = "function f(s::Int); foreach(x -> s += x, [1]); s; end"
+                _, ctx = type_annotate(code)
+                @test widenconst(get_type_for_range(ctx, range_of(code, "s"))) === Int
+            end
+            let code = "function f(xs::Vector{Int}); s = 0; foreach(x -> s = x, xs); s; end"
+                fi, ctx = type_annotate(code)
+                @test query_all_types(fi, ctx, "s") == Any[nothing, nothing, Any]
+            end
+            let code = "function f(); s = Core.Box(1); s; end"
+                fi, ctx = type_annotate(code)
+                @test widenconst.(query_all_types(fi, ctx, "s")) == Any[Core.Box, Core.Box]
+            end
+        end
+
         # Closures with `::RT` annotation: the rewrite preserves the lambda's
         # return-type assertion (we pass the entire `lambda` subtree into
         # `:_opaque_closure`), so JL's `convert_closures` keeps the
