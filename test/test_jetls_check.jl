@@ -141,6 +141,36 @@ end
     end
 end
 
+# Loading Pkg takes a considerable part of the startup time. The precompile workload must not
+# load it either, since the package image then loads it on every start.
+@testset "Pkg is loaded only for package environments" begin
+    mktempdir() do dir
+        script = write_test_file(mkpath(joinpath(dir, "scripts")), "script.jl", "f(x) = x\n")
+        # JETLS must not use a development version of Pkg in an environment being analyzed
+        write_test_file(mkpath(joinpath(dir, "Pkg", "src")), "Pkg.jl", "module Pkg end\n")
+        env_path = write_test_file(joinpath(dir, "Pkg"), "Project.toml", """
+            name = "Pkg"
+            uuid = "$(JETLSCore.PKG_PKGID.uuid)"
+            version = "0.1.0"
+            """)
+        code = """
+            using JETLSCore
+            script, env_path = ARGS
+            redirect_stdout(devnull) do
+                JETLSCore.run_check(["--root=\$(dirname(script))", "--progress=none", script])
+            end
+            println(Base.root_module_exists(JETLSCore.PKG_PKGID))
+            JETLSCore.activate_do(env_path) do
+                println(JETLSCore.with_pkg(pathof))
+            end
+            """
+        cmd = `$JULIA_CMD --startup-file=no --project=$JETLS_DIR -e $code $script $env_path`
+        loaded, pkgpath = readlines(pipeline(cmd; stderr=devnull))
+        @test loaded == "false"
+        @test startswith(pkgpath, Sys.STDLIB)
+    end
+end
+
 @testset "invalid input files" begin
     mktempdir() do dir
         validpath = write_test_file(dir, "valid.jl", "x = 1")

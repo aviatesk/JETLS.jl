@@ -1,5 +1,5 @@
 # Written by hand to work on every supported Julia version. `project_hash` is that of the
-# `[deps]` in Project.toml: with an outdated one, the package is analyzed as a script.
+# `[deps]` in Project.toml, so that `jetls check` takes this environment as up to date.
 
 manifest_format = "2.0"
 project_hash = "eeaf9d5fb3e46badd5304af854a3b28c5d957512"
