@@ -7,25 +7,6 @@ const JETLSCore = parentmodule(@__MODULE__)  # jetls: expect-line=binding/unused
 scale(factor::Float64, ys::Vector{Float64}) = [factor * y for y in ys]  # jetls: expect-line=binding/unused/global -- used by the workload
 end
 
-# Full analysis makes the module of a package its own parent, as package loading does. Put it
-# back under the module that it is defined in: Julia takes a module that is its own parent
-# for the package that the package image belongs to, and rejects the image for JETLSCore.
-# It doesn't resolve the bindings of such a module when saving it either, on which versions
-# without JuliaLang/julia#65564 (1.13 and earlier) segfault when they load the image.
-function reparent_package_module(pkgname::Symbol)
-    reparented = false
-    for name in names(__demo__; all=true)
-        isdefinedglobal(__demo__, name) || continue
-        context = getglobal(__demo__, name)
-        context isa Module && parentmodule(context) === __demo__ || continue
-        isdefinedglobal(context, pkgname) || continue
-        pkgmod = getglobal(context, pkgname)::Module
-        @ccall jl_set_module_parent(pkgmod::Any, context::Any)::Cvoid
-        reparented = true
-    end
-    return reparented
-end
-
 @setup_workload let
     save_text = """
         struct Foo
@@ -257,8 +238,6 @@ end
                 FULL_ANALYSIS_CONTEXT[] = Main
             end
         end
-        @invokelatest(reparent_package_module(:PrecompileDemo)) ||
-            @warn "Full analysis of a package is broken"
     end
 end
 
