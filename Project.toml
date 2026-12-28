@@ -11,6 +11,7 @@ JET = "c3a54625-cd67-489e-a8e7-0a5a0ff4e31b"
 JETLSCore = "d3d7b685-bb06-4d0a-88d8-0ccf75a29734"
 
 [sources]
+JET = {rev = "904a754006", url = "https://github.com/aviatesk/JET.jl"}
 JETLSCore = {path = "JETLSCore"}
 
 [compat]
