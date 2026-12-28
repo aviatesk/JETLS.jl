@@ -341,10 +341,17 @@ Full analysis works on whole units. JETLS requests it in the following cases:
   an earlier analysis already covers, e.g. another file of an analyzed
   package, reuses that result.
 - When you save a file. JETLS schedules reanalysis of the unit the file belongs
-  to, such as the entire package for a package source file. Saves are debounced
-  per unit: JETLS waits for
+  to, such as the entire package for a package source file. Reanalysis starts
+  after 1 second without another save in that unit. If the unit has just been
+  reanalyzed, it also waits for as long as that reanalysis took, up to
   [`[full_analysis] debounce`](@ref config/full_analysis/debounce) seconds
-  without another save in that unit before queuing the request.
+  after the last save.
+- When a `.jl` file in the workspace changes on disk without being saved in the
+  editor, e.g. when a coding agent edits it or you switch Git branches. JETLS
+  schedules reanalysis of the units that contain the file in the same way as
+  for a save. Creating a file that an analyzed unit failed to `include` also
+  reanalyzes that unit. This requires a client that supports
+  `workspace/didChangeWatchedFiles`.
 - For unsaved buffers, which are never saved, after each edit, with a fixed
   debounce of 3 seconds.
 - For notebooks, when the notebook is opened and when it is saved.
@@ -355,10 +362,11 @@ Full analysis works on whole units. JETLS requests it in the following cases:
 - When [`[full_analysis] concretization_timeout`](@ref config/full_analysis/concretization_timeout)
   changes, for every unit that has been analyzed.
 
-Reanalysis is skipped if any previously analyzed file in the unit has a saved
-syntax error. This can prevent full-analysis diagnostics from updating even
-when you save another, syntactically valid file in the same unit. Fix the
-syntax errors and save the affected files to allow full analysis to run again.
+Reanalysis is skipped if any previously analyzed file of the unit that is open
+in the editor has a saved syntax error. This can prevent full-analysis
+diagnostics from updating even when you save another, syntactically valid file
+in the same unit. Fix the syntax errors and save the affected files to allow
+full analysis to run again.
 
 The first full analysis in a package environment may require the environment
 to be instantiated. See

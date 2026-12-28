@@ -291,6 +291,61 @@ end
     end
 end
 
+@testset "changes on disk trigger reanalysis" begin
+    mktempdir() do tmpdir
+        script_path = joinpath(tmpdir, "script.jl")
+        utils_path = joinpath(tmpdir, "utils.jl")
+        script_uri = filepath2uri(script_path)
+        utils_uri = filepath2uri(utils_path)
+        script_code = "include(\"utils.jl\")\n"
+        write(script_path, script_code)
+        write(utils_path, "utils() = 1\n")
+        file_changed(uri::URI, type::FileChangeType.Ty) = DidChangeWatchedFilesNotification(;
+            params = DidChangeWatchedFilesParams(; changes = [FileEvent(; uri, type)]))
+        settings = Dict{String,Any}("full_analysis" => Dict{String,Any}("debounce" => 1.0))
+
+        withserver(;
+                rootUri = filepath2uri(tmpdir), capabilities = CLIENT_CAPABILITIES, settings
+            ) do (; writemsg, writereadmsg, server)
+            manager = server.state.analysis_manager
+            writereadmsg(make_DidOpenTextDocumentNotification(script_uri, script_code); read=2)
+            entry = JETLSCore.get_analysis_info(manager, script_uri).entry
+            generation = JETLSCore.get_generation(manager, entry)
+
+            # `utils.jl` is not open
+            write(utils_path, "utils() = sin(\"julia\")\n")
+            let (; raw_res) = writereadmsg(file_changed(utils_uri, FileChangeType.Changed); read=2)
+                utils_res = only(filter(res -> res.params.uri == utils_uri, raw_res))
+                @test any(diag -> diag.source == JETLSCore.DIAGNOSTIC_SOURCE_SAVE, utils_res.params.diagnostics)
+            end
+
+            # `script.jl` is saved in the editor, and the watcher is the first to notify it
+            new_script_code = script_code * "script() = utils()\n"
+            write(script_path, new_script_code)
+            writemsg(file_changed(script_uri, FileChangeType.Changed))
+            @test timedwait(10.0) do
+                JETLSCore.get_generation(manager, entry) == generation + 2
+            end == :ok
+            writereadmsg(DidSaveTextDocumentNotification(;
+                params = DidSaveTextDocumentParams(;
+                    textDocument = TextDocumentIdentifier(; uri = script_uri),
+                    text = new_script_code)); read=2)
+            @test JETLSCore.get_generation(manager, entry) == generation + 3
+            @test isempty(JETLSCore.load(manager.debounced))
+
+            # the diagnostics of a unit are cleared after the deletion of its entry file
+            writereadmsg(DidCloseTextDocumentNotification(;
+                params = DidCloseTextDocumentParams(;
+                    textDocument = TextDocumentIdentifier(; uri = script_uri))); read=2)
+            rm(script_path)
+            let (; raw_res) = writereadmsg(file_changed(script_uri, FileChangeType.Deleted); read=2)
+                @test Set(res.params.uri for res in raw_res) == Set((script_uri, utils_uri))
+                @test all(res -> isempty(res.params.diagnostics), raw_res)
+            end
+        end
+    end
+end
+
 @testset "DidChangeWatchedFilesNotification without config file" begin
     mktempdir() do tmpdir
         rootUri = filepath2uri(tmpdir)
