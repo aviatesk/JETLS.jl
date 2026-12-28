@@ -63,6 +63,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The first method signature completion of a session now takes about a quarter of the time or less to show its return type and documentation:
   for example, about 0.2 seconds instead of 1.1 for `replace(` on Julia 1.13.
 
+- `jetls check` now takes about 15–25% less time on small packages, since more of the code that analyzes packages is precompiled:
+  for example, about 3.6 seconds instead of 4.6 for [OrderedCollections.jl](https://github.com/JuliaCollections/OrderedCollections.jl) on Julia 1.13.
+
 ### Fixed
 
 - Fixed `client:supports_method(...)` returning `false` in Neovim's `LspAttach` event for LSP features such as inlay hints, code actions and formatting.
