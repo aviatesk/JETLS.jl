@@ -259,6 +259,145 @@ end
     end
 end
 
+@testset "records of ready environments" begin
+    mktempdir() do dir
+        env_dir = joinpath(dir, "env")
+        env_path = joinpath(env_dir, "Project.toml")
+        manifest_path = joinpath(env_dir, "Manifest.toml")
+        dep_dir = joinpath(env_dir, "Dep")
+        depot = joinpath(dir, "depot")
+        artifact_dir = mkpath(joinpath(depot, "artifacts", "0"^40))
+        mkpath(joinpath(dep_dir, "src"))
+        write(joinpath(dep_dir, "src", "Dep.jl"), "module Dep end")
+        write(joinpath(dep_dir, "Project.toml"), """
+            name = "Dep"
+            uuid = "5cd5bb0a-7a0b-4a9c-a0c0-4b9f3a4ed0f1"
+            version = "0.1.0"
+            """)
+        write(joinpath(dep_dir, "Artifacts.toml"), """
+            [data]
+            git-tree-sha1 = "$("0"^40)"
+
+            [[data.download]]
+            sha256 = "$("0"^64)"
+            url = "file:///nonexistent.tar.gz"
+            """)
+        write(env_path, """
+            [deps]
+            Dep = "5cd5bb0a-7a0b-4a9c-a0c0-4b9f3a4ed0f1"
+
+            [sources]
+            Dep = {path = "Dep"}
+            """)
+
+        pushfirst!(DEPOT_PATH, depot)
+        try
+            Pkg.activate(env_dir) do
+                Pkg.resolve(; io=devnull)
+            end
+            is_recorded_ready(path::String=env_path) = JETLSCore.is_recorded_ready(path)
+            inspect(path::String=env_path) = JETLSCore.inspect_instantiation_needs(path)
+            ready = (; resolve=false, instantiate=false)
+            record_path = JETLSCore.environment_record_path(env_path, depot)
+
+            @test !is_recorded_ready()
+            @test inspect() == ready
+            @test is_recorded_ready()
+            @test inspect() == ready
+
+            @testset "changing $(relpath(path, dir))" for path in (
+                    env_path, manifest_path, joinpath(dep_dir, "Project.toml"),
+                    joinpath(dep_dir, "Artifacts.toml"))
+                content = read(path, String)
+                write(path, content * "\n# changed\n")
+                @test !is_recorded_ready()
+                write(path, content)
+                @test is_recorded_ready()
+            end
+
+            @testset "adding $(relpath(path, dir))" for (path, content) in (
+                    joinpath(env_dir, "Manifest-v$(VERSION.major).$(VERSION.minor).toml") => "",
+                    joinpath(env_dir, "Artifacts.toml") => "",
+                    joinpath(dep_dir, "JuliaProject.toml") => "",
+                    joinpath(dep_dir, ".pkg", "select_artifacts.jl") => "",
+                    joinpath(depot, "artifacts", "Overrides.toml") => "",
+                    joinpath(dir, "Project.toml") => "[workspace]\nprojects = [\"env\"]\n")
+                mkpath(dirname(path))
+                write(path, content)
+                @test !is_recorded_ready()
+                rm(path)
+                @test is_recorded_ready()
+            end
+
+            @testset "removing an artifact" begin
+                rm(artifact_dir)
+                @test !is_recorded_ready()
+                @test inspect() == (; resolve=false, instantiate=true)
+                @test !is_recorded_ready()
+                mkpath(artifact_dir)
+                @test is_recorded_ready()
+            end
+
+            @testset "using other depots" begin
+                push!(DEPOT_PATH, joinpath(dir, "depot2"))
+                @test !is_recorded_ready()
+                pop!(DEPOT_PATH)
+                @test is_recorded_ready()
+            end
+
+            @testset "broken record" begin
+                write(record_path, "key = ")
+                @test !is_recorded_ready()
+                @test inspect() == ready
+                @test is_recorded_ready()
+            end
+
+            Sys.iswindows() || @testset "symbolic link to another environment" begin
+                link = joinpath(dir, "current")
+                symlink(env_dir, link)
+                @test inspect(joinpath(link, "Project.toml")) == ready
+                @test is_recorded_ready(joinpath(link, "Project.toml"))
+                rm(link)
+                symlink(cp(env_dir, joinpath(dir, "env2")), link)
+                @test !is_recorded_ready(joinpath(link, "Project.toml"))
+            end
+
+            @testset "changes during the inspection" begin
+                env = Pkg.Types.EnvCache(env_path)
+                rm(record_path)
+                record(inspection_start::Float64=time()) =
+                    JETLSCore.record_ready_environment(Pkg, env, env_path, inspection_start)
+                record(mtime(env_path))
+                @test !isfile(record_path)
+                rm(artifact_dir)
+                record()
+                @test !isfile(record_path)
+                mkpath(artifact_dir)
+                versioned_path = joinpath(env_dir, "Manifest-v$(VERSION.major).$(VERSION.minor).toml")
+                cp(manifest_path, versioned_path)
+                record()
+                @test !isfile(record_path)
+                rm(versioned_path)
+                record()
+                @test is_recorded_ready()
+            end
+
+            # The manifest stays current on Julia 1.12, whose project hash excludes `[sources]`
+            @testset "source overridden in the project" begin
+                other_dir = cp(dep_dir, joinpath(env_dir, "Other"))
+                write(env_path, replace(read(env_path, String), "\"Dep\"}" => "\"Other\"}"))
+                @test !is_recorded_ready()
+                needs = inspect()
+                @test is_recorded_ready() == !needs.instantiate
+                rm(other_dir; recursive=true)
+                @test !is_recorded_ready()
+            end
+        finally
+            popfirst!(DEPOT_PATH)
+        end
+    end
+end
+
 @testset "ensure_instantiated!" begin
     withpackage("TestEnsureInstantiated", "module TestEnsureInstantiated end";
                 pkg_setup = Returns(nothing)) do pkgpath
