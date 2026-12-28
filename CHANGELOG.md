@@ -94,6 +94,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   shout(ids::Vector{Int}) = [uppercase(name) for name in Iterators.map(label, ids)]  # `name` was shown as `Any`
   ```
 
+- Fixed false diagnostics in scripts, notebooks and tests with the [`reuse_native_inference`](https://aviatesk.github.io/JETLS.jl/release/launching/#init-options/reuse_native_inference) initialization option for code that reads a constant that full analysis does not evaluate, such as `NAMES` below:
+  ```julia
+  const NAMES = readlines("names.txt")
+  label(i::Int) = i == 0 ? nothing : NAMES[i]
+  println(map(label, (0, 0)))
+  function first_name(ids::NTuple{2,Int})
+      ids[1] > 0 || return ""
+      names = map(label, ids)
+      return names[1]::String  # reported as a value of type `Nothing`
+  end
+  ```
+
 - Fixed references and rename missing the names interpolated into quoted code within many macro calls.
   For example, renaming `val` or `name` below changed only its definition and broke the code:
   ```julia
