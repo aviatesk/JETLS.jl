@@ -76,6 +76,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `jetls check` now takes about 15–25% less time on small packages, since more of the code that analyzes packages is precompiled:
   for example, about 3.6 seconds instead of 4.6 for [OrderedCollections.jl](https://github.com/JuliaCollections/OrderedCollections.jl) on Julia 1.13.
 
+- `jetls check` now starts about 0.2 seconds faster on files that don't belong to a project with a `Project.toml`:
+  for example, a small script takes about 1.0 second instead of 1.2 on Julia 1.13.
+
 ### Fixed
 
 - Fixed `client:supports_method(...)` returning `false` in Neovim's `LspAttach` event for LSP features such as inlay hints, code actions and formatting.

@@ -179,22 +179,45 @@ end
 
 const PKG_ACTIVATION_LOCK = ReentrantLock()
 
+const PKG_PKGID = Base.PkgId(Base.UUID("44cfe95a-1eb2-52ea-b672-e2afdf69b78f"), "Pkg")
+
+"""
+    with_pkg(func)
+
+Call `func(Pkg::Module)`, loading Pkg first if it isn't loaded yet. Loading Pkg takes about a
+quarter of a second, so JETLS loads it only when it inspects or instantiates an environment.
+"""
+function with_pkg(func)
+    # Deactivate the environment being analyzed, which may have a development version of Pkg
+    Pkg = activate_do(() -> Base.require(PKG_PKGID), nothing)
+    return @invokelatest func(Pkg)
+end
+
 function clear_pkg_registry_cache!()
+    Base.root_module_exists(PKG_PKGID) || return nothing
     # HACK This is a terrible hack to reduce Pkg.jl's memory footprint.
     # This behavior should really be implemented as an environment variable that
     # Pkg.jl understands, or perhaps this cache itself should be optimized.
-    @lock PKG_ACTIVATION_LOCK empty!(Pkg.Registry.REGISTRY_CACHE)
+    @lock PKG_ACTIVATION_LOCK with_pkg(Pkg::Module -> empty!(Pkg.Registry.REGISTRY_CACHE))
     return nothing
 end
 
 """
-    activate_do(func, env_path::String)
+    activate_do(func, env_path::Union{Nothing,String})
 
-Temporarily activate the environment at `env_path`, execute `func`, and restore the
-previous environment. Uses a global lock to prevent concurrent environment switching.
+Temporarily activate the environment at `env_path`, or none if it is `nothing`, execute
+`func`, and restore the previous environment. Uses a global lock to prevent concurrent
+environment switching.
 """
-activate_do(func, env_path::String) =
-    @lock PKG_ACTIVATION_LOCK Pkg.activate(func, env_path)
+activate_do(func, env_path::Union{Nothing,String}) = @lock PKG_ACTIVATION_LOCK begin
+    old = Base.ACTIVE_PROJECT[]
+    Base.ACTIVE_PROJECT[] = env_path
+    try
+        func()
+    finally
+        Base.ACTIVE_PROJECT[] = old
+    end
+end
 
 """
     activate_with_early_release(func, env_path::String)

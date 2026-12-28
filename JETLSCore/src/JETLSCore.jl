@@ -79,7 +79,6 @@ using LSP.Communication: Endpoint
 
 const MessageId = Union{String, Int}
 
-using Pkg
 using Compiler: Compiler as CC
 using JET: JET
 using BaseSyntax: BaseSyntax as BS

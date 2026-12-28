@@ -2167,10 +2167,10 @@ function ensure_instantiated!(
         try
             if needs.resolve
                 verbose && @info "Resolving package environment" env_path
-                Pkg.resolve(; io)
+                with_pkg(Pkg::Module -> Pkg.resolve(; io))
             end
             verbose && @info "Instantiating package environment" env_path
-            Pkg.instantiate(; io)
+            with_pkg(Pkg::Module -> Pkg.instantiate(; io))
             successed = true
         catch e
             @error """Failed to instantiate package environment;
@@ -2179,7 +2179,8 @@ function ensure_instantiated!(
             This may cause various features such as diagnostics to not function properly.
             It is recommended to fix the problem by referring to the following error""" env_path
             println(stderr, String(take!(io)))
-            locked_showerror(stderr, e, catch_backtrace())
+            # Pkg, which defines how its errors are shown, may have been loaded just now
+            @invokelatest locked_showerror(stderr, e, catch_backtrace())
             if !server.state.cli_mode
                 show_warning_message(server, """
                     Failed to instantiate package environment at $env_path.
@@ -2206,12 +2207,15 @@ function ensure_instantiated!(
 end
 
 function inspect_instantiation_needs(env_path::String)
+    # The precompile workload checks an environment that is ready. Loading Pkg there would
+    # record it as a dependency of the package image, which then loads it on every start.
+    Base.generating_output() && return (; resolve = false, instantiate = false)
     activate_do(env_path) do
         try
             instantiation_needs(env_path)
         catch e
             @error "Failed to inspect package environment" env_path
-            locked_showerror(stderr, e, catch_backtrace())
+            @invokelatest locked_showerror(stderr, e, catch_backtrace())
             (; resolve = true, instantiate = true)
         finally
             clear_pkg_registry_cache!()
@@ -2228,12 +2232,14 @@ dependency from `Project.toml`. `instantiate` is `true` when `resolve` is, or wh
 dependency source or artifact has not been downloaded yet.
 """
 function instantiation_needs(env_path::String)
-    env = Pkg.Types.EnvCache(env_path)
-    manifest_current = Pkg.Operations.is_manifest_current(env)
-    missing_direct_dep = any(uuid->!haskey(env.manifest,uuid), values(env.project.deps))
-    resolve = !isfile(env.manifest_file) || manifest_current !== true || missing_direct_dep
-    instantiate = resolve || !Pkg.Operations.is_instantiated(env)
-    return (; resolve, instantiate)
+    return with_pkg() do Pkg::Module
+        env = Pkg.Types.EnvCache(env_path)
+        manifest_current = Pkg.Operations.is_manifest_current(env)
+        missing_direct_dep = any(uuid->!haskey(env.manifest,uuid), values(env.project.deps))
+        resolve = !isfile(env.manifest_file) || manifest_current !== true || missing_direct_dep
+        instantiate = resolve || !Pkg.Operations.is_instantiated(env)
+        return (; resolve, instantiate)
+    end::@NamedTuple{resolve::Bool, instantiate::Bool}
 end
 
 function instantiation_decision(server::Server, env_path::String)
