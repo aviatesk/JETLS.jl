@@ -237,6 +237,14 @@ end
             finally
                 FULL_ANALYSIS_CONTEXT[] = Main
             end
+
+            # Every check of a package reads the record of its environment. The check above
+            # doesn't, since the environment isn't inspected while an image is generated.
+            env_path, manifest_path = joinpath.(package_dir, ("Project.toml", "Manifest.toml"))
+            depot = joinpath(workspace_dir, "depot")
+            files = Dict(path => file_content_id(path) for path in (env_path, manifest_path))
+            write_environment_record(env_path, manifest_path, [package_dir], files, depot)
+            is_recorded_ready(env_path, depot) || @warn "Recording a ready environment is broken"
         end
     end
 end

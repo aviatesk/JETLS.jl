@@ -2210,9 +2210,10 @@ function inspect_instantiation_needs(env_path::String)
     # The precompile workload checks an environment that is ready. Loading Pkg there would
     # record it as a dependency of the package image, which then loads it on every start.
     Base.generating_output() && return (; resolve = false, instantiate = false)
+    is_recorded_ready(env_path) && return (; resolve = false, instantiate = false)
     activate_do(env_path) do
         try
-            instantiation_needs(env_path)
+            instantiation_needs(env_path; record_ready=true)
         catch e
             @error "Failed to inspect package environment" env_path
             @invokelatest locked_showerror(stderr, e, catch_backtrace())
@@ -2224,20 +2225,26 @@ function inspect_instantiation_needs(env_path::String)
 end
 
 """
-    instantiation_needs(env_path::String) -> (; resolve::Bool, instantiate::Bool)
+    instantiation_needs(env_path::String; record_ready::Bool=false)
+        -> (; resolve::Bool, instantiate::Bool)
 
 Inspect the environment at `env_path` without mutating it. `resolve` is `true` when the
 manifest is missing, has no recorded project hash, is known to be stale, or lacks a direct
 dependency from `Project.toml`. `instantiate` is `true` when `resolve` is, or when some
-dependency source or artifact has not been downloaded yet.
+dependency source or artifact has not been downloaded yet. If neither is and `record_ready`
+is set, this is recorded for [`is_recorded_ready`](@ref).
 """
-function instantiation_needs(env_path::String)
+function instantiation_needs(env_path::String; record_ready::Bool=false)
     return with_pkg() do Pkg::Module
+        inspection_start = time()
         env = Pkg.Types.EnvCache(env_path)
         manifest_current = Pkg.Operations.is_manifest_current(env)
         missing_direct_dep = any(uuid->!haskey(env.manifest,uuid), values(env.project.deps))
         resolve = !isfile(env.manifest_file) || manifest_current !== true || missing_direct_dep
         instantiate = resolve || !Pkg.Operations.is_instantiated(env)
+        if record_ready && !instantiate
+            record_ready_environment(Pkg, env, env_path, inspection_start)
+        end
         return (; resolve, instantiate)
     end::@NamedTuple{resolve::Bool, instantiate::Bool}
 end

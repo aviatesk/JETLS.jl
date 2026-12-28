@@ -79,6 +79,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `jetls check` now starts about 0.2 seconds faster on files that don't belong to a project with a `Project.toml`:
   for example, a small script takes about 1.0 second instead of 1.2 on Julia 1.13.
 
+- `jetls check` on a project now takes about 5–12% less time from the second run on, as long as the environment of the project doesn't change:
+  for example, about 1.9 seconds instead of 2.2 for [Glob.jl](https://github.com/vtjnash/Glob.jl) on Julia 1.13.
+  To do so, JETLS now records in the Julia depot which environments are ready for analysis.
+
 ### Fixed
 
 - Fixed `client:supports_method(...)` returning `false` in Neovim's `LspAttach` event for LSP features such as inlay hints, code actions and formatting.

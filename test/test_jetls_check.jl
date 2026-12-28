@@ -143,9 +143,10 @@ end
 
 # Loading Pkg takes a considerable part of the startup time. The precompile workload must not
 # load it either, since the package image then loads it on every start.
-@testset "Pkg is loaded only for package environments" begin
+@testset "Pkg is loaded only to inspect an environment" begin
     mktempdir() do dir
         script = write_test_file(mkpath(joinpath(dir, "scripts")), "script.jl", "f(x) = x\n")
+        package = cp(joinpath(pkgdir(JETLSCore)::String, "PrecompileDemo"), joinpath(dir, "PrecompileDemo"))
         # JETLS must not use a development version of Pkg in an environment being analyzed
         write_test_file(mkpath(joinpath(dir, "Pkg", "src")), "Pkg.jl", "module Pkg end\n")
         env_path = write_test_file(joinpath(dir, "Pkg"), "Project.toml", """
@@ -155,19 +156,31 @@ end
             """)
         code = """
             using JETLSCore
-            script, env_path = ARGS
-            redirect_stdout(devnull) do
-                JETLSCore.run_check(["--root=\$(dirname(script))", "--progress=none", script])
+            package, script, env_path = ARGS
+            for path in (package, script)
+                redirect_stdout(devnull) do
+                    JETLSCore.run_check(["--root=\$(dirname(script))", "--progress=none", path])
+                end
+                println(Base.root_module_exists(JETLSCore.PKG_PKGID))
             end
-            println(Base.root_module_exists(JETLSCore.PKG_PKGID))
             JETLSCore.activate_do(env_path) do
                 println(JETLSCore.with_pkg(pathof))
             end
             """
-        cmd = `$JULIA_CMD --startup-file=no --project=$JETLS_DIR -e $code $script $env_path`
-        loaded, pkgpath = readlines(pipeline(cmd; stderr=devnull))
-        @test loaded == "false"
-        @test startswith(pkgpath, Sys.STDLIB)
+        pushfirst!(DEPOT_PATH, mkpath(joinpath(dir, "depot")))
+        try
+            # records that the environment is ready, so that the check below needs no inspection
+            needs = JETLSCore.inspect_instantiation_needs(joinpath(package, "Project.toml"))
+            @test needs == (; resolve=false, instantiate=false)
+            cmd = addenv(`$JULIA_CMD --startup-file=no --project=$JETLS_DIR -e $code $package $script $env_path`,
+                "JULIA_DEPOT_PATH" => join(DEPOT_PATH, Sys.iswindows() ? ';' : ':'))
+            package_loaded, script_loaded, pkgpath = readlines(pipeline(cmd; stderr=devnull))
+            @test package_loaded == "false"
+            @test script_loaded == "false"
+            @test startswith(pkgpath, Sys.STDLIB)
+        finally
+            popfirst!(DEPOT_PATH)
+        end
     end
 end
 
