@@ -7,6 +7,25 @@ const JETLSCore = parentmodule(@__MODULE__)  # jetls: expect-line=binding/unused
 scale(factor::Float64, ys::Vector{Float64}) = [factor * y for y in ys]  # jetls: expect-line=binding/unused/global -- used by the workload
 end
 
+# Full analysis makes the module of a package its own parent, as package loading does. Put it
+# back under the module that it is defined in: Julia takes a module that is its own parent
+# for the package that the package image belongs to, and rejects the image for JETLSCore.
+# It doesn't resolve the bindings of such a module when saving it either, on which versions
+# without JuliaLang/julia#65564 (1.13 and earlier) segfault when they load the image.
+function reparent_package_module(pkgname::Symbol)
+    reparented = false
+    for name in names(__demo__; all=true)
+        isdefinedglobal(__demo__, name) || continue
+        context = getglobal(__demo__, name)
+        context isa Module && parentmodule(context) === __demo__ || continue
+        isdefinedglobal(context, pkgname) || continue
+        pkgmod = getglobal(context, pkgname)::Module
+        @ccall jl_set_module_parent(pkgmod::Any, context::Any)::Cvoid
+        reparented = true
+    end
+    return reparented
+end
+
 @setup_workload let
     save_text = """
         struct Foo
@@ -44,6 +63,12 @@ end
         unused_arg(x, y) = x
         total([deposit(Account("a", 1.0), 2)]) + undefined_rate
         """
+    # A package checked by `jetls check` below, with the constructs common in packages, since
+    # the analysis code that they reach is otherwise compiled in every run of the command
+    package_dir = joinpath(dirname(@__DIR__), "PrecompileDemo")
+    for file in ("Project.toml", "Manifest.toml", CONFIG_FILE, "src/PrecompileDemo.jl", "src/accounts.jl")
+        include_dependency(joinpath(package_dir, file))
+    end
     # A private workspace, since applying the configuration changes below makes the
     # workspace diagnostics worker scan the whole workspace
     mktempdir() do workspace_dir
@@ -225,12 +250,15 @@ end
                         for progress in ("full", "simple") # for terminals and pipes
                             run_command("check", ["--progress=$progress", filename], JETLS_VERSION[], JETLS_MODULE[])
                         end
+                        run_command("check", ["--progress=simple", "--show-severity=hint", package_dir], JETLS_VERSION[], JETLS_MODULE[])
                     end
                 end
             finally
                 FULL_ANALYSIS_CONTEXT[] = Main
             end
         end
+        @invokelatest(reparent_package_module(:PrecompileDemo)) ||
+            @warn "Full analysis of a package is broken"
     end
 end
 

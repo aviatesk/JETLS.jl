@@ -1,6 +1,8 @@
 Project.toml.bak
 Manifest.toml
 Manifest-*.toml
+# also for the copy in `vendor` on release branches
+!**/PrecompileDemo/Manifest.toml
 LocalPreferences.toml
 .envrc
 !.JETLSConfig.toml

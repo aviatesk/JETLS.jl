@@ -81,6 +81,15 @@ match_type = "regex"
 severity = "off"
 path = "TestRunner/test/_testfile*.jl"
 
+# The package that the precompile workload of JETLSCore checks. It intentionally contains
+# code that is reported.
+[[diagnostic.patterns]]
+pattern = ".*"
+match_by = "message"
+match_type = "regex"
+severity = "off"
+path = "JETLSCore/PrecompileDemo/**/*.jl"
+
 [initialization_options]
 reuse_native_inference = true
 
