@@ -12,6 +12,7 @@ module type_annotate_module
 # Helper for closure-argument-refinement tests: a user higher-order function the
 # `PartialOpaque` gets const-prop forwarded into.
 callback(f, x) = f(x)
+forward_callback(f, x) = callback(f, x)
 # Side-effect-only iteration helper mirroring `JETLSCore.traverse`'s shape (worklist
 # mutation, callback result discarded).
 function eachint(f, xs::Vector{Int})
@@ -2798,6 +2799,42 @@ end
             @test ms isa Vector{Core.MethodMatch}
             @test all(m -> m.method.name === :setindex!, ms)
         end
+    end
+end
+
+# Only `WeakRef`s may leave this function, so that nothing in the caller roots the closures
+@noinline function analyzed_closure_refs(code::AbstractString; reuse_native_inference::Bool)
+    _, ctx = type_annotate(code; reuse_native_inference)
+    methods = IdSet{Method}()
+    for typ in values(ctx.annotations.types)
+        typ isa CC.PartialOpaque && push!(methods, typ.source::Method)
+    end
+    return WeakRef[WeakRef(method) for method in methods]
+end
+
+is_alive(ref::WeakRef) = ref.value !== nothing
+
+@testset HierarchicalTestSet "analyzed closures are freed" begin
+    for code in (
+            "count_greater(xs::Vector{Int}, y::Int) = count(x -> x > y && iseven(x), xs)",
+            # `forward_callback` reaches the closure only through the edges of `callback`
+            "forward(x::Int, y::Int) = forward_callback(z -> z + y, x)",
+            """
+            function nested(xss::Vector{Vector{Int}}, y::Int)
+                map(xss) do xs
+                    filter(x -> any(z -> z == x + y, xs), xs)
+                end
+            end
+            """,
+        ), reuse_native_inference in (false, true)
+        refs = analyzed_closure_refs(code; reuse_native_inference)
+        @test !isempty(refs)
+        # A single collection may not free everything, while a leaked closure survives all
+        for _ = 1:5
+            any(is_alive, refs) || break
+            GC.gc()
+        end
+        @test !any(is_alive, refs)
     end
 end
 

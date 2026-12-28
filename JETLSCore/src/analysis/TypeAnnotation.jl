@@ -276,6 +276,8 @@ struct ASTTypeAnnotator <: CC.AbstractInterpreter
     # See `ASTTypeAnnotatorToken` and `native_boundary_codeinst`.
     native_boundary::Union{Nothing,Module}
     owner::ASTTypeAnnotatorToken
+    # The edges that `codeinst_as_edge` keeps from being shared, see `is_analyzed_oc`
+    oc_edges::IdSet{Core.CodeInstance}
     function ASTTypeAnnotator(
             world::UInt,
             toptree::SyntaxTree,
@@ -298,7 +300,7 @@ struct ASTTypeAnnotator <: CC.AbstractInterpreter
         return new(world, inf_params, opt_params, inf_cache, toptree, topmi,
             filter, annotations, oc_body_trees, oc_body_annotation_states,
             oc_argtype_observations, oc_argtype_refinements, oc_key_memo,
-            native_boundary, owner)
+            native_boundary, owner, IdSet{Core.CodeInstance}())
     end
 end
 CC.InferenceParams(interp::ASTTypeAnnotator) = interp.inf_params
@@ -320,6 +322,45 @@ CC.may_optimize(::ASTTypeAnnotator) = false
 
 # ASTTypeAnnotator doesn't need any sources to be cached, so discard them aggressively
 CC.transform_result_for_cache(::ASTTypeAnnotator, ::CC.InferenceResult, ::Core.SimpleVector) = nothing
+
+# The opaque closure `Method`s of the analyzed code are created anew in each inference pass,
+# so nothing may keep them alive after the pass: neither the backedges of their callees, nor
+# the scan of their sources for global references (see `register_oc_body_trees!`), nor, on
+# v1.12 and v1.13, the shared dummy edges of the calls constant-propagated with them.
+is_analyzed_oc(interp::ASTTypeAnnotator, mi::MethodInstance) =
+    (def = mi.def; def isa Method && haskey(interp.oc_body_trees, def))
+
+# `store_backedges` runs only for results valid up to `validation_world`, which inference
+# never reaches with `typemax(UInt)`
+function CC.finish!(
+        interp::ASTTypeAnnotator, caller::CC.InferenceState, validation_world::UInt,
+        time_before::UInt64
+    )
+    if is_analyzed_oc(interp, caller.linfo)
+        validation_world = typemax(UInt)
+    end
+    return @invoke CC.finish!(interp::CC.AbstractInterpreter, caller::CC.InferenceState,
+        validation_world::UInt, time_before::UInt64)
+end
+
+@static if isdefined(CC, :codeinst_as_edge)
+function CC.codeinst_as_edge(
+        interp::ASTTypeAnnotator, sv::CC.InferenceState, @nospecialize(existing_edge)
+    )
+    if is_analyzed_oc(interp, sv.linfo) || any(sv.edges) do @nospecialize edge
+            edge isa Core.CodeInstance &&
+                (edge in interp.oc_edges || is_analyzed_oc(interp, CC.get_ci_mi(edge)))
+        end
+        # only the analyzed code calls it, so it needs no backedges
+        ci = Core.CodeInstance(sv.linfo, CC.cache_owner(interp), Any, Any, nothing, nothing,
+            zero(Int32), first(sv.world.valid_worlds), last(sv.world.valid_worlds),
+            zero(UInt32), nothing, nothing, Core.svec(sv.edges...))
+        push!(interp.oc_edges, ci)
+        return ci
+    end
+    return Analyzer.codeinst_as_shared_edge(interp, sv, existing_edge)
+end
+end
 
 # QueryInterpreter
 # ================
@@ -355,8 +396,7 @@ CC.transform_result_for_cache(::QueryInterpreter, ::CC.InferenceResult, ::Core.S
 
 @static if isdefined(CC, :codeinst_as_edge)
 CC.codeinst_as_edge(
-    interp::Union{ASTTypeAnnotator,QueryInterpreter}, sv::CC.InferenceState,
-    @nospecialize(existing_edge)
+    interp::QueryInterpreter, sv::CC.InferenceState, @nospecialize(existing_edge)
 ) = Analyzer.codeinst_as_shared_edge(interp, sv, existing_edge)
 end
 
@@ -1195,6 +1235,10 @@ function register_oc_body_trees!(
         JS.head(oc_node) === :opaque_closure_method || continue
         body_citree = @something find_code_info_child(oc_node) continue
         haskey(oc_body_trees, ocmeth) && continue # avoid re-recursing on cycles
+        # Mark the source as scanned: the scan, which `retrieve_code_info` runs on inference,
+        # registers the method for the invalidation of the globals it references, in
+        # `scanned_methods` of its module or in `backedges` of the bindings
+        @atomic ocmeth.did_scan_source |= 0x01
         oc_body_trees[ocmeth] = body_citree
         inner_src = Base.uncompressed_ir(ocmeth)
         register_oc_body_trees!(oc_body_trees, body_citree, inner_src)
