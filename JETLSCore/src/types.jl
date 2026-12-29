@@ -91,6 +91,10 @@ struct InferredTreeContext
     # `user_return_form_ranges` below — @mlechu's idea.
     return_first_bytes::Vector{Int}
     return_nodes::Vector{SyntaxTree}
+    # For each `:return` node in a method body, the byte range of the method definition,
+    # closures included. Used by `type_for_branching` to exclude the `:return`s of the
+    # closures defined inside the queried range.
+    return_method_ranges::Dict{SyntaxTree,UnitRange{Int}}
     # Byte ranges of every user-written `:return` surface form in `st3`
     # (`st3` not `st0` so macro-expansion-introduced `:return`s are included).
     # Consumed by `type_for_branching`.
@@ -320,6 +324,11 @@ end
 
 analyzed_file_uris(analysis_result::AnalysisResult) = keys(analysis_result.analyzed_file_infos)
 
+# A reanalysis stopped by a fatal error keeps `analyzed_file_infos` of the previous result, but
+# reports the diagnostics of every file that it read, including those it was the first to read.
+covered_file_uris(analysis_result::AnalysisResult) =
+    union(analyzed_file_uris(analysis_result), keys(analysis_result.uri2diagnostics))
+
 analyzed_file_info(analysis_result::AnalysisResult, uri::URI) = get(analysis_result.analyzed_file_infos, uri, nothing)
 
 # `excluded_uri` is the file itself, or the entry file of the analysis unit it belongs to
@@ -358,6 +367,10 @@ worker queue before it executes. It therefore must not hold cache snapshots such
 as the previous analysis result, which can become stale while the request is
 waiting. Progress-token round trips keep only scheduling metadata and create the
 request later, when the client confirms the token.
+
+`start_after` and `start_by` are the earliest and the latest `time()` at which the analysis
+should start. Between them it waits while the unit rests after its last analysis
+(`AnalyzedGeneration`).
 """
 struct AnalysisRequest
     entry::AnalysisEntry
@@ -366,17 +379,29 @@ struct AnalysisRequest
     cancellable_token::Union{Nothing,CancellableToken}
     notify_diagnostics::Bool
     completion::Base.Event
+    start_after::Float64
+    start_by::Float64
     function AnalysisRequest(
             entry::AnalysisEntry,
             uri::URI,
             generation::Int,
             cancellable_token::Union{Nothing,CancellableToken},
             notify_diagnostics::Bool,
-            completion::Base.Event = Base.Event()
+            completion::Base.Event = Base.Event();
+            start_after::Float64 = 0.0,
+            start_by::Float64 = 0.0
         )
         return new(
-            entry, uri, generation, cancellable_token, notify_diagnostics, completion)
+            entry, uri, generation, cancellable_token, notify_diagnostics, completion,
+            start_after, start_by)
     end
+end
+
+# The generation that the last analysis of a unit covers, and the `time()` until which the
+# unit rests after that analysis.
+struct AnalyzedGeneration
+    generation::Int
+    rest_until::Float64
 end
 
 """
@@ -406,7 +431,7 @@ const AnalysisCache = LWContainer{Dict{URI,AnalysisInfo}, LWStats}
 const TrackedAnalysisEntries = CASContainer{Dict{AnalysisEntry,URI}, CASStats}
 const PendingAnalyses = CASContainer{Dict{AnalysisEntry,Union{Nothing,AnalysisRequest}}, CASStats}
 const CurrentGenerations = CASContainer{Dict{AnalysisEntry,Int}, CASStats}
-const AnalyzedGenerations = CASContainer{Dict{AnalysisEntry,Int}, CASStats}
+const AnalyzedGenerations = CASContainer{Dict{AnalysisEntry,AnalyzedGeneration}, CASStats}
 const DebouncedRequests = LWContainer{Dict{AnalysisEntry,Tuple{Timer,Base.Event}}, LWStats}
 const InstantiatedEnvs = LWContainer{Set{String}, LWStats}
 
@@ -917,7 +942,7 @@ end
 const DEFAULT_CONFIG = JETLSConfig(;
     diagnostic = DiagnosticConfig(true, true, true, DiagnosticPattern[]),
     full_analysis = FullAnalysisConfig(
-        @static(JETLS_TEST_MODE ? 0.0 : 1.0),
+        @static(JETLS_TEST_MODE ? 0.0 : 5.0),
         @static(JETLS_TEST_MODE ? AUTO_INSTANTIATE_ALWAYS : AUTO_INSTANTIATE_PROMPT),
         ConcretizationPattern[],
         JET.DEFAULT_CONCRETIZATION_TIMEOUT),
@@ -1073,7 +1098,7 @@ struct PropertyCompletionResolverInfo <: AbstractCompletionResolverInfo
 end
 
 # Type aliases for document-synchronization caches using `SWContainer` (sequential-only updates)
-const SavedFileCache = SWContainer{Base.PersistentDict{URI,SavedFileInfo}, SWStats}
+const SavedFileCache = LWContainer{Base.PersistentDict{URI,SavedFileInfo}, LWStats}
 const RejectedTextDocuments = SWContainer{Base.PersistentDict{URI,Nothing}, SWStats}
 const ConfigDocumentCache = SWContainer{Base.PersistentDict{URI,ConfigDocumentInfo}, SWStats}
 const NotebookCache = SWContainer{Base.PersistentDict{URI,NotebookInfo}, SWStats}
@@ -1225,7 +1250,7 @@ end
 
 mutable struct ServerState
     const file_cache::FileCache # syntactic analysis cache (synced with `textDocument/didChange`)
-    const saved_file_cache::SavedFileCache # syntactic analysis cache (synced with `textDocument/didSave`)
+    const saved_file_cache::SavedFileCache # syntactic analysis cache (synced with `textDocument/didSave` and `workspace/didChangeWatchedFiles`)
     # Prevent requests for documents rejected by `didOpen` from waiting for a `FileInfo`.
     const rejected_text_documents::RejectedTextDocuments
     const config_document_cache::ConfigDocumentCache

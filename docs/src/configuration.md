@@ -59,18 +59,24 @@ Base.include(@__MODULE__, joinpath(pkgdir(JETLS), "docs", "config-schema-block.j
 #### [`[full_analysis] debounce`](@id config/full_analysis/debounce)
 
 - **Type**: number (seconds)
-- **Default**: `1.0`
+- **Default**: `5.0`
 
-Debounce time in seconds before triggering [full analysis](@ref analysis/full)
-after a file save.
+Longest time in seconds to wait after a file save before starting
+[full analysis](@ref analysis/full).
 JETLS performs type-aware analysis using [JET.jl](https://github.com/aviatesk/JET.jl)
-to detect potential errors. The debounce prevents excessive analysis when you
-save files frequently. Higher values reduce analysis frequency (saving CPU) but
-may delay diagnostic updates.
+to detect potential errors. It usually starts 1 second after the last save.
+When files are saved again right after a reanalysis, JETLS also waits for as
+long as that reanalysis took, so that frequent saves don't keep it analyzing a
+large package all the time. This setting limits the whole wait: higher values
+reduce the analysis frequency on large packages (saving CPU) but may delay
+diagnostic updates.
+
+- `0` starts the analysis immediately after each save.
+- `1.0` always waits for 1 second, regardless of the previous analysis.
 
 ```toml
 [full_analysis]
-debounce = 2.0  # Wait 2 seconds after save before analyzing
+debounce = 2.0  # Wait at most 2 seconds after save before analyzing
 ```
 
 #### [`[full_analysis] auto_instantiate`](@id config/full_analysis/auto_instantiate)
@@ -716,7 +722,7 @@ formats that each client can understand.
 # Use JuliaFormatter instead of Runic
 formatter = "JuliaFormatter"
 
-# Wait 2 seconds after save before running full analysis
+# Wait at most 2 seconds after save before running full analysis
 [full_analysis]
 debounce = 2.0
 
@@ -752,7 +758,7 @@ section:
 ```jsonc
 {
   "jetls-client.settings": {
-    // Wait 2 seconds after save before running full analysis
+    // Wait at most 2 seconds after save before running full analysis
     "full_analysis": {
       "debounce": 2.0
     },
@@ -798,7 +804,7 @@ section:
   "lsp": {
     "jetls": {
       "settings": {
-        // Wait 2 seconds after save before running full analysis
+        // Wait at most 2 seconds after save before running full analysis
         "full_analysis": {
           "debounce": 2.0,
         },
@@ -842,7 +848,7 @@ configured as follows:
 vim.lsp.config("jetls", {
   settings = {
     jetls = {
-      -- Wait 2 seconds after save before running full analysis
+      -- Wait at most 2 seconds after save before running full analysis
       full_analysis = {
         debounce = 2.0,
       },

@@ -94,18 +94,26 @@ end
 
 @testset "reusable inert placeholders" begin
     for source in (raw"(x, $value)", raw"(y, $other)")
-        template, name = JETLSCore.prepare_inert_template(jlparse(source; rule=:statement))
-        @test name == "##JETLS_UNQUOTE_PLACEHOLDER#0"
-        @test JETLSCore.get_name_val(template[2]) == name
+        template, names = JETLSCore.prepare_inert_template(jlparse(source; rule=:statement))
+        @test names == Set(("##JETLS_UNQUOTE_PLACEHOLDER#0",))
+        @test JETLSCore.get_name_val(template[2]) == only(names)
+    end
+
+    # each interpolated expression has its own placeholder
+    let source = raw"($x, $y, $x)"
+        template, names = JETLSCore.prepare_inert_template(jlparse(source; rule=:statement))
+        @test length(names) == 2
+        @test JETLSCore.get_name_val(template[1]) != JETLSCore.get_name_val(template[2])
+        @test JETLSCore.get_name_val(template[1]) == JETLSCore.get_name_val(template[3])
     end
 
     for (source, expected) in (
-            (raw"var\"##JETLS_UNQUOTE_PLACEHOLDER#0\"", 1),
+            (raw"(var\"##JETLS_UNQUOTE_PLACEHOLDER#0\", $value)", 1),
             (raw"(var\"##JETLS_UNQUOTE_PLACEHOLDER#1\", $value)", 0),
             (raw"$(f(var\"##JETLS_UNQUOTE_PLACEHOLDER#0\", var\"##JETLS_UNQUOTE_PLACEHOLDER#1\"))", 2),
         )
-        _, name = JETLSCore.prepare_inert_template(jlparse(source; rule=:statement))
-        @test name == "##JETLS_UNQUOTE_PLACEHOLDER#$expected"
+        _, names = JETLSCore.prepare_inert_template(jlparse(source; rule=:statement))
+        @test names == Set(("##JETLS_UNQUOTE_PLACEHOLDER#$expected",))
     end
 
     let content = jlparse(raw":($value)"; rule=:statement)[1]
@@ -114,7 +122,7 @@ end
         resolution = JETLSCore.resolve_inert_tree(
             lowering_module, Base.get_world_counter(), content; parameters)
         @test resolution !== nothing
-        @test resolution.placeholder_name == "##JETLS_UNQUOTE_PLACEHOLDER#1"
+        @test resolution.placeholder_names == Set(("##JETLS_UNQUOTE_PLACEHOLDER#1",))
         @test only(keys(resolution.argument_remap)).name == "##JETLS_UNQUOTE_PLACEHOLDER#0"
     end
 end

@@ -170,6 +170,7 @@ function handle_DidChangeWatchedFilesNotification(server::Server, msg::DidChange
     # A batch can carry many `.jl` files (e.g. after `git checkout`), and every refresh
     # makes a pulling client re-pull its open documents, so refresh once for the batch.
     any_jl_file_changed = false
+    saved_changes = FileEvent[]
     for change in msg.params.changes
         changed_path = @something uri2filepath(change.uri) continue
         state = server.state
@@ -182,10 +183,18 @@ function handle_DidChangeWatchedFilesNotification(server::Server, msg::DidChange
                 change.type != FileChangeType.Deleted
             handle_server_revise_trigger!(server, changed_path)
         elseif is_workspace_file(state, changed_path) && is_jl_file(changed_path)
-            any_jl_file_changed |= handle_jl_file_change!(server, change)
+            unsynced = handle_jl_file_change!(server, change)
+            any_jl_file_changed |= unsynced
+            # A unit that failed to `include` a new file doesn't contain it yet, so that saving
+            # the file in the editor does not reanalyze the unit
+            if (unsynced || refresh_saved_file_info!(state, change.uri) ||
+                change.type == FileChangeType.Created)
+                push!(saved_changes, change)
+            end
         end
     end
     any_jl_file_changed && request_diagnostic_refresh!(server)
+    isempty(saved_changes) || request_reanalysis_for_tracked_entries!(server, saved_changes)
     nothing
 end
 
@@ -196,7 +205,8 @@ function handle_jl_file_change!(server::Server, change::FileEvent)
     if is_synchronized(state, uri)
         # File is synced (opened in editor) - `unsynced_file_cache` should have been
         # invalidated via `textDocument/didOpen`, and the other cache invalidations
-        # are handled by `textDocument/didChange`, so we don't need to do anything here
+        # are handled by `textDocument/didChange`, so we don't need to do anything here.
+        # `refresh_saved_file_info!` handles the content for full analysis.
         return false
     end
     if change.type == FileChangeType.Created
