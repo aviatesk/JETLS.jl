@@ -96,8 +96,8 @@ ssh -L 8080:localhost:8080 user@remote
 
 - **Advantages**: Simplest setup; maximum compatibility; works everywhere
 - **Best for**: Dev containers; environments where `pipe` doesn't work
-- **Limitations**: Risk of protocol corruption if any code writes to
-  `stdin`/`stdout`
+- **Limitations**: The output of code loaded for analysis goes to `stderr`
+  instead of `stdout`
 
 Example:
 ```bash
@@ -106,10 +106,15 @@ jetls serve --stdio
 jetls serve
 ```
 
-!!! warning
-    When using `stdio` mode, any `println(stdout, ...)` in your code or
-    dependency packages may corrupt the LSP protocol and break the connection.
-    Prefer `pipe` or `socket` modes when possible.
+Full analysis loads the packages that your code uses, which may run code that
+writes to `stdout`, such as a `println` in the `__init__` function of a package.
+In `stdio` mode, the server sends such output to `stderr`, which clients
+typically show in the server log, so that it does not corrupt the LSP protocol.
+
+Such code cannot read the LSP messages from the client either, since `stdin` is
+always empty for it, regardless of the communication channel. Nevertheless,
+packages that read from `stdin` when they are loaded are
+[discouraged and not supported](@ref analysis/full/modes/package).
 
 ## Client process monitoring
 

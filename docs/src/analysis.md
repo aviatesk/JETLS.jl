@@ -88,6 +88,17 @@ then runs type inference on the loaded code. In the example above, it also
 runs `println(mean(data))`, so an error in such code is reported as
 [`code-loading/error`](@ref diagnostic/reference/code-loading/error).
 
+!!! warning "Packages that read from `stdin`"
+    A package should not read from `stdin` when it is loaded, i.e. in its
+    top-level code or its `__init__` function, such as with `readline()`.
+    JETLS does not support packages that do so, including dependency packages,
+    and does not guarantee correct analysis results for code that uses them.
+
+    For the code that full analysis executes, `stdin` is always empty, so
+    `readline()` returns `""`, for example. This only keeps such packages from
+    making JETLS wait for input forever, and does not mean that they are
+    supported.
+
 #### [Script analysis](@id analysis/full/modes/script)
 
 Script analysis loads a script with partial execution: it executes only the

@@ -389,6 +389,10 @@ function run_check(args::Vector{String})
         InputSource(stdin_uri, read(stdin, String))
     end
 
+    # The code loaded for analysis must not wait for input. This isn't undone, since the
+    # original stream can't be redirected again once it has been read to the end.
+    redirect_stdin(devnull)
+
     progress_ctx = ProgressContext(progress_mode, stderr)
     logger = ProgressAwareLogger(Base.CoreLogging.current_logger(), progress_ctx)
     return let skip_analysis = skip_analysis,
