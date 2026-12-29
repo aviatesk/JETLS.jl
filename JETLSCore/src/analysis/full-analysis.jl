@@ -786,9 +786,9 @@ Drop the analysis state for `uri` when its editor-managed lifecycle ends —
 unsaved (`untitled:`/`buffer:`) buffers and notebooks. These share two
 properties that make cleanup both safe and necessary:
 
-1. The analysis unit is a single file (`analyzed_file_uris(prev_result)` is
-   `[uri]`), so removing it from `manager.cache` does not affect any sibling
-   file's analysis.
+1. The analysis unit covers nothing but `uri` and the scripts that it `include`s,
+   so removing it from `manager.cache` only leaves those scripts without analysis.
+   They are published again, without the diagnostics of the removed unit.
 2. Methods defined during analysis live in gensym'd virtual modules, so
    `cleanup_prev_methods` can safely `delete_method` them; otherwise they
    leak as ghost entries in completions/signature help.
@@ -822,6 +822,10 @@ function cleanup_analysis_state!(server::Server, uri::URI)
             cleanup_analysis_entry_state!(manager, popped_result.entry)
         end
         cleanup_prev_methods(popped_result)
+        included_uris = filter(covered_file_uris(popped_result)) do covered_uri::URI
+            covered_uri != uri && get_analysis_info(manager, covered_uri) === nothing
+        end
+        isempty(included_uris) || notify_diagnostics!(server, included_uris)
     end
 end
 
