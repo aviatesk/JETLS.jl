@@ -860,6 +860,33 @@ end
     end end
 end
 
+@testset "closing a notebook clears the diagnostics of the scripts that it includes" begin
+    mktempdir() do tempdir; Pkg.activate(tempdir) do
+        notebook_uri = filepath2uri(normpath(tempdir, "test.ipynb"))
+        cell_uri = make_cell_uri(tempdir, 1)
+        helper_path = normpath(tempdir, "helper.jl")
+        helper_uri = filepath2uri(helper_path)
+        helper_code = "struct Helper <: UndefinedSuper end\n"
+        write(helper_path, helper_code)
+        diagnostics_of(responses, uri) = only(filter(responses) do res
+            res isa PublishDiagnosticsNotification && res.params.uri == uri
+        end).params.diagnostics
+        withserver() do (; writereadmsg)
+            cells = NotebookCell[NotebookCell(; kind = NotebookCellKind.Code, document = cell_uri)]
+            let (; raw_res) = writereadmsg(make_DidOpenNotebookDocumentNotification(
+                    notebook_uri, cells, Dict{URI,String}(cell_uri => "include(\"helper.jl\")\n")); read = 2)
+                @test only(diagnostics_of(raw_res, helper_uri)).code == JETLSCore.CODE_LOADING_ERROR_CODE
+            end
+            writereadmsg(make_DidOpenTextDocumentNotification(helper_uri, helper_code); read = 0)
+            let (; raw_res) = writereadmsg(
+                    make_DidCloseNotebookDocumentNotification(notebook_uri, [cell_uri]); read = 2)
+                @test isempty(diagnostics_of(raw_res, helper_uri))
+                @test isempty(diagnostics_of(raw_res, cell_uri))
+            end
+        end
+    end end
+end
+
 @testset "pushed live diagnostics of notebooks are lowered with soft scope" begin
     mktempdir() do tempdir; Pkg.activate(tempdir) do
         notebook_uri = filepath2uri(normpath(tempdir, "test.ipynb"))
