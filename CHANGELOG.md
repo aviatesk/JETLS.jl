@@ -19,7 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## Unreleased
 
 - Commit: [`HEAD`](https://github.com/aviatesk/JETLS.jl/commit/HEAD)
-- Diff: [`5bd1876...HEAD`](https://github.com/aviatesk/JETLS.jl/compare/5bd1876...HEAD)
+- Diff: [`3c2566a...HEAD`](https://github.com/aviatesk/JETLS.jl/compare/3c2566a...HEAD)
 
 ### Announcement
 
@@ -30,8 +30,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 > It does not support Julia 1.12.1 or earlier.
 
 > [!tip]
-> JETLS runs noticeably faster on Julia 1.14 than on Julia 1.13, and even faster on the [optimized builds of Julia 1.14](https://discourse.julialang.org/t/julia-v1-14-0-beta1-is-now-available/142934#p-651784-optimized-and-assertion-builds-experimental-1), which juliaup provides as the `+opt` channels:
-> for example, on an optimized build, `jetls check` takes about _14%_ less time on the JETLS repository ([scripts/selfcheck.sh](https://github.com/aviatesk/JETLS.jl/blob/master/scripts/selfcheck.sh)), and _35–50%_ less on mid-sized packages such as [JSON3.jl](https://github.com/quinnj/JSON3.jl), [DataStructures.jl](https://github.com/JuliaCollections/DataStructures.jl) and [Graphs.jl](https://github.com/JuliaGraphs/Graphs.jl).
+> JETLS runs noticeably faster on Julia 1.14 than on Julia 1.13, and even faster on the [optimized builds of Julia 1.14](https://discourse.julialang.org/t/julia-v1-14-0-rc1-is-now-available/143977#p-653776-optimized-and-assertion-builds-experimental-1), which juliaup provides as the `+opt` channels:
+> for example, compared with Julia 1.13, `jetls check` on an optimized build of Julia 1.14 takes about _50%_ less time on the JETLS repository ([scripts/selfcheck.sh](https://github.com/aviatesk/JETLS.jl/blob/master/scripts/selfcheck.sh)), and _35–50%_ less on mid-sized packages such as [JSON3.jl](https://github.com/quinnj/JSON3.jl), [DataStructures.jl](https://github.com/JuliaCollections/DataStructures.jl) and [Graphs.jl](https://github.com/JuliaGraphs/Graphs.jl).
+> Most of this comes from Julia 1.14 itself, and the optimized build saves a few percent more.
 > See [Prerequisites](https://aviatesk.github.io/JETLS.jl/release/#index/server-installation/prerequisites) for how to run `jetls` on one.
 
 > [!warning]
@@ -52,6 +53,127 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 > Note that `analysis_overrides` is provided as a temporary workaround and may be removed or changed at any time. A proper fix is being worked on.
 >
 > Note: Path glob patterns use `/` as the separator on all platforms, including Windows; backslashes are not supported as separators.
+
+### Changed
+
+- `JETLS/save` diagnostics are now also updated when `.jl` files change on disk without being saved in the editor, e.g. when a coding agent edits them or you switch Git branches.
+  Previously they stayed outdated until you saved a file of the same package or script in the editor, and even then the edits made on disk to files open in the editor were not taken into account.
+  Creating a file that an `include` failed to find, and deleting files, now update them too.
+  See [When full analysis runs](https://aviatesk.github.io/JETLS.jl/release/analysis/#analysis/full/timing) for the details.
+
+- [`[full_analysis] debounce`](https://aviatesk.github.io/JETLS.jl/release/configuration/#config/full_analysis/debounce) is now the longest time to wait after a save before full analysis starts, and its default is now `5.0` instead of `1.0`.
+  Full analysis still usually starts 1 second after the last save.
+  Only when files are saved again right after a reanalysis does it also wait for as long as that reanalysis took, so that frequent saves, e.g. by a coding agent, no longer keep JETLS analyzing a large package all the time.
+  With the same value, full analysis never starts later than before; set `debounce = 1.0` to keep the previous default behavior.
+
+- Lowering-based diagnostics, semantic highlighting, references and rename are now faster on code with many quoted symbols such as `:name` or many macro calls in one top-level statement.
+  This also removes the slowdown that the [`binding/unused/global`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/binding/unused/global) diagnostic added in 2026-12-18 on such code:
+  for example, the lowering-based diagnostics of [JuliaInterpreter.jl](https://github.com/JuliaDebug/JuliaInterpreter.jl) now take about 25% less time than in [2026-12-18](#2026-12-18), and about 12% less than before it.
+
+- The first method signature completion of a session now takes about a quarter of the time or less to show its return type and documentation:
+  for example, about 0.2 seconds instead of 1.1 for `replace(` on Julia 1.13.
+
+- `jetls check` now takes about 15–25% less time on small packages, since more of the code that analyzes packages is precompiled:
+  for example, about 3.6 seconds instead of 4.6 for [OrderedCollections.jl](https://github.com/JuliaCollections/OrderedCollections.jl) on Julia 1.13.
+
+- `jetls check` now starts about 0.2 seconds faster on files that don't belong to a project with a `Project.toml`:
+  for example, a small script takes about 1.0 second instead of 1.2 on Julia 1.13.
+
+- `jetls check` on a project now takes about 5–12% less time from the second run on, as long as the environment of the project doesn't change:
+  for example, about 1.9 seconds instead of 2.2 for [Glob.jl](https://github.com/vtjnash/Glob.jl) on Julia 1.13.
+  To do so, JETLS now records in the Julia depot which environments are ready for analysis.
+
+### Fixed
+
+- Fixed `client:supports_method(...)` returning `false` in Neovim's `LspAttach` event for LSP features such as inlay hints, code actions and formatting.
+  Configurations that check it there, such as the inlay hint toggle of [kickstart.nvim](https://github.com/nvim-lua/kickstart.nvim) and the format-on-save example of `:help lsp-attach`, silently skipped their setup for JETLS.
+  (Closed https://github.com/aviatesk/JETLS.jl/issues/1157)
+
+- Fixed false [`binding/undef/global`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/binding/undef/global) reports on the arguments of a short-form inner constructor in a `@kwdef` struct:
+  ```julia
+  @kwdef struct A
+      x::Int = 1
+      A(y) = new(y)  # `y` was reported as undefined
+  end
+  ```
+  Problems in the body of such a constructor, which were silently ignored, are now reported as well.
+  (Closed https://github.com/aviatesk/JETLS.jl/issues/1158)
+
+- Fixed false positive [`binding/unused/global`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/binding/unused/global) diagnostics for globals used only in quoted code, such as `helper` in `:($MyPkg.helper($x))` or in a macro's `quote` that also contains `const` or `struct`.
+
+- Fixed false [`binding/unused/local`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/binding/unused/local) reports for local variables used only in quoted code within `Threads.@spawn`, such as `x` in `Threads.@spawn g(:(h($x)))`.
+
+- Fixed completion, hover and inlay hints showing wrong or imprecise types in scripts, notebooks and tests for code that reads a constant that full analysis does not evaluate, such as `NAMES` below:
+  ```julia
+  const NAMES = readlines("names.txt")
+  label(i::Int) = NAMES[i]
+  first_label(ids::Vector{Int}) = first(Iterators.map(label, ids))  # the return type was shown as `Union{}`
+  shout(ids::Vector{Int}) = [uppercase(name) for name in Iterators.map(label, ids)]  # `name` was shown as `Any`
+  ```
+
+- Fixed false diagnostics in scripts, notebooks and tests with the [`reuse_native_inference`](https://aviatesk.github.io/JETLS.jl/release/launching/#init-options/reuse_native_inference) initialization option for code that reads a constant that full analysis does not evaluate, such as `NAMES` below:
+  ```julia
+  const NAMES = readlines("names.txt")
+  label(i::Int) = i == 0 ? nothing : NAMES[i]
+  println(map(label, (0, 0)))
+  function first_name(ids::NTuple{2,Int})
+      ids[1] > 0 || return ""
+      names = map(label, ids)
+      return names[1]::String  # reported as a value of type `Nothing`
+  end
+  ```
+
+- Fixed references and rename missing the names interpolated into quoted code within many macro calls.
+  For example, renaming `val` or `name` below changed only its definition and broke the code:
+  ```julia
+  macro m()
+      val = gensym()
+      return :(@views $val[1])
+  end
+  for name in (:f, :g)
+      @eval Base.@constprop :none $name(x) = x
+  end
+  ```
+  References and rename also missed the names used next to several interpolated arguments, such as `helper` in `:(f($a, $b) = helper($a, $b))`, and those interpolated into a quote within other quoted code, such as `x` in `@eval f(x) = :(g($x))`.
+
+- Fixed hover and inlay hints showing `Core.CodeInfo` in the type of the body of a short-form method definition.
+  For example, `x` in the body of `f(x::Int) = x` was shown as `Union{Int64, Core.CodeInfo}` instead of `Int64`.
+
+- Fixed inlay hints on branching expressions, such as `if` blocks and `cond ? a : b`, including the return types of the closures defined inside them.
+  For example, `b ? [string(x) for x in xs] : String[]` was shown as `Union{String, Vector{String}}` instead of `Vector{String}`.
+
+- Fixed hover and inlay hints showing `Core.Box` for variables that are reassigned and captured by a closure, and for the `let` blocks that declare them.
+  For example, the `let` block in `f(xs::Vector{Int}) = let s = 0; foreach(x -> s += x, xs); s; end` was shown as `Core.Box`.
+
+- Fixed hover and inlay hints showing the types of internal variables for the argument of `x -> ...` when its type is unknown, and for the right-hand side of destructuring assignments.
+  For example, `x` in `f(xs) = foreach(x -> println(x), xs)` was shown as `Core.OpaqueClosure{Tuple{Any}, Nothing}`, and `xs` in `a, b = xs` as `Union{Int64, Vector{Int64}}` instead of `Vector{Int64}`.
+
+- Fixed hover on an unannotated vararg argument, such as `x` in `f(x...) = x`, showing `Core.TypeofVararg`.
+  The inlay hint `x::TypeofVararg` on `(x...) -> x` is fixed as well.
+
+- Fixed hover, inlay hints and other type-aware features treating a vararg argument as `Any` in the body of a method.
+  For example, `x` and `x[1]` in `f(x::Int...) = x[1]` are now shown as `Tuple{Vararg{Int64}}` and `Int64`.
+
+- Fixed hover, inlay hints and other type-aware features not working on code with a closure argument annotated with a fixed-length `Vararg`, such as `(xs::Vararg{Int,2}) -> xs`.
+  With `(xs::Vararg{Int}) -> xs`, `xs` was shown as `Int64` instead of `Tuple{Vararg{Int64}}`.
+
+- Fixed hover, inlay hints and other type-aware features not working on code that calls a local function with a wrong number of arguments when the types of its parameters can't be inferred, such as `f(y) = (g(x::typeof(y)) = x; g(1, 2))`.
+
+- Fixed method signature completion not showing the return type of methods without a docstring.
+
+- Fixed a memory leak where hover, inlay hints and other type-aware features kept a small amount of memory for each closure in the analyzed code every time they analyzed it, so that the memory usage of the server grew as you kept editing.
+
+- Fixed top-level errors, such as [`code-loading/error`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/code-loading/error), not being reported anywhere when they occur in a file that full analysis did not reach before, such as a file that you have just added with `include`, or one after a top-level error that you have just fixed.
+  Opening and saving the file did not show the error either.
+
+## 2026-12-18
+
+- Commit: [`3c2566a`](https://github.com/aviatesk/JETLS.jl/commit/3c2566a)
+- Diff: [`5bd1876...3c2566a`](https://github.com/aviatesk/JETLS.jl/compare/5bd1876...3c2566a)
+- Installation:
+  ```bash
+  julia -e 'using Pkg; Pkg.Apps.add(; url="https://github.com/aviatesk/JETLS.jl", rev="2026-12-18")'
+  ```
 
 ### Added
 

@@ -33,6 +33,11 @@ module LoweringWorldAge
 function fworld end   # forward-declare the binding so it predates the world snapshot taken in the test
 end
 
+# A function whose methods cover, but do not equal, those of a definition not yet evaluated
+module LoweringCovered
+covered(x; k = 1) = 1
+end
+
 # For a copy of Base's `merge` of NamedTuples, defined with the lowering in use: Base's own was
 # lowered while bootstrapping, by flisp even where JuliaLowering lowers what follows, and the
 # two do not make the same generator for it
@@ -445,6 +450,48 @@ bodymethtest5(x, y=Dict(1=>2)) = 5
     methoddefs!(signatures, frame; define=false)
     @test typeof(Lowering422.fneg) ∈ Set(Base.unwrap_unionall(sig).parameters[1] for (_, sig) in signatures)
 
+    # Lowering assigns the `TypeVar`s of anonymous type parameters to slots (issue #173)
+    Core.eval(Lowering, :(struct Callable173{T} end))
+    for (ex, f, argtypes) in (
+            (:(f173(x::T; kw...) where {T<:Vector{<:Integer}} = 1), () -> Lowering.f173, (Vector{Int},)),
+            (:(g173(x::S, y::T; k=1) where {S<:Vector{<:Integer}, T<:Vector{<:S}} = 1), () -> Lowering.g173, (Vector{Int}, Vector{Vector{Int}})),
+            (:((h::Callable173{<:Integer})(x; kw...) = 1), () -> Lowering.Callable173{Int}(), (Int,)),
+            (:((::Type{<:Callable173})(x; kw...) = 1), () -> Lowering.Callable173{Int}, (Int,)),
+        )
+        Core.eval(Lowering, ex)
+        bodyfunc = @invokelatest Base.bodyfunction(@invokelatest which((@invokelatest f()), argtypes))
+        frame = Frame(Lowering, ex)
+        methranges = @test_logs rename_framemethods!(frame)
+        @test haskey(methranges, GlobalRef(Lowering, nameof(bodyfunc)))
+    end
+    # Statements before the signature are not executed, even if they assign a slot that it uses
+    ex = :(let T = Vector{Int}
+        push!(ran173, 1)
+        global l173(x::T; k=1) = 1
+    end)
+    Core.eval(Lowering, :(const ran173 = Int[]))
+    Core.eval(Lowering, ex)
+    @test length(Lowering.ran173) == 1
+    Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do
+        rename_framemethods!(Frame(Lowering, ex))
+    end
+    @test length(Lowering.ran173) == 1
+
+    # The type of an anonymous function may be defined between the opening of its keyword body
+    # method and the definition of that method
+    for (name, fex) in ((:anonkw1, :(function (x; kw=1) x + kw end)), (:anonkw2, :((x; kw=1) -> x + kw)))
+        frame = Frame(Lowering, :(const $name = $fex))
+        empty!(signatures)
+        pc = methoddefs!(signatures, frame; define=true)
+        @test length(signatures) == 3
+        while pc !== nothing
+            pc = JuliaInterpreter.step_expr!(JuliaInterpreter.RecursiveInterpreter(), frame, true)
+        end
+        g = @invokelatest getglobal(Lowering, name)
+        @test (@invokelatest g(1)) == 2
+        @test (@invokelatest g(1; kw=2)) == 3
+    end
+
     # Scoped names (https://github.com/timholy/Revise.jl/issues/568)
     ex = :(f568() = -1)
     Core.eval(Lowering, ex)
@@ -619,6 +666,21 @@ end
     @test (mt, sig) === (ExternalMT.method_table, Tuple{typeof(ExternalMT.foo), Float64})
 end
 
+@testset "No covering method stands in for an undefined one" begin
+    # With `define = false`, the methods of `covered(x::Int; k)` do not exist, but `whichtt` finds the
+    # `covered(x; k)` methods that cover them. Recording those would make Revise delete them.
+    ex = :(covered(x::Int; k = 1) = 2)
+    covering = [which(LoweringCovered.covered, Tuple{Any}).sig,
+                which(Core.kwcall, Tuple{NamedTuple, typeof(LoweringCovered.covered), Any}).sig]
+    recorded = [sig for (_, sig) in collect_signatures(LoweringCovered, ex)]
+    @test isempty(intersect(recorded, covering))
+    Core.eval(LoweringCovered, ex)
+    recorded = [sig for (_, sig) in collect_signatures(LoweringCovered, ex)]
+    @test which(LoweringCovered.covered, Tuple{Int}).sig in recorded
+    @test which(Core.kwcall, Tuple{NamedTuple, typeof(LoweringCovered.covered), Int}).sig in recorded
+    @test isempty(intersect(recorded, covering))
+end
+
 @testset "normalize_defsig with a quoted Symbol callee (issue Revise#914)" begin
     # A quoted Symbol is already a name and must not be passed to `nameof`.
     @test LoweredCodeUtils.normalize_defsig(QuoteNode(:length), Main) === GlobalRef(Main, :length)
@@ -650,6 +712,61 @@ end
             LoweredCodeUtils.ismethod3(stmt) && LoweredCodeUtils.ismethod_with_name(src, stmt, "Callable")
         end
     end
+end
+
+module RunningNames
+struct Callable end
+(c::Callable)(x) = c(x, 1)      # ends in a call to a slot
+callsarg(f, x) = f(x)           # ends in a call to a slot
+other(x) = x
+callsother(x) = other(x)        # ends in a call to a `GlobalRef`
+callsqualified(x) = Base.sin(x)
+constant(x) = 1
+nocall(x) = (y = x; y)
+@generated generated(x) = :(x + 1)
+notgenerated(x) = other(x)
+covering(x; a = 1) = x + a
+end
+
+@testset "Running method is not the keyword method of the frame (issue #69)" begin
+    # Each definition replaces, or is covered by, a method that has no counterpart of the gensymmed
+    # method in the frame. Nothing should be renamed, printed, or skipped.
+    for ex in (:((c::Callable)(x; kw = 1) = x + kw),
+               :(callsarg(f, x; kw = 1) = f(x) + kw),
+               :(callsarg(f, x::Int; kw = 1) = f(x) + kw),
+               :(callsother(x; kw = 1) = x + kw),
+               :(callsqualified(x; kw = 1) = x + kw),
+               :(constant(x; kw = 1) = x + kw),
+               :(nocall(x; kw = 1) = x + kw),
+               :(generated(x; kw = 1) = x + kw),
+               :(@generated notgenerated(x) = :(x + 1)),
+               :(covering(x::Int; kw = 1) = x * kw))
+        frame = Frame(RunningNames, ex)
+        code = string(frame.framecode.src.code)
+        output = mktemp() do path, io
+            @test_logs redirect_stdout(() -> rename_framemethods!(frame), io)
+            close(io)
+            read(path, String)
+        end
+        @test isempty(output)
+        @test string(frame.framecode.src.code) == code
+    end
+
+    # The keyword method is defined, and `other` is left alone
+    signatures = MethodInfoKey[]
+    frame = Frame(RunningNames, :(callsother(x; kw = 1) = x + kw))
+    rename_framemethods!(frame)
+    methoddefs!(signatures, frame)
+    @test length(signatures) == 3
+    @test invokelatest(RunningNames.callsother, 1; kw = 5) == 6
+    @test length(methods(RunningNames.other)) == 1
+
+    # The body methods of `covering(x)` and `covering(x::Int)` belong to different functions
+    frame = Frame(RunningNames, :(covering(x::Int; kw = 1) = x * kw))
+    rename_framemethods!(frame)
+    methoddefs!(MethodInfoKey[], frame)
+    mgeneral, mspecific = which(RunningNames.covering, (Any,)), which(RunningNames.covering, (Int,))
+    @test invokelatest(bodymethod, mgeneral) !== invokelatest(bodymethod, mspecific)
 end
 
 module BreakpointRefTest end

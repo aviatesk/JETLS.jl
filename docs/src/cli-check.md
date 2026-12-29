@@ -259,6 +259,11 @@ confirm with, so the default
 behaves like `"always"` here. Set it to `"never"` in `.JETLSConfig.toml` to
 analyze against the environment as is.
 
+Once an environment is ready, JETLS records that in the Julia depot, under
+`scratchspaces`, so that later runs don't need to load Pkg to inspect it again.
+It is inspected again when its project files, manifest or downloaded
+dependencies change.
+
 For complete configuration options, see the [JETLS configuration](@ref config/schema) page.
 
 ## [GitHub Actions](@id cli-check/github-actions)

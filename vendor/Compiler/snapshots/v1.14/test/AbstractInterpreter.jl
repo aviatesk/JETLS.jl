@@ -229,6 +229,24 @@ end == Val{6}
     Val(gpu_factorial3(3))
 end == Val{6}
 
+# `@consistent_overlay` also covers the overlays it calls when they lead back into a cycle
+# with its callers, as with GPU exception runtimes that use checked conversions
+# (Int32(::Int) -> checked_trunc_sint -> throw_inexacterror) and device intrinsics
+cycle_intrinsic(x) = error("not available on the host")
+@overlay OVERLAY_MT cycle_intrinsic(x::Int) = cycle_convert(x)
+@noinline cycle_throw(x) = throw(ArgumentError("negative"))
+@consistent_overlay OVERLAY_MT @noinline cycle_throw(x) =
+    (cycle_intrinsic(1); throw(ArgumentError("negative")))
+cycle_convert(x::Int) = x < 0 ? cycle_throw(x) : x
+cycle_convert_direct(x::Int) = x < 0 ? cycle_throw(x) : cycle_intrinsic(x)
+# (`collect` keeps constant propagation from folding this, only concrete evaluation can)
+Base.@assume_effects :foldable cycle_foldable(x::Int) = length(collect(1:cycle_convert(x)))
+@test Base.infer_effects(x -> cycle_convert(x), (Int,); interp=MTOverlayInterp()) |> Compiler.is_consistent_overlay
+@test Base.infer_effects(x -> cycle_convert_direct(x), (Int,); interp=MTOverlayInterp()) |> !Compiler.is_consistent_overlay
+@test Base.infer_return_type(; interp=MTOverlayInterp()) do
+    Val(cycle_foldable(42))
+end == Val{42}
+
 # GPUCompiler needs accurate inference through kwfunc with the overlay of `Core.throw_inexacterror`
 # https://github.com/JuliaLang/julia/issues/48097
 @newinterp Issue48097Interp
@@ -814,4 +832,51 @@ using REPL.REPLCompletions: completions
         Base.tls_world_age()::Csize_t)::Ref{Core.MethodInstance}
     Compiler.typeinf_ext_toplevel(interp, mi, Compiler.SOURCE_MODE_NOT_REQUIRED)
     true
+end
+
+# `get_inference_world` returns a `UInt`; asserting that avoids dynamic dispatch through
+# `WorldRange(::UnitRange)` -> `first(::UnitRange)` -> `convert` when `interp` is abstract
+# and packages have defined additional `AbstractInterpreter`s.
+for Interp in (:WorldAgeInterp1, :WorldAgeInterp2, :WorldAgeInterp3, :WorldAgeInterp4)
+    @eval struct $Interp <: Compiler.AbstractInterpreter
+        world::UInt
+    end
+    @eval Compiler.get_inference_world(interp::$Interp) = interp.world
+    @eval Compiler.cache_owner(::$Interp) = nothing
+end
+let
+    function has_call(src::Core.CodeInfo, target; include_invoke::Bool=false)
+        gr = GlobalRef(Compiler, nameof(target))
+        base_gr = GlobalRef(Base, nameof(target))
+        return any(src.code) do stmt
+            if Meta.isexpr(stmt, :call)
+                return stmt.args[1] === gr || stmt.args[1] === base_gr || stmt.args[1] === target
+            elseif include_invoke && Meta.isexpr(stmt, :invoke)
+                return stmt.args[2] === gr || stmt.args[2] === base_gr || stmt.args[2] === target
+            end
+            return false
+        end
+    end
+    typed = code_typed(Compiler.code_cache, (Compiler.AbstractInterpreter,))
+    @test !isempty(typed)
+    for (src, _) in typed
+        @test !has_call(src, Compiler.WorldRange)
+        @test !has_call(src, Compiler.InternalCodeCache)
+    end
+    typed = code_typed(Compiler.method_table, (Compiler.AbstractInterpreter,))
+    @test !isempty(typed)
+    for (src, _) in typed
+        @test !has_call(src, Compiler.InternalMethodTable)
+    end
+    typed = code_typed(Compiler.typeinf_ext, (Compiler.AbstractInterpreter, Core.MethodInstance, UInt8))
+    @test !isempty(typed)
+    for (src, _) in typed
+        @test !has_call(src, Compiler.WorldRange)
+    end
+    @test Compiler.WorldRange(UInt(1):UInt(5)) === Compiler.WorldRange(UInt(1), UInt(5))
+    @test Compiler.WorldRange(1:5) === Compiler.WorldRange(UInt(1), UInt(5))
+    @test Compiler.WorldRange(5:3) === Compiler.WorldRange(UInt(5), UInt(4))
+    src = only(code_typed(Compiler.WorldRange, (UnitRange,)))[1]
+    @test !has_call(src, first; include_invoke=true)
+    @test !has_call(src, last; include_invoke=true)
 end

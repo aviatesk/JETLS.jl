@@ -12,7 +12,7 @@ function run_command(
 end
 
 # HACK: Set `LOAD_PATH` to the same state as during normal Julia script execution.
-# JETLS internally uses `Pkg.activate` on user package environments and may actually load them,
+# JETLS internally activates user package environments and may actually load them,
 # so this replacement is necessary.
 macro with_cli_LOAD_PATH(ex)
     :(let old_LOAD_PATH = copy(LOAD_PATH)

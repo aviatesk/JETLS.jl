@@ -1033,7 +1033,8 @@ end
 report_unanalyzed_call!(::JETAnalyzer, ::InferenceState, ::CallMeta, @nospecialize(_atype)) = nothing
 function report_unanalyzed_call!(analyzer::SoundJETAnalyzer,
     sv::InferenceState, call::CallMeta, @nospecialize(atype))
-    if call.info === CC.NoCallInfo()
+    # JuliaLang/julia#66054 uses `FailedMethodMatch` when too many methods match
+    if call.info === CC.NoCallInfo() || isa(call.info, CC.FailedMethodMatch)
         @assert call.rt === Any "unexpected call info"
         report = UnanalyzedCallReport(sv, atype)
         add_new_report!(analyzer, sv.result, report)
@@ -1111,7 +1112,7 @@ function report_invoke_method_error!(analyzer::SoundBasicAnalyzer, sv::Inference
     lookupsig = @something invoke_lookupsig(argtypes) return nothing
     match, valid_worlds = CC.findsup(lookupsig, CC.method_table(analyzer))
     match === nothing || return nothing
-    @static if hasmethod(CC.update_valid_age!, Tuple{CC.AbsIntState,Any,CC.WorldRange})
+    @static if hasmethod(CC.update_valid_age!, Tuple{CC.AbsIntState,UInt,CC.WorldRange})
         CC.update_valid_age!(sv, CC.get_inference_world(analyzer), valid_worlds)
     else
         CC.update_valid_age!(sv, valid_worlds)
@@ -1687,6 +1688,9 @@ end
 # access working with `getproperty` methods that fall back to `getfield`. These methods also
 # match a receiver that is only known to be some type object, as in `T.a` guarded by
 # `T isa Union`, for which the fallback is unreachable, which inference cannot prove.
+# The method for `Type` likewise matches a receiver of an unknown type, as in `@atomic x.a`,
+# and since JuliaLang/julia#66060 its fallback is inferred to throw if no type object has the
+# field.
 function is_type_kind_getproperty_fallback(sv::InferenceState, argtypes::Argtypes)
     def = sv.linfo.def
     def isa Method && def.name === :getproperty && def.module === Base || return false
@@ -1694,7 +1698,7 @@ function is_type_kind_getproperty_fallback(sv::InferenceState, argtypes::Argtype
     obj = argtypes[1]
     obj isa Const && return false
     typ = widenconst(obj)
-    return typ === Core.TypeEq || typ === Core.TypeEgal
+    return typ === Core.TypeEq || typ === Core.TypeEgal || typ === Type
 end
 end
 
@@ -2181,93 +2185,6 @@ See [`@test_call`](@ref) for details.
 """
 function test_file(args...; jetconfigs...)
     return func_test(report_file, :test_file, args...; jetconfigs...)
-end
-
-"""
-    report_package(package::Module; jetconfigs...) -> JETToplevelResult
-
-Analyzes `package` and returns a [`JETToplevelResult`](@ref) containing the
-detected type-level problems.
-
-This function uses [Revise.jl](https://github.com/timholy/Revise.jl) to collect method
-signatures defined in the package and analyzes each method from its signature. This
-allows JET to analyze a package without requiring top-level call sites or usage examples.
-
-The analysis is incremental. When the same package is analyzed multiple times,
-changes that Revise can handle are reflected in the results, while unaffected
-results from the initial analysis are reused. Subsequent analyses therefore
-often finish quickly, depending on the extent of invalidation.
-
-The [general configurations](@ref general-configurations) and
-[`JETAnalyzer`-specific configurations](@ref jetanalysis-config) can be
-supplied as keyword arguments. Supplied values override the defaults below:
-- `ignore_missing_comparison = true`: JET widens any inferred call result that
-  is exactly `Union{Bool,Missing}` to `Any`. This reduces noise because
-  `report_package` often begins analysis with imprecise argument types. Disable
-  this configuration when the package intentionally handles `missing`, because
-  it can hide errors that may occur at runtime.
-- `ignore_throws = true`: JET does not report errors from `throw` calls or
-  exceptions that may propagate to callers. Package-level definitions often
-  include intentional error-throwing interface functions, such as
-  `@noinline interface_func(::T) = error("Interface not implemented")`, that do
-  not indicate actual problems. Disable this configuration to analyze exception
-  handling in the package.
-
-!!! tip "About `target_modules` configuration"
-    One of the most common issues of this analysis is that the results of `report_package(pkg)`
-    can be overwhelmed by errors within `pkg`'s dependency packages.
-    In such cases, use the [`target_modules` configuration](@ref result-config)
-    to retain errors occurring in `pkg` or its submodules. Specifying the
-    parent module includes its submodules automatically:
-    ```julia
-    julia> report_package(JET)
-    [toplevel-info] Analyzing top-level definition (progress: 815/815)
-    [toplevel-info] Analyzed all top-level definitions (all: 815 | analyzed: 815 | cached: 0 | took: 49.129 sec)
-    ═════ 104 possible errors found ═════
-    ... # Many type instabilities in Base Compiler are reported
-
-    julia> report_package(JET; target_modules=(JET,))
-    [toplevel-info] Skipped analysis for cached definition (815/815)
-    [toplevel-info] Analyzed all top-level definitions (all: 815 | analyzed: 0 | cached: 815 | took: 0.119 sec)
-    ═════ 2 possible errors found ═════
-    ...
-    ```
-"""
-function report_package(pkgmod::Module;
-                        ignore_missing_comparison::Bool=true,
-                        ignore_throws::Bool=true,
-                        jetconfigs...)
-    analyzer = JETAnalyzer(; ignore_missing_comparison, ignore_throws, jetconfigs...)
-    return analyze_and_report_package!(analyzer, pkgmod; jetconfigs...)
-end
-
-"""
-    test_package(package::Module;
-                 broken::Bool = false, skip::Bool = false,
-                 toplevel_logger = nothing, jetconfigs...)
-
-Runs [`report_package`](@ref) and tests that there are no problems detected.
-
-As with [`report_package`](@ref), the [general configurations](@ref general-configurations)
-and [error-analysis-specific configurations](@ref jetanalysis-config) can be supplied as
-keyword arguments.
-
-Like [`@test_call`](@ref), `test_package` integrates with the
-[`Test` standard library](https://docs.julialang.org/en/v1/stdlib/Test/).
-See [`@test_call`](@ref) for details.
-
-```julia-repl
-julia> using Example
-
-julia> @testset "test_package" begin
-           test_package(Example; toplevel_logger=nothing)
-       end;
-Test Summary: | Pass  Total  Time
-test_package  |    1      1  0.0s
-```
-"""
-function test_package(args...; toplevel_logger=nothing, jetconfigs...)
-    return func_test(report_package, :test_package, args...; toplevel_logger, jetconfigs...)
 end
 
 """

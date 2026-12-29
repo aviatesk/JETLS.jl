@@ -280,6 +280,40 @@ end
         end
     end
 
+    @testset "short-form inner constructors (aviatesk/JETLS.jl#1158)" begin
+        for code in [
+            "@kwdef struct A\n    x::Int = 1\n    A(y) = new(y)\nend\n",
+            "@kwdef struct A\n    x::Int\n    A(y...) = new(y...)\nend\n",
+            "@kwdef struct A{T}\n    x::T = 1\n    A{T}(y) where T = new{T}(y)\nend\n",
+        ]
+            res = jlresolve(code)
+            assert_binding_provenance(res, :argument, "y")
+            assert_no_binding(res, :global, "y")
+        end
+
+        let res = jlresolve("""
+                @kwdef struct A
+                    x::Int = 1
+                    A(y) = new(undefined_name)
+                end
+                """)
+            assert_binding_provenance(res, :global, "undefined_name")
+        end
+
+        @static if VERSION >= v"1.14-"
+            jleval("""
+                @kwdef struct KwdefShortFormConstructor
+                    x::Int = 1
+                    KwdefShortFormConstructor(y) = new(2y)
+                end
+                """)
+            let T = @invokelatest lowering_module.KwdefShortFormConstructor
+                @test (@invokelatest T(3)).x == 6
+                @test (@invokelatest T()).x == 2
+            end
+        end
+    end
+
     @testset "`@atomic` fields" begin
         let res = jlresolve("""
                 @kwdef mutable struct A

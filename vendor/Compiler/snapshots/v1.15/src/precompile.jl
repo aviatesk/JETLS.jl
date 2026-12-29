@@ -381,6 +381,7 @@ function _collect_and_infer_code(worlds::Vector{UInt}; trim::Bool, compile_all::
 
     # Step 3: Collect set of method instances that seem worth compiling
     ext_foreign_cis = []
+    on_load_callbacks = []
     specialization_worklist = []
     if !trim
         if worklist === nothing
@@ -437,12 +438,13 @@ function _collect_and_infer_code(worlds::Vector{UInt}; trim::Bool, compile_all::
         end
 
         # Similar to `__init__()` any (::LazyLibraryCallback)() methods are special and
-        # eagerly compiled under trim, so that they can be invoked dynamically.
+        # eagerly compiled under trim, so that they can be invoked dynamically. They are
+        # compiled after everything else, so that the code only they reach is known.
         matches = _compileable_methods(InternalMethodTable(latestworld), Core.LazyLibraryCallback)
         if matches !== nothing
             for match in matches
                 mi = match.second
-                mi === nothing || push!(tocompile, mi)
+                mi === nothing || push!(on_load_callbacks, mi)
             end
         end
     end
@@ -450,8 +452,9 @@ function _collect_and_infer_code(worlds::Vector{UInt}; trim::Bool, compile_all::
     # Step 4: Perform type inference on tocompile to create codeinfos
     # and the ordered CodeInstances to place in the method caches of
     # the output image.
-    codeinfos, ci_order = typeinf_ext_toplevel(tocompile, worlds, trim, package_image)
-    return ImageCode(codeinfos, ci_order, ext_foreign_cis, package_image)
+    codeinfos, ci_order, on_load_callback_cis = typeinf_ext_toplevel(tocompile, worlds, trim, package_image;
+                                                                     callbacks = on_load_callbacks)
+    return ImageCode(codeinfos, ci_order, ext_foreign_cis, package_image, on_load_callback_cis)
 
 end
 
@@ -460,7 +463,11 @@ struct ImageCode
     ci_order::Vector{Any}        # CIs to store in the method caches, in order
     ext_foreign_cis::Vector{Any} # CIs of foreign interpreters to add to a package image
     package_image::Bool # whether this code links other images' code
+    # CIs that only the on-load callbacks of `LazyLibrary`s reach (under `--trim`)
+    on_load_callback_cis::IdSet{CodeInstance}
 end
+ImageCode(codeinfos, ci_order, ext_foreign_cis, package_image) =
+    ImageCode(codeinfos, ci_order, ext_foreign_cis, package_image, IdSet{CodeInstance}())
 
 # empty code (used e.g. for images with no native code)
 ImageCode() = ImageCode(Any[], Any[], Any[], generating_package_image())
@@ -522,15 +529,32 @@ function free_native(native::NativeCode)
 end
 
 """
-    Compiler.create_native(code::ImageCode; use_method_roots = true) -> NativeCode
+    Compiler.create_native(code::ImageCode; use_method_roots = true,
+                           link_policy = Pair{ForeignCallID,LinkPolicy}[]) -> NativeCode
 
 Generate the native code for `code`. With `use_method_roots=false`, the code will not embed
 references to any existing objects in the method roots tables. This allows the tables to be
 safely dropped / stripped downstream (by `strip_ir`).
+
+`link_policy` pairs IDs from [`Compiler.foreign_calls(code)`](@ref Compiler.foreign_calls)
+with a [`Compiler.LinkPolicy`](@ref). Each ID may appear at most once. Unlisted foreign
+calls default to `:lazy`.
 """
-function create_native(code::ImageCode; use_method_roots::Bool = true)
-    ptr = ccall(:jl_create_native, Ptr{Cvoid}, (Any, Cint, Cint), code.codeinfos, code.package_image,
-                use_method_roots)
+function create_native(code::ImageCode; use_method_roots::Bool = true,
+                       link_policy::Vector{Pair{ForeignCallID,LinkPolicy}} =
+                           Pair{ForeignCallID,LinkPolicy}[])
+    # Translate the link policy to the right format for codegen
+    links = Any[]
+    if !isempty(link_policy)
+        calls = foreign_calls(code)
+        validate_link_policy(calls, link_policy)
+        for (id, policy) in link_policy
+            symbol = link_symbol(calls[id], policy)
+            symbol === nothing || push!(links, Core.svec(id.owner, id.k, symbol, policy.mode))
+        end
+    end
+    ptr = ccall(:jl_create_native, Ptr{Cvoid}, (Any, Cint, Cint, Any), code.codeinfos, code.package_image,
+                use_method_roots, links)
     return NativeCode(ptr, use_method_roots)
 end
 
@@ -726,8 +750,8 @@ function add_entrypoint(types::Type)
     world = get_world_counter()
     # Get the method instance for this signature
     mi = ccall(:jl_get_compile_hint_specialization, Any,
-                   (Any, Csize_t, Cint),
-                   types, world, 1)
+                   (Any, Csize_t),
+                   types, world)
     if mi === nothing
         return false
     end

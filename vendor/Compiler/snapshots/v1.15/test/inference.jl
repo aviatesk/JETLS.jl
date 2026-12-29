@@ -413,6 +413,17 @@ end
         @test Compiler.materialize_inference_edges(invoke_root.edges) ==
             Core.svec(atype, ci1)
 
+        # missing-method edges share a target, and are only redundant for equal signatures,
+        # also when those have the same hash (as types containing a `Union` do)
+        for T in (Int, Union{Int,Missing})
+            missing_edges = [Core.svec(Tuple{typeof(stmtinfo_edge_target),T,Val{i}}, Core.methodtable)
+                for i in 1:3]
+            missing_leaves = [Compiler.LocalInferenceProof(Compiler.WorldRange(world), missing_edges[i])
+                for i in (1, 2, 1, 3, 2)]
+            @test Compiler.materialize_inference_edges(Core.svec(missing_leaves...)) ==
+                Core.svec(missing_edges[1]..., missing_edges[2]..., missing_edges[3]...)
+        end
+
         # a flattened identity edge is redundant with a dispatch edge to the same target
         identity_leaf = Compiler.LocalInferenceProof(
             Compiler.WorldRange(world), Core.svec(match.method.sig, ci1))
@@ -583,6 +594,21 @@ end
         starts = findall(edge -> edge isa Int, edges)
         @test edges[starts[1] + 2] === ci1
         @test edges[starts[2] + 2] === ci2
+
+        # Cross the scan limit, then repeat lookups on both sides of it.
+        result = Compiler.InferenceResult(mi, Compiler.typeinf_lattice(interp))
+        frame = Compiler.InferenceState(result, Compiler.CACHE_MODE_LOCAL, interp)
+        misses = Compiler.MethodLookupResult(Any[], Compiler.WorldRange(), false)
+        infos = [Compiler.MethodMatchInfo(misses, Core.methodtable,
+            Tuple{typeof(stmtinfo_edge_target),Val{i}}, false) for i in 1:32]
+        append!(frame.stmt_info, infos)
+        push!(frame.stmt_info, first(infos), last(infos), info1, info1, info2)
+        expected = copy(frame.edges)
+        for info in frame.stmt_info
+            Compiler.add_edges!(expected, info)
+        end
+        Compiler.compute_edges!(frame)
+        @test frame.edges == expected
 
         @test Compiler.getedge(info1, 1) === ci1
         split = Compiler.UnionSplitInfo([info1, info2])
@@ -6092,6 +6118,69 @@ let x = Tuple{Int,Any}[
     @test map(x->x[1] == 0 ? 0 : Compiler.get_enter_idx(handlers[x[1]]), handler_at) == first.(x)
 end
 
+# Every way to get to a statement has to lead to the same handler and exception
+for code in Vector{Any}[
+        # by a goto that leaves the `try` without a :leave
+        [EnterNode(3), Core.GotoNode(1), Core.ReturnNode(1)],
+        # by a gotoifnot that leaves the `catch` block without a :pop_exception
+        [EnterNode(4), Expr(:leave, Core.SSAValue(1)), Core.ReturnNode(1),
+         Core.GotoIfNot(Core.SlotNumber(2), 3), Core.ReturnNode(1)],
+        # into a catch block, and into a try block
+        [Core.GotoIfNot(Core.SlotNumber(2), 4), EnterNode(4), Core.ReturnNode(), Core.ReturnNode(1)],
+        [Core.GotoIfNot(Core.SlotNumber(2), 3), EnterNode(4), Core.ReturnNode(), Core.ReturnNode(1)],
+    ]
+    @test_throws "unbalanced try/catch" Compiler.compute_trycatch(code)
+end
+
+# A block can end with a call that throws, without any successors. Block 2 doesn't lead to the
+# `:leave` that follows it.
+let ir = make_ircode(Any[
+        #= 1=# Core.GotoIfNot(Core.Argument(2), 5),
+        #= 2=# Expr(:call, GlobalRef(Core, :throw), 1),
+        #= 3=# Expr(:leave, Core.SSAValue(5)),
+        #= 4=# Core.ReturnNode(1),
+        #= 5=# EnterNode(7),
+        #= 6=# Core.GotoNode(3),
+        #= 7=# Expr(:pop_exception, Core.SSAValue(5)),
+        #= 8=# Core.ReturnNode(2)
+    ]; verify=false)
+    ir.stmts[2][:type] = Union{}
+    Compiler.kill_edge!(ir.cfg.blocks, 2, 3)
+    Compiler.verify_ir(ir)
+    (;handler_at) = Compiler.compute_trycatch(ir)
+    @test handler_at == [(0, 0), (0, 0), (1, 0), (0, 0), (0, 0), (1, 0), (0, 1), (0, 0)]
+end
+
+# With `@goto`, the code of a `try` can precede the code that leads to its `:enter`. The outer
+# `catch` block has to see what is assigned after the inner `try`.
+function assign_after_nested_try(stop)
+    x = 1
+    try
+        @goto check
+        @label work
+        try; yield(); catch; end
+        x = "new"
+        error()
+        @label check
+        yield()
+        stop && return nothing
+        @goto work
+    catch
+        return x
+    end
+end
+@test Base.infer_return_type(assign_after_nested_try, (Bool,)) === Union{Nothing,Int,String}
+@test assign_after_nested_try(false) == "new"
+# a `try` in dead code
+@test Base.infer_return_type((Int,)) do x
+    try
+        return x
+        try; yield(); finally; yield(); end
+    catch
+        return 0
+    end
+end === Int
+
 @test only(Base.return_types((Bool,)) do y
         x = 1
         try
@@ -6581,6 +6670,36 @@ end == Val{true}
 @test Base.infer_return_type() do
     Val(isdefined(StrictUndefXY1(42,nothing), :y))
 end == Val{true}
+
+# a field that isn't stored inline can be undefined, even if its type contains no references
+struct StrictUndefSelfRef{N} # not stored inline since it refers to itself
+    x::Int
+    y::NTuple{N,StrictUndefSelfRef{0}}
+end
+struct StrictUndefBoxed{Y}
+    x
+    y::Y
+    StrictUndefBoxed{Y}(x) where Y = new{Y}(x)
+end
+isdefined_strict_undef(::Type{Y}, x) where Y = Val(isdefined(StrictUndefBoxed{Y}(x), :y))
+getfield_strict_undef(::Type{Y}, x) where Y = StrictUndefBoxed{Y}(x).y
+for Y in (Base.RefValue{Int}, BigInt, StrictUndefSelfRef{0})
+    @test Base.datatype_pointerfree(Y) && !Base.allocatedinline(Y)
+    @test Base.infer_return_type(isdefined_strict_undef, (Type{Y},Int)) >: Val{false}
+    @test !Compiler.is_nothrow(Base.infer_effects(getfield_strict_undef, (Type{Y},Int)))
+    @test isdefined_strict_undef(Y, 42) === Val(false)
+    @test (try; getfield_strict_undef(Y, 42); catch; :caught; end) === :caught
+end
+mutable struct StrictUndefLazy
+    const f
+    value::BigInt
+    StrictUndefLazy(f) = new(f)
+end
+function make_strict_undef_lazy(f)
+    l = StrictUndefLazy(f)
+    return isdefined(l, :value) ? l.value : (l.value = f())
+end
+@test make_strict_undef_lazy(() -> big(42)) == 42
 
 mutable struct StrictUndefXY2{X,Y}
     const x::X
@@ -8112,7 +8231,7 @@ end == TypeError
     invoke(f_invoke_exct, Tuple{Number}, x)
 end == TypeError
 
-@test Base.infer_exception_type((Vector{Any},)) do args
+@test Base.infer_exception_type((Tuple{Vararg{Any}},)) do args
     Core.throw_methoderror(args...)
 end == Union{MethodError,ArgumentError}
 
@@ -8353,6 +8472,14 @@ end === Union{ErrorException, TypeError, UndefVarError}
 @test Base.infer_exception_type((Module, Symbol, Float64)) do m, s, x
     replaceglobal!(m, s, 1, x)
 end === Union{ErrorException, TypeError, UndefVarError}
+
+# `isdefinedglobal` throws a `TypeError` for a non-`Bool` import flag or a non-`Symbol` order
+@test Base.infer_return_type(() -> isdefinedglobal(@__MODULE__, :x, 1)) === Union{}
+@test Base.infer_exception_type(() -> isdefinedglobal(@__MODULE__, :x, 1)) === TypeError
+@test TypeError <: Base.infer_exception_type(() -> isdefinedglobal(@__MODULE__, :x, true, 1))
+@test Base.infer_exception_type((Module, Symbol, Any)) do m, s, b
+    isdefinedglobal(m, s, b)
+end === Union{TypeError, UndefVarError}
 
 # Issue #58257 - Hang in inference during BindingPartition resolution
 module A58257

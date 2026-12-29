@@ -12,6 +12,7 @@ module type_annotate_module
 # Helper for closure-argument-refinement tests: a user higher-order function the
 # `PartialOpaque` gets const-prop forwarded into.
 callback(f, x) = f(x)
+forward_callback(f, x) = callback(f, x)
 # Side-effect-only iteration helper mirroring `JETLSCore.traverse`'s shape (worklist
 # mutation, callback result discarded).
 function eachint(f, xs::Vector{Int})
@@ -288,6 +289,99 @@ end
             eltype_type = widenconst(get_type_for_range(ctx, range_of(code, "eltype(y)")))
             @test eltype_type !== Any
             @test eltype_type <: Type
+        end
+    end
+
+    @testset "`@generated` function with interpolation" begin
+        type_annotate("@generated gen(x) = :(x + \$(1 + 2))")
+        let code = """
+            function gen(x)
+                if @generated
+                    :(x + \$(1 + 2))
+                else
+                    3 + 4
+                end
+            end
+            """
+            _, ctx = type_annotate(code)
+            @test widenconst(get_type_for_range(ctx, range_of(code, "3 + 4"))) === Int
+        end
+    end
+
+    @testset "vararg argument is typed as a tuple" begin
+        for (code, expected) in (
+                ("f(x...) = (x,)", Tuple),
+                ("f(n::Int, x::Int...) = (x,)", Tuple{Vararg{Int}}),
+                ("f(n::Int, x::Int...; k::Int=1) = (x,)", Tuple{Vararg{Int}}),
+                ("f(x::Vararg{Int,2}) = (x,)", Tuple{Int,Int}),
+                ("f(x::Vararg{T,N}) where {T,N} = (x,)", Tuple),
+                ("f(x::Vector{T}...) where T = (x,)", Tuple{Vararg{Vector}}),
+                # `T` may be abstract, so the values may have different types
+                ("f(::Type{T}, x::T...) where T<:Real = (x,)", Tuple{Vararg{Real}}),
+                ("f(x::Vararg{Union{},2}) = (x,)", Any))
+            @testset "$code" begin
+                _, ctx = type_annotate(code)
+                x = last(range_of(code, "(x,)")) - 2
+                @test widenconst(get_type_for_range(ctx, x:x)) == expected
+            end
+        end
+        let code = "f(n::Int, x::Int...) = n + x[1]"
+            _, ctx = type_annotate(code)
+            @test widenconst(get_type_for_range(ctx, range_of(code, "x[1]"))) === Int
+            @test widenconst(get_type_for_range(ctx, range_of(code, "n + x[1]"))) === Int
+        end
+    end
+
+    @testset "vararg argument of a closure is typed as a tuple" begin
+        for (code, expected) in (
+                ("f() = (x...) -> (x,)", Tuple),
+                ("f() = (x::Int...) -> (x,)", Tuple{Vararg{Int}}),
+                ("f() = (x::Vararg) -> (x,)", Tuple),
+                ("f() = (x::Vararg{Int}) -> (x,)", Tuple{Vararg{Int}}),
+                ("f() = (x::Vararg{Int,2}) -> (x,)", Tuple{Int,Int}),
+                ("f(n::Int) = (y::Int, x::Vararg{Int,2}) -> (x,)", Tuple{Int,Int}),
+                ("f() = (g(x::Vararg{Int,2}) = (x,); g(1, 2))", Tuple{Int,Int}),
+                ("f(xs, ys) = map(xs, ys) do x::Vararg{Int,2}; (x,); end", Tuple{Int,Int}),
+                # Unannotated element types are refined at the call site
+                ("f() = map((y, x::Vararg{Any,2}) -> (x,), [1.0], [1], [true])", Tuple{Int,Bool}))
+            @testset "$code" begin
+                _, ctx = type_annotate(code)
+                x = last(range_of(code, "(x,)")) - 2
+                @test widenconst(get_type_for_range(ctx, x:x)) == expected
+            end
+        end
+        # The argument itself must not get the type of its single value
+        let code = "f() = (x::Vararg{Int,1}) -> (x,)"
+            _, ctx = type_annotate(code)
+            x = first(range_of(code, "x::"))
+            @test get_type_for_range(ctx, x:x) === nothing
+        end
+    end
+
+    @testset "closure that may not take the given number of arguments" begin
+        for (closure, call, expected) in (
+                # `Core.Vararg` isn't recognized as a vararg argument
+                ("g(x::Core.Vararg{Int,2}) = x", "g(1, 2)", Any),
+                ("g(x::Core.Vararg{Int,2}) = x", "g(v...)", Any),
+                ("g(x::Core.Vararg{Int}) = x", "g(1)", Any),
+                # The type of the argument is unknown
+                ("g(x::typeof(y)) = x", "g(1, 2)", Any),
+                ("g(x::typeof(y)) = x", "g(1)", Int),
+                # These calls are known to throw
+                ("g(x) = x", "g(1, 2)", Union{}),
+                ("g(x, xs...) = x", "g()", Union{}))
+            @testset "$closure; $call" begin
+                code = "f(y, n::Int, v::Vector{Int}) = ($closure; z = n + 1; ($call, z))"
+                _, ctx = type_annotate(code)
+                @test widenconst(get_type_for_range(ctx, range_of(code, call))) === expected
+                expected === Union{} && continue
+                @test widenconst(get_type_for_range(ctx, range_of(code, "n + 1"))) === Int
+            end
+        end
+        let code = "f() = (x::Core.Vararg{Int}) -> (x,)"
+            _, ctx = type_annotate(code)
+            x = last(range_of(code, "(x,)")) - 2
+            @test get_type_for_range(ctx, x:x) === nothing
         end
     end
 
@@ -570,6 +664,37 @@ end
             end
         end
 
+        # The box is an artifact of lowering, so its type must not be surfaced at the
+        # variable or at the scope that declares it.
+        @testset "box of a captured variable is not surfaced" begin
+            for code in (
+                    "f(xs::Vector{Int}) = let s = 0; foreach(x -> s += x, xs); s; end",
+                    "function f(xs::Vector{Int}); let s = 0; foreach(x -> s += x, xs); s; end; end",
+                    "function f(xs::Vector{Int}); z = let s = 0; foreach(x -> s += x, xs); s; end; z; end")
+                @testset "$code" begin
+                    fi, ctx = type_annotate(code)
+                    @test get_type_for_range(ctx, range_of_kind(code, :let)) === nothing
+                    @test query_all_types(fi, ctx, "s") == Any[nothing, Any, Any]
+                end
+            end
+            let code = "f(b::Bool, xs::Vector{Int}) = if b; s = 0; foreach(x -> s += x, xs); 1.0; else; 2.0; end"
+                _, ctx = type_annotate(code)
+                @test widenconst(get_type_for_range(ctx, range_of_kind(code, :if))) === Float64
+            end
+            let code = "function f(s::Int); foreach(x -> s += x, [1]); s; end"
+                _, ctx = type_annotate(code)
+                @test widenconst(get_type_for_range(ctx, range_of(code, "s"))) === Int
+            end
+            let code = "function f(xs::Vector{Int}); s = 0; foreach(x -> s = x, xs); s; end"
+                fi, ctx = type_annotate(code)
+                @test query_all_types(fi, ctx, "s") == Any[nothing, nothing, Any]
+            end
+            let code = "function f(); s = Core.Box(1); s; end"
+                fi, ctx = type_annotate(code)
+                @test widenconst.(query_all_types(fi, ctx, "s")) == Any[Core.Box, Core.Box]
+            end
+        end
+
         # Closures with `::RT` annotation: the rewrite preserves the lambda's
         # return-type assertion (we pass the entire `lambda` subtree into
         # `:_opaque_closure`), so JL's `convert_closures` keeps the
@@ -640,6 +765,14 @@ end
                 """
                 _, ctx = type_annotate(code)
                 @test_broken widenconst(get_type_for_range(ctx, range_of(code, "f(x)"))) === Int
+            end
+        end
+
+        @testset "name of a later method definition" begin
+            let code = "function f(x::Int); g(y::String) = y; g(y::Int) = x + y; g(x); end"
+                _, ctx = type_annotate(code)
+                rng = first(range_of(code, "g(y::Int)"))
+                @test get_type_for_range(ctx, rng:rng) === nothing
             end
         end
 
@@ -915,6 +1048,31 @@ end
                     """
                     _, ctx = type_annotate(code)
                     @test widenconst(get_type_for_range(ctx, range_of(code, "x + 1"))) === Any
+                end
+            end
+
+            # The argument list of `x -> ...` shares its byte range with `x`, and lowering
+            # locates the variables for the closure and its captures there.
+            @testset "argument without refinement doesn't get the closure type" begin
+                for (closure, arg) in (
+                        ("x -> x", "x"), ("x -> x + n", "x"), ("(x) -> x + n", "x"),
+                        ("_ -> n", "_"), ("(x, y) -> x + n", "x"))
+                    @testset "$closure" begin
+                        code = "f(itr, n::Int) = foreach($closure, itr)"
+                        _, ctx = type_annotate(code)
+                        @test get_type_for_range(ctx, range_of(code, arg)) === nothing
+                    end
+                end
+                # The type of the closure is still that of the variable and the return value
+                let code = "f(n::Int) = x -> x + n"
+                    _, ctx = type_annotate(code)
+                    @test get_type_for_range(ctx, range_of(code, "x")) === nothing
+                    @test widenconst(get_type_for_range(ctx, 1:ncodeunits(code))) <: Core.OpaqueClosure
+                end
+                let code = "function f(itr); pred = x -> iseven(x); filter(pred, itr); end"
+                    fi, ctx = type_annotate(code)
+                    @test query_all_types(fi, ctx, "x") == Any[nothing, Any]
+                    @test all(t -> widenconst(t) <: Core.OpaqueClosure, query_all_types(fi, ctx, "pred"))
                 end
             end
         end
@@ -1248,6 +1406,29 @@ end
         end
     end
 
+    # The body of a short-form method definition shares its byte range with the
+    # `:code_info` node of the method.
+    @testset "short-form method body doesn't include the method's `CodeInfo`" begin
+        for (sig, body, expected) in (
+                ("f(x::Int)", "x", Int),
+                ("f(x::Int; k::Int=1)", "x", Int),
+                ("f(xs::Vector{Int})", "[x + 1 for x in xs]", Vector{Int}),
+                ("f(x::Int)", "\"a\$x\"", String),
+                ("f(x::Int)", "x > 0 ? x : 0", Int),
+                ("f(x::Int)", "x > 0 || nothing", Union{Bool,Nothing}),
+                ("f(x::Int)", "if x > 0; return 1.0; end", Nothing),
+                # Querying these forms returns `nothing` in a `function` body, too
+                ("f(x::Int)", "(x; x)", nothing),
+                ("f(x::Int)", "let y = x; y; end", nothing))
+            @testset "$sig = $body" begin
+                code = "$sig = $body"
+                _, ctx = type_annotate(code)
+                rng = (ncodeunits(code)-ncodeunits(body)+1):ncodeunits(code)
+                @test widenconst(get_type_for_range(ctx, rng)) === expected
+            end
+        end
+    end
+
     # OC construction scaffolding shares its byte range with the user's yield expression
     # for comprehension/`map` lambdas; queries at that range should surface only the body's
     # value type. See `tmerge_at_range`.
@@ -1272,6 +1453,21 @@ end
             btypes = filter(!isnothing, query_all_types(fi, ctx, "b"))
             @test !isempty(atypes) && all(t -> widenconst(t) === Int, atypes)
             @test !isempty(btypes) && all(t -> widenconst(t) === String, btypes)
+        end
+    end
+
+    @testset "vararg parameter doesn't get the type `Vararg{Any}`" begin
+        for code in ("f(x...) = x", "function f(n, x...); g(n, x...); end",
+                "f(itr) = foreach((x...) -> println(x), itr)", "f(itr) = foreach((a, x...) -> x, itr)")
+            @testset "$code" begin
+                _, ctx = type_annotate(code)
+                rng = first(range_of(code, "x..."))
+                @test get_type_for_range(ctx, rng:rng) === nothing
+            end
+        end
+        let code = "f() = Vararg{Int}"
+            _, ctx = type_annotate(code)
+            @test get_type_for_range(ctx, range_of(code, "Vararg{Int}")) === Core.Const(Vararg{Int})
         end
     end
 
@@ -2087,6 +2283,43 @@ end
             end
         end
 
+        # A closure defined inside a branching expression returns to its caller, so its
+        # return value must not contribute to the value of the expression, even when a
+        # user-written `return` wraps the whole expression.
+        @testset "closure inside branching expression" begin
+            for (ex, expected) in (
+                    ("b ? [string(x) for x in xs] : String[]", Vector{String}),
+                    ("b ? [x for x in xs if x > 0] : xs", Vector{Int}),
+                    ("b ? map(x -> string(x), xs) : String[]", Vector{String}),
+                    ("if b; map(xs) do x; return string(x); end; else; String[]; end", Vector{String}),
+                    ("if b; g(y) = string(y); g(1); 1.0; else; 2.0; end", Float64),
+                    # These closures aren't converted to `OpaqueClosure`s
+                    ("if b; g(y, z=1) = string(y); g(1); 1.0; else; 2.0; end", Float64),
+                    ("if b; g(y::Int) = 1; g(y::String) = :a; g(1); 1.0; else; 2.0; end", Float64))
+                @testset "$ex" begin
+                    for body in (ex, "z = $ex\n    z", "return $ex")
+                        code = "function f(b::Bool, xs::Vector{Int})\n    $body\nend"
+                        _, ctx = type_annotate(code)
+                        rng = range_of_kind(code, :if)
+                        @test widenconst(get_type_for_range(ctx, rng)) === expected
+                    end
+                end
+            end
+            @testset "branching expression inside a closure" begin
+                let code = """
+                    function f(b::Bool, xs::Vector{Int})
+                        map(xs) do x
+                            b ? map(y -> string(y), xs) : nothing
+                        end
+                    end
+                    """
+                    _, ctx = type_annotate(code)
+                    rng = range_of_kind(code, :if)
+                    @test widenconst(get_type_for_range(ctx, rng)) === Union{Vector{String}, Nothing}
+                end
+            end
+        end
+
         # A `return` inside a macro expansion is invisible at the surface
         # but visible in `st3` (post-expansion). The walker picks it up
         # the same as a directly-written `return`.
@@ -2190,6 +2423,12 @@ end
             rhs_rng = range_of(code, "sincos(x)")
             @test widenconst(get_type_for_range(ctx, rhs_rng)) ===
                 Tuple{Float64, Float64}
+        end
+
+        # The iteration state is located at the RHS, too.
+        let code = "function f(xs::Vector{Int}); a, b = xs; a + b; end"
+            fi, ctx = type_annotate(code)
+            @test query_all_types(fi, ctx, "xs") == Any[nothing, Vector{Int}]
         end
 
         # A user-written `:(=)` inside a destructure RHS sits within the destructure's
@@ -2563,6 +2802,42 @@ end
     end
 end
 
+# Only `WeakRef`s may leave this function, so that nothing in the caller roots the closures
+@noinline function analyzed_closure_refs(code::AbstractString; reuse_native_inference::Bool)
+    _, ctx = type_annotate(code; reuse_native_inference)
+    methods = IdSet{Method}()
+    for typ in values(ctx.annotations.types)
+        typ isa CC.PartialOpaque && push!(methods, typ.source::Method)
+    end
+    return WeakRef[WeakRef(method) for method in methods]
+end
+
+is_alive(ref::WeakRef) = ref.value !== nothing
+
+@testset HierarchicalTestSet "analyzed closures are freed" begin
+    for code in (
+            "count_greater(xs::Vector{Int}, y::Int) = count(x -> x > y && iseven(x), xs)",
+            # `forward_callback` reaches the closure only through the edges of `callback`
+            "forward(x::Int, y::Int) = forward_callback(z -> z + y, x)",
+            """
+            function nested(xss::Vector{Vector{Int}}, y::Int)
+                map(xss) do xs
+                    filter(x -> any(z -> z == x + y, xs), xs)
+                end
+            end
+            """,
+        ), reuse_native_inference in (false, true)
+        refs = analyzed_closure_refs(code; reuse_native_inference)
+        @test !isempty(refs)
+        # A single collection may not free everything, while a leaked closure survives all
+        for _ = 1:5
+            any(is_alive, refs) || break
+            GC.gc()
+        end
+        @test !any(is_alive, refs)
+    end
+end
+
 # The analyzed package, a module of its own root as the modules of packages are, unlike
 # the modules of script analysis, which are submodules of `Main`
 const native_reuse_module = ccall(:jl_new_module, Ref{Module}, (Any, Ptr{Cvoid}), :native_reuse_module, C_NULL)
@@ -2716,6 +2991,24 @@ end
         code = "first_label(i::Int) = $target"
         _, ctx = type_annotate(code, context_module; reuse_native_inference = true)
         @test get_type_for_range(ctx, range_of(code, target)) === String
+    end
+end
+
+@testset HierarchicalTestSet "iterator_upper_bound_type with `JET.AbstractBindingState` placeholders" begin
+    let context_module = Module(:IteratorUpperBoundScript)
+        Core.eval(context_module, quote
+            const NAMES = $(JETLSCore.JET.AbstractBindingState(true, false, Vector{String}))
+            label(i::Int) = NAMES[i]
+        end)
+        target = "[uppercase(s) for s in Iterators.map(label, ids)]"
+        code = "let ids = [1, 2]; $target; end"
+        _, ctx = type_annotate(code, context_module; reuse_native_inference = true)
+        @test get_type_for_range(ctx, range_of(code, target)) === Vector{String}
+        # the inference of the element type leaves no result for the native cache
+        label = Core.eval(context_module, :label)
+        iterate_mi = CC.specialize_method(
+            Base._which(Tuple{typeof(iterate),Base.Generator{Vector{Int},typeof(label)}}))
+        @test !has_codeinst_owned_by(iterate_mi, nothing)
     end
 end
 

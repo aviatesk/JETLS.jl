@@ -1,6 +1,6 @@
 [deps]
 JSON3 = "00ac8d46-747e-5902-8e12-fdfc767369c7"
-OrderedCollections = "64c61135-0f01-5c34-beb9-07fc02084e85"
+OrderedCollections = "bac558e1-5e72-5ebc-8fee-abe8a469f55d"
 Struct2JSONSchema = "6b9a66ba-ce23-4e49-9189-ad500babf267"
 JETLSCore = "8d6afe4c-923b-5912-b63d-b990009c9e74"
 TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
@@ -8,17 +8,12 @@ JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
 
 [sources.JSON3]
 subdir = "vendor/JSON3"
-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
-url = "https://github.com/aviatesk/JETLS.jl"
-
-[sources.OrderedCollections]
-subdir = "vendor/OrderedCollections"
-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
+rev = "8d93290e0c0b49a11944ae2e4d4b141b58d600c2"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.JETLSCore]
 subdir = "vendor/JETLSCore"
-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
+rev = "8d93290e0c0b49a11944ae2e4d4b141b58d600c2"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [compat]

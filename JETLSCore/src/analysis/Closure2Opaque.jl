@@ -263,7 +263,7 @@ function try_build_oc_assignment(
         push!(user_argtypes, inner_argtypes[i])
     end
     nargs = length(user_argtypes)
-    isva = nargs > 0 && argtype_is_vararg(user_argtypes[end])
+    isva = nargs > 0 && argtype_is_vararg(ctx, user_argtypes[end])
 
     lambda = method_node[3]
     JS.head(lambda) === :lambda || return nothing
@@ -310,13 +310,18 @@ function find_single_method_node(root::SyntaxTree, target_var_id::Int)
 end
 
 # Detect a vararg-typed entry in the user-argtypes svec. JL lowers both `(xs...)`
-# and `(xs::T...)` to `(call core.apply_type core.Vararg <type-arg>)`.
-function argtype_is_vararg(t::SyntaxTree)
-    JS.head(t) === :call && JS.numchildren(t) >= 2 || return false
-    callee = t[1]
-    JS.head(callee) === :core && get_name_val(callee) == "apply_type" || return false
-    inner = t[2]
-    return JS.head(inner) === :core && get_name_val(inner) == "Vararg"
+# and `(xs::T...)` to `(call core.apply_type core.Vararg <type-arg>)`, while `Vararg` in
+# `(xs::Vararg{T})` is a global binding. Like JL, assume it resolves to `Core.Vararg`.
+function argtype_is_vararg(ctx::JL.VariableAnalysisContext, t::SyntaxTree)
+    if JS.head(t) === :call && JS.numchildren(t) >= 2
+        callee = t[1]
+        JS.head(callee) === :core && get_name_val(callee) == "apply_type" || return false
+        t = t[2]
+    end
+    JS.head(t) === :core && return get_name_val(t) == "Vararg"
+    JS.head(t) === :bindingid || return false
+    binfo = JL.get_binding(ctx, t)
+    return binfo.kind === :global && binfo.name == "Vararg"
 end
 
 end # module Closure2Opaque

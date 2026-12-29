@@ -1309,10 +1309,9 @@ function resolve_method_signature_completion_item(
     (; world, matches, postprocessor) = completion_resolver_info
     1 ≤ data.match_idx ≤ length(matches) || return item # just to make sure
     match = matches[data.match_idx]
-    doc = @something lookup_doc_for_match(match, world) return item
+    doc = lookup_doc_for_match(match, world)
     is_cancelled(cancel_flag) && return item
-    docstr = postprocessor(string(doc))
-    _, result = infer_match!(world, match)
+    result = infer_match!(world, match)
     resulttyp = @something result.result return item
     rettyp = CC.widenconst(resulttyp)
     # TODO Show effects and exception type?
@@ -1325,8 +1324,10 @@ function resolve_method_signature_completion_item(
     ```julia
     $(item.label) -> $(full_typstr)
     ```
-    ---
-    """ * docstr
+    """
+    if doc !== nothing
+        value *= "---\n" * postprocessor(string(doc))
+    end
 
     labelDetails = supports_labelDetails ?
         CompletionItemLabelDetails(; detail, description = "method") : item.labelDetails

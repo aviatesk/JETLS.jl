@@ -166,3 +166,77 @@ struct MyNamedTuple{names, T} end
 @eval (MyNamedTuple{names, T}(args::T) where {names, T <: Tuple}) = begin
     $(Expr(:splatnew, :(MyNamedTuple{names, T}), :args))
 end
+
+# Single-line `eval(:(...))`: the method's line points at the `eval` call itself
+eval(:(eval_oneline(x) = 2x + 1))
+
+# Anonymous closures, each passed as a call argument on its own line
+make_anon_function(a) = identity(
+    function (x::Vector{Float32}, i)
+        return x[i] + a
+    end
+)
+make_anon_function_kw(a) = identity(
+    function (x::Vector{Float32}, i; k = a)
+        return x[i] + k
+    end
+)
+make_arrow_kw(a) = identity(
+    (x::Vector{Float32}, i; k = a) -> x[i] + k
+)
+
+# Anonymous functions
+const anon_function = function (x; kw=1)
+    return x + kw
+end
+const anon_arrow = (x; kw=1) -> x - kw
+
+# Methods with keyword arguments, for which the called object is not a plain name
+module KwInner
+function kwqualified end
+end
+KwInner.kwqualified(x; kw=1) = x + kw
+struct KwCallable end
+(obj::KwCallable)(x; kw=1) = x - kw
+struct KwParametric{T}
+    val::T
+end
+KwParametric(x, y; kw=1) = KwParametric{Int}(x + y + kw)
+KwParametric{T}(x, y; kw=1) where {T} = KwParametric{T}(x - y - kw)
+abstract type KwAbstract end
+struct KwConcrete <: KwAbstract end
+(::Type{T})(x; kw=1) where {T<:KwAbstract} = T()
+
+# Closures written inside a function that has arguments of its own (issue #162)
+closure_arrow(x) = identity(y -> y + x)
+closure_do(x) = map([1]) do y
+    y + x
+    y -> y - x
+end
+function closure_long_arrow(x)
+    return identity(y -> y + x)
+end
+function closure_long_do(x)
+    f = identity
+    return ntuple(1) do i
+        (y, z) -> y + z + x + i
+    end
+end
+closure_noargs(x) = identity(() -> x)
+closure_destructure(x) = identity(((a, b),) -> a + b + x)
+closure_varargs(x) = identity((y...) -> y .+ x)
+closure_where(x) = identity(((y::S) where {S}) -> y + x)
+closure_function(x) = identity(function (y) y + x end)
+closure_kw(x) = identity((y; k=1) -> y + x + k)
+closure_outer_kw(x; k=1) = identity(y -> y + x + k)
+closure_nested(x) = begin
+    inner(z) = identity(y -> y + z + x)
+    inner(1)
+end
+closure_neighbor(x) = identity(y -> y + x)
+const closure_toplevel = identity(y -> y + 1)
+begin
+    closure_neighbor_indented(x) = identity(y -> y + x)
+    const closure_toplevel_indented = identity(y -> y + 1)
+end
+closure_generator(x) = (y + x for y in 1:3)

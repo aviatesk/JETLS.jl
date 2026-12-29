@@ -1,4 +1,4 @@
-version = "3.10.3"
+version = "3.10.4"
 name = "LoweredCodeUtils"
 authors = ["Tim Holy <tim.holy@gmail.com>", "Shuhei Kadowaki <aviatesk@gmail.com>", "and contributors"]
 uuid = "01ede001-ea10-5720-9c31-2e53839707a9"
@@ -11,22 +11,22 @@ PrecompileTools = "32931bc0-5014-5544-84d5-53636ff9f6c5"
 
 [sources.Compiler]
 subdir = "vendor/Compiler"
-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
+rev = "8d93290e0c0b49a11944ae2e4d4b141b58d600c2"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.CodeTracking]
 subdir = "vendor/CodeTracking"
-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
+rev = "8d93290e0c0b49a11944ae2e4d4b141b58d600c2"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.JuliaInterpreter]
 subdir = "vendor/JuliaInterpreter"
-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
+rev = "8d93290e0c0b49a11944ae2e4d4b141b58d600c2"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.PrecompileTools]
 subdir = "vendor/PrecompileTools"
-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
+rev = "8d93290e0c0b49a11944ae2e4d4b141b58d600c2"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [compat]

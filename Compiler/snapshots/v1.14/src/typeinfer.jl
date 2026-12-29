@@ -264,7 +264,7 @@ function promotecache!(interp::AbstractInterpreter, caller::InferenceState)
         if result.tombstone
             # Preserve rejected constant-propagation work as an internal marker. It is
             # never exposed as a completed call result.
-            result.cache_world = get_inference_world(interp)
+            result.cache_world = get_inference_world(interp)::UInt
             push!(get_inference_cache(interp), result)
         elseif result.result !== nothing && result.overridden_by_const === nothing
             # Local work is reusable only through its explicit dependency proof. Its
@@ -314,6 +314,11 @@ function finish!(interp::AbstractInterpreter, mi::MethodInstance, ci::CodeInstan
 end
 
 function finish_nocycle(interp::AbstractInterpreter, frame::InferenceState{I}, time_before::UInt64) where {I<:AbstractInterpreter}
+    if !isempty(frame.cycle_backedges)
+        # a self-recursive frame has called itself while in progress: a cycle of one
+        converge_cycle_effects!(frame.callstack, frame.cycleid)
+        narrow_cycle_call_flags!(frame)
+    end
     opt_cache = IdDict{MethodInstance,CodeInstance}()
     finishinfer!(frame, interp::I, frame.cycleid, opt_cache)
     opt = frame.result.src
@@ -428,21 +433,22 @@ end
 function finish_cycle(interp::AbstractInterpreter, frames::Vector{AbsIntState{I}}, cycleid::Int, time_before::UInt64) where {I<:AbstractInterpreter}
     world = get_inference_world(interp::I)
     cycle_valid_worlds = WorldRange()
-    cycle_valid_effects = EFFECTS_TOTAL
     for frameid = cycleid:length(frames)
         caller = frames[frameid]::InferenceState
         @assert caller.cycleid == cycleid
-        # converge the world age range and effects for this cycle here:
-        # all frames in the cycle should have the same bits of `valid_worlds` and `effects`
-        # that are simply the intersection of each partial computation, without having
-        # dependencies on each other (unlike rt and exct)
+        # converge the world age range for this cycle here:
+        # all frames in the cycle should have the same `valid_worlds`, which is simply the
+        # intersection of each partial computation, without having dependencies on each
+        # other (unlike rt and exct)
         cycle_valid_worlds = intersect(cycle_valid_worlds, caller.valid_worlds)
-        cycle_valid_effects = merge_effects(cycle_valid_effects, caller.ipo_effects)
+    end
+    converge_cycle_effects!(frames, cycleid)
+    for frameid = cycleid:length(frames)
+        adjust_cycle_frame!(frames[frameid]::InferenceState, world, cycle_valid_worlds)
     end
     opt_cache = IdDict{MethodInstance,CodeInstance}()
     for frameid = cycleid:length(frames)
         caller = frames[frameid]::InferenceState
-        adjust_cycle_frame!(caller, world, cycle_valid_worlds, cycle_valid_effects)
         finishinfer!(caller, caller.interp::I, cycleid, opt_cache)
         time_now = _time_ns()
         caller.time_self_ns += (time_now - time_before)
@@ -509,17 +515,56 @@ function finish_cycle(interp::AbstractInterpreter, frames::Vector{AbsIntState{I}
     return time_before
 end
 
-function adjust_cycle_frame!(sv::InferenceState, world::UInt, cycle_valid_worlds::WorldRange, cycle_valid_effects::Effects)
+# Unlike rt and exct, effects are not converged during inference: a call into an in-progress
+# frame merges that frame's partial effects and is recorded in its `cycle_backedges`, but a
+# change of those effects alone does not revisit it. Propagate the effects along those calls
+# until they reach a fixed point. Overrides apply as they do during inference (see
+# `cycle_call_effects`), so e.g. `@consistent_overlay` or `:terminates_globally` on one
+# method of the cycle also covers the other members it calls.
+function converge_cycle_effects!(frames::Vector{AbsIntState{I}}, cycleid::Int) where {I<:AbstractInterpreter}
+    worklist = BitSet(cycleid:length(frames))
+    while !isempty(worklist)
+        callee = frames[pop!(worklist)]::InferenceState
+        for (caller, pc) in callee.cycle_backedges
+            @assert caller.cycleid == cycleid
+            effects = merge_effects(caller.ipo_effects, cycle_call_effects(callee, caller, pc))
+            if effects !== caller.ipo_effects
+                caller.ipo_effects = effects
+                push!(worklist, caller.frameid)
+            end
+        end
+    end
+    return nothing
+end
+
+# What the call at `pc` in `caller` merges from the in-progress frame `callee` (other targets
+# of the call may add more), adjusted as by `typeinf_edge`, `MethodCallResult`,
+# `abstract_eval_basic_statement` and `merge_override_effects!`, in that order. Must run
+# before `finishinfer!(caller)`, which replaces the statement overrides in
+# `caller.src.ssaflags`.
+function cycle_call_effects(callee::InferenceState, caller::InferenceState, pc::Int)
+    effects = effects_for_cycle(callee, callee.linfo.def::Method)
+    if is_effect_overridden(frame_instance(caller), :terminates_globally)
+        effects = Effects(effects; terminates=true)
+    end
+    effects = adjust_noub_for_inbounds(effects, caller, pc)
+    return override_effects(effects, decode_statement_effects_override(caller.src.ssaflags[pc]))
+end
+
+function adjust_cycle_frame!(sv::InferenceState, world::UInt, cycle_valid_worlds::WorldRange)
     update_valid_age!(sv, world, cycle_valid_worlds)
-    sv.ipo_effects = cycle_valid_effects
-    # traverse the callees of this cycle that are tracked within `sv.cycle_backedges`
-    # and adjust their statements so that they are consistent with the new `cycle_valid_effects`
-    new_flags = flags_for_effects(cycle_valid_effects)
-    for (callee, pc) in sv.cycle_backedges
-        old_currpc = callee.currpc
-        callee.currpc = pc
-        set_curr_ssaflag!(callee, new_flags, IR_FLAGS_EFFECTS)
-        callee.currpc = old_currpc
+    narrow_cycle_call_flags!(sv)
+    return nothing
+end
+
+# The flags of the calls into `sv` while it was in progress were computed from its partial
+# effects. Drop those its final effects no longer provide. Flags are never added: the call
+# may have other targets, or throw a `MethodError`. Like `cycle_call_effects`, this must run
+# before `finishinfer!` of the callers.
+function narrow_cycle_call_flags!(sv::InferenceState)
+    for (caller, pc) in sv.cycle_backedges
+        flags = flags_for_effects(cycle_call_effects(sv, caller, pc))
+        caller.ssaflags[pc] &= flags | ~(IR_FLAGS_EFFECTS | IR_FLAGS_NEEDS_EA)
     end
     return nothing
 end
@@ -994,11 +1039,7 @@ function store_backedges(caller::CodeInstance, edges::SimpleVector, scratch::Uni
         end
         return true
     end
-    # Nearly all edge lists are short (a median of three backedges), so a quadratic rescan
-    # avoids allocating any hash table for them. Longer lists key plain dispatch edges in an
-    # `IdSet` and `invoke`/`MethodTable` edges by their signatures: almost every such item is
-    # seen with a single signature, so that is stored bare and only promoted to a vector on
-    # the second one.
+    # Avoid allocating hash tables for short lists (a median of three backedges).
     scan = length(edges) <= STORE_BACKEDGES_SCAN_LIMIT
     unique = true
     plain = nothing
@@ -1017,25 +1058,9 @@ function store_backedges(caller::CodeInstance, edges::SimpleVector, scratch::Uni
             duplicate || push!(plain, item)
         else
             if invoked === nothing
-                invoked = IdDict{Any,Any}()
+                invoked = EdgeCacheIdDict()
             end
-            signatures = get(invoked, item, nothing)
-            if signatures === nothing
-                invoked[item] = invokesig
-                duplicate = false
-            elseif signatures isa Vector{Any}
-                duplicate = false
-                for signature in signatures
-                    if invokesig_equal(signature, invokesig)
-                        duplicate = true
-                        break
-                    end
-                end
-                duplicate || push!(signatures, invokesig)
-            else
-                duplicate = invokesig_equal(signatures, invokesig)
-                duplicate || (invoked[item] = Any[signatures, invokesig])
-            end
+            duplicate = !record_invoke_edge!(invoked, invokesig, item)
         end
         prev_i = i
         next = iterate(backedges, i)
@@ -1050,8 +1075,28 @@ end
 
 function compute_edges!(sv::InferenceState)
     edges = sv.edges
+    # An unseen hash rules out both the missing-method edge and the encoded lookup.
+    # Removing a PossiblyAmbiguous marker shifts edges, so don't cache positions.
+    seen = nothing
+    threshold = STORE_BACKEDGES_SCAN_LIMIT
     for i in 1:length(sv.stmt_info)
-        add_edges!(edges, sv.stmt_info[i])
+        info = sv.stmt_info[i]
+        info === NoCallInfo() && continue
+        if info isa MethodMatchInfo
+            if seen === nothing && length(edges) > threshold && !fully_covering(info)
+                # Only rebuild after the list has doubled.
+                threshold = 2 * length(edges)
+                seen = IdSet{UInt}()
+                for edge in edges
+                    edge isa Type && push!(seen, edge_sig_hash(edge))
+                end
+            end
+            _add_edges_impl(edges, info, #=mi_edge=#false, seen)
+        else
+            # Other CallInfos may add lookups without updating seen.
+            seen = nothing
+            add_edges!(edges, info)
+        end
     end
     user_edges = sv.src.edges
     if user_edges isa Union{SimpleVector, Vector{Any}}
@@ -1353,7 +1398,7 @@ function lookup_limited_result(
     limited_results === nothing && return nothing
     limited = get(limited_results, mi, nothing)
     limited === nothing && return nothing
-    get_inference_world(interp) in proof_worlds(limited.proof) || return nothing
+    get_inference_world(interp)::UInt in proof_worlds(limited.proof) || return nothing
     cache_owner(caller.interp) === cache_owner(interp) || return nothing
     # The caller collects the limitation causes of the result, and only frames that finish
     # after the caller can resolve them.
@@ -1487,7 +1532,7 @@ function _schedule_edge_infer_task!(caller::AbsIntState, frame::InferenceState, 
             # Do not expose this frame's provisional CI. The ordinary Method/MI lookup
             # edge is sufficient until the cycle resolves, and an existing published
             # target may still be reused when one was available at scheduling time.
-            effects = adjust_effects(effects_for_cycle(frame.ipo_effects), method)
+            effects = effects_for_cycle(frame, method)
             add_cycle_backedge!(caller, frame)
         end
         # Both provisional SCC results and completed tombstones can contribute body
@@ -1602,7 +1647,7 @@ function typeinf_edge(interp::AbstractInterpreter, method::Method, @nospecialize
     # return the current knowledge about this cycle
     frame = frame::InferenceState
     update_valid_age!(caller, get_inference_world(interp), frame.valid_worlds)
-    effects = adjust_effects(effects_for_cycle(frame.ipo_effects), method)
+    effects = effects_for_cycle(frame, method)
     bestguess = frame.bestguess
     exc_bestguess = refine_exception_type(frame.exc_bestguess, effects)
     add_cycle_backedge!(caller, frame)
@@ -1617,10 +1662,12 @@ function typeinf_edge(interp::AbstractInterpreter, method::Method, @nospecialize
         force_edgecycle=false, needs_mi_edge=edge === nothing))
 end
 
+# The effects of a call into the in-progress `frame` of `method`.
 # The `:terminates` effect bit must be conservatively tainted unless recursion cycle has
 # been fully resolved. As for other effects, there's no need to taint them at this moment
 # because they will be tainted as we try to resolve the cycle.
-effects_for_cycle(effects::Effects) = Effects(effects; terminates=false)
+effects_for_cycle(frame::InferenceState, method::Method) =
+    adjust_effects(Effects(frame.ipo_effects; terminates=false), method)
 
 function cached_return_type(code::CodeInstance)
     rettype = code.rettype
@@ -1964,7 +2011,7 @@ function find_local_cached_ci(interp::AbstractInterpreter, mi::MethodInstance,
                               valid_worlds::WorldRange, source_mode::UInt8)
     cache = get_inference_cache(interp)
     indices = get_indices(cache, mi)
-    world = get_inference_world(interp)
+    world = get_inference_world(interp)::UInt
     for i in length(indices):-1:1
         cached = cache.results[indices[i]]
         cached isa LocalInferenceResult || continue
@@ -1993,7 +2040,7 @@ end
 # compute (and cache) an inferred AST and return type
 function typeinf_ext(interp::AbstractInterpreter, mi::MethodInstance, source_mode::UInt8)
     start_time = ccall(:jl_typeinf_timing_begin, UInt64, ())
-    valid_worlds = WorldRange(get_inference_world(interp))
+    valid_worlds = WorldRange(get_inference_world(interp)::UInt)
     let code = find_typeinf_cached_ci(interp, mi, valid_worlds, source_mode)
         if code !== nothing
             ccall(:jl_typeinf_timing_end, Cvoid, (UInt64, Cint), start_time, 0)
@@ -2083,7 +2130,7 @@ function typeinf_ext(interp::AbstractInterpreter, result::InferenceResult,
     @assert root_owner !== nothing && root_owner !== cache_owner(interp) "`root_owner` must be dedicated to the root"
     mi = result.linfo
     start_time = ccall(:jl_typeinf_timing_begin, UInt64, ())
-    valid_worlds = WorldRange(get_inference_world(interp))
+    valid_worlds = WorldRange(get_inference_world(interp)::UInt)
     cache = InternalCodeCache(root_owner, valid_worlds)
     let code = find_cached_ci(interp, cache, mi, valid_worlds, source_mode)
         if code !== nothing
@@ -2247,17 +2294,23 @@ function _libdl_dlopen()
     return dlopen_fn
 end
 
+# The type of element `i` of a foreigncall / foreignglobal spec when the symbol is looked up
+# (see `jl_lookup_foreignsymbol`)
+function foreignsymbol_argextype(spec::Expr, i::Int, ci::CodeInfo)
+    x = spec.args[i]
+    x isa Core.BindingPartition && return partition_rt(x)
+    x isa GlobalRef && return globalref_rt(x, ci)
+    x isa QuoteNode && return Const(x.value)
+    (x isa Expr || x isa SSAValue || x isa Argument || x isa SlotNumber) && return Any
+    return Const(x)
+end
+
 # Returns the type of library that a foreigncall / foreignglobal spec (aka foreignsymbol)
 # makes the runtime `dlopen(lib)` on first use, or `nothing` if no such call is made
-function foreign_library_type(@nospecialize(spec), ci::CodeInfo, sptypes::Vector{VarState})
-    if isexpr(spec, :tuple) && length(spec.args) >= 2
-        lib = spec.args[2]
-    elseif spec isa Tuple && length(spec) >= 2
-        lib = spec[2]
-    else # either using a function pointer or an invalid foreigncall - no dlopen applies
-        return nothing
-    end
-    library_type = argextype_widened(lib, ci, sptypes)
+function foreign_library_type(@nospecialize(spec), ci::CodeInfo)
+    isexpr(spec, :tuple) || return nothing # a function pointer
+    length(spec.args) == 1 && return nothing # no library
+    library_type = widenconst(foreignsymbol_argextype(spec, 2, ci))
     library_type <: Union{Symbol,String} && return nothing # resolved natively by the runtime
     return library_type
 end
@@ -2308,7 +2361,7 @@ function collectinvokes!(workqueue::CompilationQueue, ci::CodeInfo, sptypes::Vec
         if enqueue_unprepared_invokes && (isexpr(stmt, :foreigncall) || isexpr(stmt, :foreignglobal))
             # Enqueue (in this world) for `--trim`, but not otherwise since
             # this callback is relatively unlikely to run in any given world
-            library_type = foreign_library_type(stmt.args[1], ci, sptypes)
+            library_type = foreign_library_type(stmt.args[1], ci)
             dlopen_fn = library_type === nothing ? nothing : _libdl_dlopen()
             if dlopen_fn !== nothing
                 atype = Tuple{typeof(dlopen_fn), library_type}
@@ -2410,7 +2463,7 @@ function add_codeinsts_to_jit!(interp::AbstractInterpreter, ci, source_mode::UIn
             markinspected!(workqueue, callee)
             continue
         end
-        let cached = ccall(:jl_get_ci_equiv, Any, (Any, UInt), callee, get_inference_world(workqueue.interp))::CodeInstance
+        let cached = ccall(:jl_get_ci_equiv, Any, (Any, UInt), callee, get_inference_world(workqueue.interp)::UInt)::CodeInstance
             if cached !== callee
                 markinspected!(workqueue, callee)
                 continue
@@ -2433,7 +2486,7 @@ function add_codeinsts_to_jit!(interp::AbstractInterpreter, ci, source_mode::UIn
         sptypes = sptypes_from_meth_instance(mi)
         collectinvokes!(workqueue, src, sptypes)
         if iszero(ccall(:jl_mi_cache_has_ci, Cint, (Any, Any), mi, callee))
-            valid_worlds = WorldRange(get_inference_world(workqueue.interp))
+            valid_worlds = WorldRange(get_inference_world(workqueue.interp)::UInt)
             cached = find_equivalent_cached_ci(
                 workqueue.interp, callee, valid_worlds)
             if cached === nothing
@@ -2464,9 +2517,8 @@ function typeinf_ext_toplevel(interp::AbstractInterpreter, mi::MethodInstance, s
 end
 
 # This is a bridge for the C code calling `jl_typeinf_func()` on a single Method match
-function typeinf_ext_toplevel(mi::MethodInstance, world::UInt, source_mode::UInt8, trim_mode::UInt8)
-    inf_params = InferenceParams(; force_enable_inference = trim_mode != TRIM_NO)
-    interp = NativeInterpreter(world; inf_params)
+function typeinf_ext_toplevel(mi::MethodInstance, world::UInt, source_mode::UInt8)
+    interp = NativeInterpreter(world)
     return typeinf_ext_toplevel(interp, mi, source_mode)
 end
 
@@ -2477,7 +2529,7 @@ function compile!(codeinfos::Vector{Any}, workqueue::CompilationQueue;
     emitted::IdSet{CodeInstance} = IdSet{CodeInstance}(),
 )
     interp = workqueue.interp
-    world = get_inference_world(interp)
+    world = get_inference_world(interp)::UInt
     while !isempty(workqueue)
         item = pop!(workqueue)
         # each item in this list is either a MethodInstance indicating something
@@ -2561,16 +2613,12 @@ function compile!(codeinfos::Vector{Any}, workqueue::CompilationQueue;
 end
 
 # This is a bridge for the C code calling `jl_typeinf_func()` on set of Method matches
-# The trim_mode can be any of:
-const TRIM_NO = 0x0
-const TRIM_SAFE = 0x1
-const TRIM_UNSAFE = 0x2
-const TRIM_UNSAFE_WARN = 0x3
-function typeinf_ext_toplevel(methods::Vector{Any}, worlds::Vector{UInt}, trim_mode::UInt8, external_linkage::Bool)
+function typeinf_ext_toplevel(methods::Vector{Any}, worlds::Vector{UInt}, trim::Bool, external_linkage::Bool;
+                              callbacks::Vector{Any} = Any[])
     # During `--trim`, infer against an isolated cache namespace. The owner is re-stamped
     # back to `nothing` at serialization time (see `src/staticdata.c`).
-    cache_owner = trim_mode == TRIM_NO ? nothing : :trim
-    inf_params = InferenceParams(; force_enable_inference = trim_mode != TRIM_NO, cache_owner)
+    cache_owner = trim ? :trim : nothing
+    inf_params = InferenceParams(; force_enable_inference = trim, cache_owner)
 
     # Most CodeInstances are valid in every world compiled here, so share their source
     # between the interpreters and emit each of them only once.
@@ -2592,14 +2640,27 @@ function typeinf_ext_toplevel(methods::Vector{Any}, worlds::Vector{UInt}, trim_m
 
         append!(workqueue, methods)
         compile!(codeinfos, workqueue; invokelatest_queue, external_linkage,
-                 enqueue_unprepared_invokes = trim_mode != TRIM_NO, emitted)
+                 enqueue_unprepared_invokes = trim, emitted)
     end
 
+    callback_cis = IdSet{CodeInstance}()
     if invokelatest_queue !== nothing
         # This queue is intentionally aliased, to handle e.g. a `finalizer` calling `Core.finalizer`
         # (it will enqueue into itself and immediately drain)
         compile!(codeinfos, invokelatest_queue; invokelatest_queue, external_linkage,
-                 enqueue_unprepared_invokes = trim_mode != TRIM_NO, emitted)
+                 enqueue_unprepared_invokes = trim, emitted)
+
+        # `callbacks` are just another invokelatest target, but they are compiled separately to
+        # identify the CIs that are reachable exclusively from `callbacks`
+        first_cb = length(codeinfos) + 1
+        append!(invokelatest_queue, callbacks)
+        compile!(codeinfos, invokelatest_queue; invokelatest_queue, external_linkage,
+                 enqueue_unprepared_invokes = trim, emitted)
+
+        for item in codeinfos[first_cb:end]
+            item isa CodeInstance || continue
+            push!(callback_cis, item)
+        end
     end
 
     # `methods` is processed once per world, and may list the same entrypoint more than
@@ -2611,10 +2672,6 @@ function typeinf_ext_toplevel(methods::Vector{Any}, worlds::Vector{UInt}, trim_m
             push!(seen, item)
             return true
         end
-    end
-
-    if trim_mode != TRIM_NO && trim_mode != TRIM_UNSAFE
-        verify_typeinf_trim(codeinfos, trim_mode == TRIM_UNSAFE_WARN)
     end
 
     # Build the ordered list of CodeInstances to store in the image's method
@@ -2649,7 +2706,7 @@ function typeinf_ext_toplevel(methods::Vector{Any}, worlds::Vector{UInt}, trim_m
     #
     # Skip under `--trim` where inferred-but-not-compiled entries are not useful
     # at runtime without a Compiler / JIT.
-    if trim_mode == TRIM_NO
+    if !trim
         i = 1
         while i <= length(cis)
             ci = cis[i]::CodeInstance
@@ -2679,11 +2736,8 @@ function typeinf_ext_toplevel(methods::Vector{Any}, worlds::Vector{UInt}, trim_m
             ccall(:jl_get_ci_equiv, Any, (Any, UInt), ci, 0x0)::CodeInstance !== ci
     end
 
-    return Core.svec(codeinfos, cis)
+    return Core.svec(codeinfos, cis, callback_cis)
 end
-
-const _verify_trim_world_age = RefValue{UInt}(typemax(UInt))
-verify_typeinf_trim(codeinfos::Vector{Any}, onlywarn::Bool) = Core._call_in_world(_verify_trim_world_age[], verify_typeinf_trim, Base.stderr, codeinfos, onlywarn)
 
 function _return_type_opaque_closure(@nospecialize(oc::Core.OpaqueClosure), t::DataType)
     ocargt, ocrt = typeof(oc).parameters

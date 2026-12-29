@@ -79,7 +79,6 @@ using LSP.Communication: Endpoint
 
 const MessageId = Union{String, Int}
 
-using Pkg
 using Compiler: Compiler as CC
 using JET: JET
 using BaseSyntax: BaseSyntax as BS
@@ -144,7 +143,6 @@ include("utils/docs.jl")
 include("utils/lsp.jl")
 include("utils/toml-source.jl")
 include("utils/server.jl")
-include("utils/native-inference.jl")
 
 include("analysis/Closure2Opaque.jl")
 using .Closure2Opaque
@@ -152,6 +150,7 @@ using .Closure2Opaque
 include("analysis/TypeAnnotation.jl")
 using .TypeAnnotation
 
+include("utils/query-inference.jl")
 include("utils/type-annotation-utils.jl")
 
 include("init-options.jl")
@@ -373,6 +372,7 @@ function is_sequential_msg(@nospecialize msg)
            msg isa DidChangeNotebookDocumentNotification ||
            msg isa DidCloseNotebookDocumentNotification ||
            msg isa DidSaveNotebookDocumentNotification ||
+           msg isa DidChangeWatchedFilesNotification ||
            msg isa CompletionRequest ||
            msg isa SignatureHelpRequest ||
            msg isa DocumentDiagnosticRequest
@@ -419,6 +419,10 @@ function handle_sequential_message(server::Server, @nospecialize msg)
         handle_DidCloseNotebookDocumentNotification(server, msg)
     elseif msg isa DidSaveNotebookDocumentNotification
         handle_DidSaveNotebookDocumentNotification(server, msg)
+    elseif msg isa DidChangeWatchedFilesNotification
+        # Handled concurrently, but only after the preceding `didOpen` and `didSave`, which
+        # may carry older contents of the changed files
+        enqueue_message!(server, msg)
     elseif msg isa CompletionRequest
         enqueue_message!(server, snapshot_request_message(server.state, msg, msg.params.textDocument.uri))
     elseif msg isa SignatureHelpRequest

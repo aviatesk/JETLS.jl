@@ -1830,6 +1830,15 @@ end
         @test any(m -> occursin("undef_b", m), undef_msgs)
     end
 
+    @testset "quoted code in `Threads.@spawn`" begin
+        @test isempty(get_lowering_diagnostics("""
+            function f()
+                x = 1
+                return Threads.@spawn identity(:(g(\$x)))
+            end
+            """; context_module = @__MODULE__))
+    end
+
     @testset "`\$` in `@atomic` does not suppress sibling lowering diagnostics" begin
         for code in ("""
                 function f(x)
@@ -4231,6 +4240,131 @@ get_unused_global_diagnostics(text::AbstractString; kwargs...) =
             @test isempty(main_diagnostics)
             @test only(other_diagnostics).message == "Unused global binding `dead`"
             @test only(other_diagnostics).range.start.line == 1
+        end
+    end
+
+    @testset "quoted code" begin
+        # `$x.name` in quoted code may access a global of the package
+        let diagnostics = get_unused_global_diagnostics("""
+            export make, @m
+            make(ex) = :(\$UnusedGlobalPkg.helper1(\$ex))
+            macro m(ex)
+                :(\$(@__MODULE__).helper2(\$(esc(ex))))
+            end
+            helper1(x) = x
+            helper2(x) = x
+            dead(x) = x
+            """)
+            @test only(diagnostics).message == "Unused global binding `dead`"
+        end
+        let diagnostics = get_unused_global_diagnostics("""
+            export @m
+            macro m(ex)
+                :(\$UnusedGlobalPkg.Sub.helper(\$(esc(ex))))
+            end
+            module Sub
+            helper(x) = x
+            dead(x) = x
+            end
+            """)
+            @test only(diagnostics).message == "Unused global binding `dead`"
+        end
+
+        # code that is valid only within the loop it is spliced into
+        let diagnostics = get_unused_global_diagnostics("""
+            export make, @m
+            make(ex) = quote
+                helper1(\$ex) && continue
+            end
+            macro m(ex)
+                :(helper2(\$(esc(ex))) && break)
+            end
+            helper1(x) = x
+            helper2(x) = x
+            dead(x) = x
+            """)
+            @test only(diagnostics).message == "Unused global binding `dead`"
+        end
+
+        # the code that a macro returns may hold the forms allowed only at top level
+        let diagnostics = get_unused_global_diagnostics("""
+            export @defconst, @defstruct, @defshow, @defcallable, @import_backends
+            macro defconst(name, dead)
+                quote
+                    const \$(esc(name)) = helper1(\$dead)
+                end
+            end
+            macro defstruct(name)
+                quote
+                    struct \$(esc(name))
+                        x::Helper2
+                    end
+                end
+            end
+            macro defshow(T)
+                quote
+                    Base.show(io::IO, x::\$(esc(T))) = helper3(io, x)
+                end
+            end
+            macro defcallable(name)
+                quote
+                    function (::\$(esc(:typeof))(\$(esc(name))))(x)
+                        return helper4(x)
+                    end
+                end
+            end
+            macro import_backends()
+                quote
+                    @static if \$helper5()
+                        import Foo
+                    end
+                end
+            end
+            helper1(x) = x
+            struct Helper2 end
+            helper3(io, x) = nothing
+            helper4(x) = x
+            helper5() = false
+            dead() = 1
+            """)
+            @test only(diagnostics).message == "Unused global binding `dead`"
+        end
+        let diagnostics = get_unused_global_diagnostics("""
+            export @defmacro, @defshow
+            macro defmacro(name)
+                quote
+                    macro \$(esc(name))(x)
+                        :(\$helper1(\$(esc(x))))
+                    end
+                end
+            end
+            @static if VERSION >= v"1.6"
+                macro defshow(T)
+                    :(Base.show(io::IO, x::\$(esc(T))) = \$helper2(io, x))
+                end
+            end
+            helper1(x) = x
+            helper2(io, x) = nothing
+            dead() = 1
+            """)
+            @test only(diagnostics).message == "Unused global binding `dead`"
+        end
+
+        # locals and field names in quoted code that lowers are not uses
+        let diagnostics = get_unused_global_diagnostics("""
+            export make, @m
+            make(ex) = :(obj.dead1 + \$ex)
+            macro m(ex)
+                quote
+                    dead2 = \$(esc(ex))
+                    dead2 + 1
+                end
+            end
+            dead1() = 1
+            dead2() = 1
+            """)
+            @test [d.message for d in diagnostics] ==
+                ["Unused global binding `dead1`", "Unused global binding `dead2`"]
         end
     end
 

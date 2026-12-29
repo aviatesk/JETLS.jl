@@ -2914,6 +2914,14 @@ module NativeBoundaryModule
     precompile(flag, (String, Bool))
     precompile(flag_value, (String,))
 end
+# Make it a root module, as the modules of dependencies are: the native results of the calls
+# on the types of the modules rooted in `Main` are not reused.
+@ccall jl_set_module_parent(NativeBoundaryModule::Any, NativeBoundaryModule::Any)::Cvoid
+
+struct NativeBoundaryArg
+    x::Int
+end
+precompile(isequal, (NativeBoundaryArg, NativeBoundaryArg))
 
 call_boundary_typeassert(x::Int) = NativeBoundaryModule.typeassert_error(x)
 call_boundary_getfield(pair::Pair{Int,Int}) = NativeBoundaryModule.getfield_error(pair)
@@ -2974,6 +2982,49 @@ call_boundary_flag_value(s::String) = NativeBoundaryModule.flag_value(s) ? 1 : 2
                 r = only(get_reports(result))
                 @test r isa NonBooleanCondErrorReport && Missing in r.t
             end
+        end
+    end
+
+    @testset "native results of calls on types rooted in `Main`" begin
+        # Only script analysis, which includes that of package tests, refuses them.
+        uri = filepath2uri(@__FILE__)
+        pkgid = Base.PkgId(JETLSCore)
+        atype = Tuple{typeof(isequal),NativeBoundaryArg,NativeBoundaryArg}
+        method = Base._which(atype).method
+        for (entry, reused) in (
+                JETLSCore.ScriptAnalysisEntry(uri) => false,
+                JETLSCore.PackageTestAnalysisEntry(@__DIR__, uri, pkgid) => false,
+                JETLSCore.PackageSourceAnalysisEntry(@__DIR__, uri, pkgid) => true,
+                JETLSCore.NewAnalysisEntry(pkgid) => true)
+            analyzer = LSAnalyzer(entry;
+                report_target_modules=(@__MODULE__,), reuse_native_inference=true)
+            ci = Analyzer.native_boundary_codeinst(analyzer, method, atype, Core.svec())
+            @test (ci !== nothing) == reused
+        end
+    end
+
+    @testset "native results that read `JET.AbstractBindingState` placeholders" begin
+        # The analysis of `map(label, (0, 0))` evaluates it concretely, whose native compilation
+        # infers `map(label, ::Tuple{Int,Int})` as `Tuple{Nothing,Nothing}`. The call is at the
+        # top level to be analyzed before `first_name`: definitions are analyzed in parallel.
+        code = """
+            const NAMES = readlines("names.txt")
+            label(i::Int) = i == 0 ? nothing : NAMES[i]
+            println(map(label, (0, 0)))
+            function first_name(ids::NTuple{2,Int})
+                ids[1] > 0 || return ""
+                names = map(label, ids)
+                return names[1]::String
+            end
+            """
+        for reuse_native_inference in (false, true)
+            context = Module(:NativeReuseScript)
+            analyzer = LSAnalyzer(;
+                report_target_modules=(context,), reuse_native_inference)
+            result = JET.analyze_and_report_text!(JET.JETConcreteInterpreter(analyzer), code;
+                context, virtualize=false, analyze_from_definitions=true, toplevel_logger=nothing)
+            @test isnothing(result.res.toplevel_error_report)
+            @test isempty(get_reports(result))
         end
     end
 end

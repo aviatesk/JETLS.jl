@@ -15,51 +15,45 @@ Preferences = "cc588e5a-7be0-5224-8a6a-549b21958db9"
 Libdl = "8f399da3-3557-5675-b5ff-fb832c97cbdb"
 JuliaInterpreter = "87c368a4-672f-5de1-91ff-3cc7fc652fab"
 InteractiveUtils = "b77e0a4c-d291-57a0-90e8-8db25a27a240"
-Revise = "d54aa4ff-5f0d-5e64-8d83-7613e0a93f9b"
 
 [sources.Compiler]
 subdir = "vendor/Compiler"
-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
+rev = "8d93290e0c0b49a11944ae2e4d4b141b58d600c2"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.Preferences]
 subdir = "vendor/Preferences"
-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
+rev = "8d93290e0c0b49a11944ae2e4d4b141b58d600c2"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.CodeTracking]
 subdir = "vendor/CodeTracking"
-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
+rev = "8d93290e0c0b49a11944ae2e4d4b141b58d600c2"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.JuliaInterpreter]
 subdir = "vendor/JuliaInterpreter"
-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
+rev = "8d93290e0c0b49a11944ae2e4d4b141b58d600c2"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.JuliaSyntax]
 subdir = "vendor/JuliaSyntax"
-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
+rev = "8d93290e0c0b49a11944ae2e4d4b141b58d600c2"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.MacroTools]
 subdir = "vendor/MacroTools"
-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
+rev = "8d93290e0c0b49a11944ae2e4d4b141b58d600c2"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.LoweredCodeUtils]
 subdir = "vendor/LoweredCodeUtils"
-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
-url = "https://github.com/aviatesk/JETLS.jl"
-
-[sources.Revise]
-subdir = "vendor/Revise"
-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
+rev = "8d93290e0c0b49a11944ae2e4d4b141b58d600c2"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.PrecompileTools]
 subdir = "vendor/PrecompileTools"
-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
+rev = "8d93290e0c0b49a11944ae2e4d4b141b58d600c2"
 url = "https://github.com/aviatesk/JETLS.jl"
 
 [compat]
@@ -75,7 +69,6 @@ Libdl = "1.11.0"
 JuliaInterpreter = "0.12.4"
 InteractiveUtils = "1.10"
 julia = "1.12"
-Revise = "3.17.2"
 
 [workspace]
 projects = ["benchmark", "docs", "test"]

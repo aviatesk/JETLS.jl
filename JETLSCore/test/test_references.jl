@@ -1082,6 +1082,46 @@ end
                 @test length(refs) == 2
             end
         end
+
+        # A variable of the quoted code is distinct from the one interpolated into it.
+        let code = """
+            macro m(│xxx│)
+                return quote
+                    xxx = 1
+                    @mymacro g(xxx, \$│xxx│)
+                end
+            end
+            """
+            clean_code, positions = JETLSCore.get_text_and_positions(code)
+            @test length(positions) == 4
+            for pos in positions
+                refs = find_references(clean_code, pos)
+                @test Set(ref.range.start for ref in refs) == Set((positions[1], positions[3]))
+            end
+        end
+
+        # The interpolations left in quoted code don't hide the other names in it.
+        for code in (
+                """
+                │helper│(x, y) = x + y
+                emit(a, b) = :(@views f(\$a, \$b) = │helper│(\$a[:], \$b[:]))
+                """,
+                """
+                @generated function slice_expr(│x│, ::Val{N}) where N
+                    return quote
+                        a = parent(│x│)
+                        :(@view \$a[1:\$\$N])
+                    end
+                end
+                """,
+            )
+            clean_code, positions = JETLSCore.get_text_and_positions(code)
+            @test length(positions) == 4
+            for pos in positions
+                refs = find_references(clean_code, pos; context_module = @__MODULE__)
+                @test Set(ref.range.start for ref in refs) == Set((positions[1], positions[3]))
+            end
+        end
     end
 
     # aviatesk/JETLS.jl#1052

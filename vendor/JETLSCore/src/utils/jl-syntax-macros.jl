@@ -1842,7 +1842,7 @@ function _kwdef_collect_fields!(
     for field in JS.children(body)
         k = JS.head(field)
         k === :value && continue
-        if k === :(=)
+        if k === :(=) && _kwdef_extract_name(field[1]) !== nothing
             _kwdef_push_field!(field[1], field[2], field_names, field_defaults)
             push!(stripped, field[1])
         elseif k === :const && JS.numchildren(field) >= 1 &&

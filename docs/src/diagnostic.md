@@ -158,8 +158,9 @@ JETLS uses three diagnostic sources:
 - **`JETLS/save`**: The diagnostics of [full analysis](@ref analysis/full),
   that is, [code loading](@ref diagnostic/stage/code-loading) and
   [type inference](@ref diagnostic/stage/inference), which run when you open or
-  save a file (see [When full analysis runs](@ref analysis/full/timing)) and
-  require loading your code.
+  save a file, or a file changes on disk (see
+  [When full analysis runs](@ref analysis/full/timing)), and require loading
+  your code.
 - **`JETLS/extra`**: The diagnostics of the stages other than the analysis of
   your code: [configuration checks](@ref diagnostic/stage/config) and
   [test execution](@ref diagnostic/stage/test-execution).
