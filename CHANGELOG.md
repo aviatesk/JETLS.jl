@@ -56,6 +56,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- `JETLS/save` diagnostics are now also updated when `.jl` files change on disk without being saved in the editor, e.g. when a coding agent edits them or you switch Git branches.
+  Previously they stayed outdated until you saved a file of the same package or script in the editor, and even then the edits made on disk to files open in the editor were not taken into account.
+  Creating a file that an `include` failed to find, and deleting files, now update them too.
+  See [When full analysis runs](https://aviatesk.github.io/JETLS.jl/release/analysis/#analysis/full/timing) for the details.
+
+- [`[full_analysis] debounce`](https://aviatesk.github.io/JETLS.jl/release/configuration/#config/full_analysis/debounce) is now the longest time to wait after a save before full analysis starts, and its default is now `5.0` instead of `1.0`.
+  Full analysis still usually starts 1 second after the last save.
+  Only when files are saved again right after a reanalysis does it also wait for as long as that reanalysis took, so that frequent saves, e.g. by a coding agent, no longer keep JETLS analyzing a large package all the time.
+  With the same value, full analysis never starts later than before; set `debounce = 1.0` to keep the previous default behavior.
+
 - Lowering-based diagnostics, semantic highlighting, references and rename are now faster on code with many quoted symbols such as `:name` or many macro calls in one top-level statement.
   This also removes the slowdown that the [`binding/unused/global`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/binding/unused/global) diagnostic added in 2026-12-18 on such code:
   for example, the lowering-based diagnostics of [JuliaInterpreter.jl](https://github.com/JuliaDebug/JuliaInterpreter.jl) now take about 25% less time than in [2026-12-18](#2026-12-18), and about 12% less than before it.

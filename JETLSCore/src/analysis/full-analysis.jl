@@ -398,6 +398,11 @@ completes. This also provides optimization by coalescing rapid successive reques
 
 The `generation` check (`is_generation_analyzed`) is a related but separate optimization
 that skips analysis when the file content hasn't changed since the last analysis.
+
+An invalidating request starts 1 second after the last one for the entry, which merges
+successive saves, but not before the unit has rested for as long as its last reanalysis took,
+so that frequent saves don't keep a large unit under constant analysis. `debounce` limits the
+whole wait.
 """
 function schedule_analysis!(
         server::Server, uri::URI, @nospecialize(entry::AnalysisEntry), invalidate::Bool;
@@ -417,39 +422,65 @@ function schedule_analysis!(
 
     generation = invalidate ? increment_generation!(manager, entry) : get_generation(manager, entry)
 
-    request = AnalysisRequest(
-        entry, uri, generation, cancellable_token, notify_diagnostics, completion)
-
-    if invalidate && debounce > 0
-        store!(manager.debounced) do debounced
-            if haskey(debounced, request.entry)
-                # Cancel existing timer if any
-                debounce_timer, debounce_completion = debounced[request.entry]
-                close(debounce_timer)
-                @static JETLS_DEV_MODE && @info "Cancelled analysis debounce timer:" entry=progress_title(request.entry) uri generation
-                notify(debounce_completion)
-            end
-            local new_debounced = copy(debounced)
-            timer = Timer(debounce) do _
-                store!(manager.debounced) do debounced′
-                    local new_debounced′ = copy(debounced′)
-                    delete!(new_debounced′, request.entry)
-                    return new_debounced′, nothing
-                end
-                queue_request!(server, request)
-            end
-            new_debounced[request.entry] = timer, request.completion
-            return new_debounced, nothing
-        end
+    if invalidate
+        # Unsaved buffers are invalidated on every edit rather than on save
+        settle = min(debounce, isunsaveduri(uri) ? 3.0 : 1.0)
+        now = time()
+        request = AnalysisRequest(
+            entry, uri, generation, cancellable_token, notify_diagnostics, completion;
+            start_after = now + settle, start_by = now + debounce)
+        cancel_debounced_request!(manager, request)
+        queue_request_when_due!(server, request)
+    elseif haskey(load(manager.debounced), entry)
+        # The analysis that waits there covers this request
+        notify(completion)
     else
-        invalidate && cancel_debounced_request!(manager, request)
+        request = AnalysisRequest(
+            entry, uri, generation, cancellable_token, notify_diagnostics, completion)
         queue_request!(server, request)
+    end
+end
+
+function analysis_start_time(manager::AnalysisManager, request::AnalysisRequest)
+    analyzed = get(load(manager.analyzed_generations), request.entry, nothing)
+    rest_until = analyzed === nothing ? 0.0 : analyzed.rest_until
+    return min(max(request.start_after, rest_until), request.start_by)
+end
+
+function queue_request_when_due!(server::Server, request::AnalysisRequest)
+    manager = server.state.analysis_manager
+    delay = analysis_start_time(manager, request) - time()
+    delay > 0 || return queue_request!(server, request)
+    superseded = store!(manager.debounced) do debounced
+        # Keep the timer of the newer request
+        is_superseded_request(manager, request) && return debounced, true
+        timer = Timer(delay) do timer
+            pop_debounce_timer!(manager, request.entry, timer) || return
+            # An analysis that finished in the meantime may have extended the wait
+            queue_request_when_due!(server, request)
+        end
+        new_debounced = copy(debounced)
+        new_debounced[request.entry] = timer, request.completion
+        return new_debounced, false
+    end
+    superseded && notify(request.completion)
+    return nothing
+end
+
+# Returns `false` if `timer` has been cancelled in the meantime.
+function pop_debounce_timer!(manager::AnalysisManager, entry::AnalysisEntry, timer::Timer)
+    return store!(manager.debounced) do debounced
+        haskey(debounced, entry) && first(debounced[entry]) === timer || return debounced, false
+        new_debounced = copy(debounced)
+        delete!(new_debounced, entry)
+        return new_debounced, true
     end
 end
 
 function cancel_debounced_request!(manager::AnalysisManager, request::AnalysisRequest)
     return store!(manager.debounced) do debounced
         haskey(debounced, request.entry) || return debounced, nothing
+        is_superseded_request(manager, request) && return debounced, nothing
         debounce_timer, debounce_completion = debounced[request.entry]
         close(debounce_timer)
         @static JETLS_DEV_MODE && @info "Cancelled analysis debounce timer:" entry=progress_title(request.entry) uri=request.uri generation=request.generation
@@ -473,9 +504,9 @@ function queue_request!(server::Server, request::AnalysisRequest)
     # and end up in the queue, causing duplicate analyses with multiple workers.
     should_queue, cancelled_request = store!(manager.pending_analyses) do analyses
         if haskey(analyses, request.entry)
-            # Already analyzing - store as pending (replaces any existing pending request)
+            # Already analyzing - store as pending (replaces any older pending request)
             old_request = analyses[request.entry]
-            if old_request !== nothing && old_request.generation > request.generation
+            if old_request !== nothing && old_request.generation >= request.generation
                 return analyses, (false, request)
             end
             local new_analyses = copy(analyses)
@@ -520,6 +551,12 @@ function resolve_analysis_request(server::Server, request::AnalysisRequest)
         @static JETLS_DEV_MODE && @info "Skipped analysis for script that another unit includes" entry=progress_title(request.entry) uri=request.uri
         cleanup_analysis_entry_state!(manager, request.entry)
         request.notify_diagnostics && notify_diagnostics!(server, Set{URI}((request.uri,)))
+        @goto next_request
+    end
+
+    if is_entry_file_deleted(server, request.entry)
+        @static JETLS_DEV_MODE && @info "Skipped analysis for deleted entry file" entry=progress_title(request.entry) uri=request.uri
+        clear_analysis_result!(server, request)
         @goto next_request
     end
 
@@ -579,6 +616,11 @@ function resolve_analysis_request(server::Server, request::AnalysisRequest)
     cache_unincluded_files!(server.state, request, analysis_result, prev_result)
     mark_analyzed_generation!(manager, request)
     update_lowering_undef_globals!(server, analysis_result)
+    # The first analysis takes longer than the later ones, and saves rarely follow it closely
+    if prev_result !== nothing
+        now = time()
+        rest_analyzed_unit!(manager, request.entry, #=rest_until=#now + (now - s))
+    end
     request.notify_diagnostics && notify_diagnostics!(server)
     notify_pruned_uris!(server, request, pruned_uris)
     # Top-level errors can skip signature analysis and its intermediate context refresh.
@@ -596,17 +638,12 @@ function resolve_analysis_request(server::Server, request::AnalysisRequest)
         if haskey(analyses, request.entry)
             new_analyses = copy(analyses)
             pending = pop!(new_analyses, request.entry)
-            if pending !== nothing
-                # Re-mark as analyzing before queueing the pending request
-                new_analyses[request.entry] = nothing
-            end
             return new_analyses, pending
         end
         return analyses, nothing
     end
-    if pending_request !== nothing
-        put!(manager.queue, pending_request)
-    end
+    pending_request === nothing || queue_request_when_due!(server, pending_request)
+    return nothing
 end
 
 function increment_generation!(manager::AnalysisManager, @nospecialize entry::AnalysisEntry)
@@ -626,8 +663,8 @@ is_superseded_request(manager::AnalysisManager, request::AnalysisRequest) =
     request.generation < get_generation(manager, request.entry)
 
 function is_generation_analyzed(manager::AnalysisManager, request::AnalysisRequest)
-    analyzed_generation = get(load(manager.analyzed_generations), request.entry, -1)
-    return analyzed_generation == request.generation
+    analyzed = @something get(load(manager.analyzed_generations), request.entry, nothing) return false
+    return analyzed.generation == request.generation
 end
 
 function has_any_parse_errors(server::Server, execution::AnalysisExecution)
@@ -761,6 +798,29 @@ function is_taken_over_request(manager::AnalysisManager, request::AnalysisReques
     entry isa ScriptAnalysisEntry || entry isa ScriptInEnvAnalysisEntry || return false
     info = get_analysis_info(manager, entry.uri)
     return info isa AnalysisResult && info.entry != entry
+end
+
+# An open entry file is analyzed from its last saved content even after its deletion
+function is_entry_file_deleted(server::Server, entry::AnalysisEntry)
+    entry isa NewAnalysisEntry && return false
+    uri = entryuri(entry)
+    uri.scheme == "file" || return false
+    get_saved_file_info(server.state, uri) === nothing || return false
+    return !isfile(uri2filepath(uri)::String)
+end
+
+# Keeps the unit in `tracked_entries`, for it to be analyzed again once the entry file is back
+function clear_analysis_result!(server::Server, request::AnalysisRequest)
+    prev_result = @something find_entry_result(
+        server.state.analysis_manager, request.entry) return nothing
+    (; entry, analyzer, actual2virtual, world) = prev_result
+    empty_result = AnalysisResult(entry, URI2Diagnostics(), analyzer,
+        Dict{URI,JET.AnalyzedFileInfo}(), actual2virtual, world)
+    removed_uris = update_analysis_cache!(server.state, empty_result)
+    analyzed_by_interpreter(entry) && cleanup_prev_methods(prev_result)
+    notify_pruned_uris!(server, request, removed_uris)
+    request_diagnostic_refresh!(server)
+    return nothing
 end
 
 # Drops what the analysis of a closed editor-managed document leaves behind: the methods
@@ -968,7 +1028,20 @@ end
 function mark_analyzed_generation!(manager::AnalysisManager, request::AnalysisRequest)
     store!(manager.analyzed_generations) do generations
         new_generations = copy(generations)
-        new_generations[request.entry] = request.generation
+        new_generations[request.entry] = AnalyzedGeneration(request.generation, #=rest_until=#0.0)
+        return new_generations, nothing
+    end
+end
+
+function rest_analyzed_unit!(
+        manager::AnalysisManager, @nospecialize(entry::AnalysisEntry), rest_until::Float64
+    )
+    some = Some{AnalysisEntry}(entry)
+    store!(manager.analyzed_generations) do generations
+        # `didClose` may have dropped the entry since the analysis finished
+        analyzed = @something get(generations, some.value, nothing) return (generations, nothing)
+        new_generations = copy(generations)
+        new_generations[some.value] = AnalyzedGeneration(analyzed.generation, rest_until)
         return new_generations, nothing
     end
 end
@@ -1191,16 +1264,62 @@ function request_reanalysis_for_tracked_entries!(
     for (entry, uri) in load(manager.tracked_entries)
         affected_by_config_changes(server, entry, tracker,
             get(unit_uris, entry, nothing), haskey(pending_analyses, entry)) || continue
-        if supports(server, :window, :workDoneProgress)
-            request_analysis_progress!(
-                server, uri, #=invalidate=#true, entry,
-                #=notify_diagnostics=#true, #=debounce=#0.0)
-        else
-            schedule_analysis!(server, uri, entry, #=invalidate=#true;
-                debounce = 0.0, notify_diagnostics = true)
-        end
+        request_reanalysis!(server, uri, entry, #=debounce=#0.0)
     end
     return nothing
+end
+
+function request_reanalysis_for_tracked_entries!(server::Server, changes::Vector{FileEvent})
+    manager = server.state.analysis_manager
+    # Loaded before the results, so as not to miss the units whose first analysis finishes now
+    pending_analyses = load(manager.pending_analyses)
+    results = Dict{AnalysisEntry,AnalysisResult}()
+    for info in values(load(manager.cache))
+        info isa AnalysisResult && (results[info.entry] = info)
+    end
+    debounce = get_config(server, :full_analysis, :debounce)
+    for (entry, uri) in load(manager.tracked_entries)
+        affected_by_file_changes(server.state, entry, get(results, entry, nothing), changes,
+            haskey(pending_analyses, entry)) || continue
+        request_reanalysis!(server, uri, entry, debounce)
+    end
+    return nothing
+end
+
+function request_reanalysis!(
+        server::Server, uri::URI, entry::AnalysisEntry, debounce::Float64
+    )
+    if supports(server, :window, :workDoneProgress)
+        request_analysis_progress!(
+            server, uri, #=invalidate=#true, entry, #=notify_diagnostics=#true, debounce)
+    else
+        schedule_analysis!(server, uri, entry, #=invalidate=#true;
+            debounce, notify_diagnostics = true)
+    end
+end
+
+function affected_by_file_changes(
+        state::ServerState, entry::AnalysisEntry, result::Union{Nothing,AnalysisResult},
+        changes::Vector{FileEvent}, analyzing::Bool
+    )
+    if result === nothing
+        # Which files an ongoing first analysis reads is not known yet
+        analyzing && return true
+        entry isa NewAnalysisEntry && return false
+        return any(change -> change.uri == entryuri(entry), changes)
+    end
+    return any(changes) do change
+        uri = change.uri
+        haskey(result.analyzed_file_infos, uri) && return true
+        # An analysis that stops at a top-level error keeps the file list of the previous one,
+        # but reports the diagnostics of the files it has read
+        haskey(result.uri2diagnostics, uri) && return true
+        analyzed_by_interpreter(entry) || return false
+        # The unit may `include` the new file, which was missing when the analysis stopped
+        change.type == FileChangeType.Created && (analyzing || !result.complete) && return true
+        # The ongoing analysis may have read a file that the previous one did not
+        return analyzing && find_analysis_entry(state, uri) == entry
+    end
 end
 
 # A unit none of whose files any changed pattern applies to sees the same patterns at every
