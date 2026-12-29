@@ -17,13 +17,19 @@ Parsers = "2bf889ff-109e-5fa9-9ba3-339ee07cbe67"
 PrecompileTools = "32931bc0-5014-5544-84d5-53636ff9f6c5"
 
 [sources.StructTypes]
-path = "../StructTypes"
+subdir = "vendor/StructTypes"
+rev = "8d93290e0c0b49a11944ae2e4d4b141b58d600c2"
+url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.Parsers]
-path = "../Parsers"
+subdir = "vendor/Parsers"
+rev = "8d93290e0c0b49a11944ae2e4d4b141b58d600c2"
+url = "https://github.com/aviatesk/JETLS.jl"
 
 [sources.PrecompileTools]
-path = "../PrecompileTools"
+subdir = "vendor/PrecompileTools"
+rev = "8d93290e0c0b49a11944ae2e4d4b141b58d600c2"
+url = "https://github.com/aviatesk/JETLS.jl"
 
 [targets]
 test = ["Arrow", "Test"]

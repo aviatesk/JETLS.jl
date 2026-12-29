@@ -12,7 +12,9 @@ Serialization = "9e88b42a-f829-5b0c-bbe9-9e923198166b"
 BaseSyntax = "bfd32023-066c-5f76-8dc3-939c60a69aeb"
 
 [sources.BaseSyntax]
-path = "../BaseSyntax"
+subdir = "vendor/BaseSyntax"
+rev = "8d93290e0c0b49a11944ae2e4d4b141b58d600c2"
+url = "https://github.com/aviatesk/JETLS.jl"
 
 [targets]
 test = ["Test", "Serialization", "Logging"]
