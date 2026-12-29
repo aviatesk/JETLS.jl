@@ -1168,6 +1168,118 @@ end
     end
 end
 
+@testset "a file that a reanalysis stopped by a top-level error is the first to include" begin
+    pkgname = "TestNewFileError"
+    pkgcode = "module $pkgname end\n"
+    withpackage(pkgname, pkgcode) do pkgpath
+        pkg_uri = filepath2uri(joinpath(pkgpath, "src", "$pkgname.jl"))
+        new_path = joinpath(pkgpath, "src", "new.jl")
+        new_code = "struct NewType <: UndefinedSuper end\n"
+        new_uri = filepath2uri(new_path)
+        is_undefined_super_error(diag) =
+            diag.code == JETLSCore.CODE_LOADING_ERROR_CODE &&
+            occursin("UndefinedSuper", diag.message)
+        save(uri, text) = DidSaveTextDocumentNotification(;
+            params = DidSaveTextDocumentParams(;
+                textDocument = TextDocumentIdentifier(; uri), text))
+        withserver(; rootUri = filepath2uri(pkgpath)) do (; server, writereadmsg)
+            state = server.state
+            writereadmsg(make_DidOpenTextDocumentNotification(pkg_uri, pkgcode))
+            write(new_path, new_code)
+            let (; raw_res) = writereadmsg(save(pkg_uri, """
+                        module $pkgname
+                        include("new.jl")
+                        end
+                        """); read=2)
+                @test isempty(published_diagnostics(raw_res, pkg_uri))
+                diag = only(published_diagnostics(raw_res, new_uri))
+                @test is_undefined_super_error(diag)
+                @test diag.range == JETLSCore.line_range(1)
+            end
+            # only the previous result has module contexts, which don't cover the new file
+            @test JETLSCore.has_analyzed_context(state, pkg_uri)
+            @test !JETLSCore.has_analyzed_context(state, new_uri)
+            @test new_uri in JETLSCore.collect_workspace_uris(server)
+            # files without module context would match each other's globals of the same name
+            @test new_uri ∉ JETLSCore.collect_search_uris(server, pkg_uri)
+
+            # the open file stays in the unit while the error remains
+            writereadmsg(make_DidOpenTextDocumentNotification(new_uri, new_code); read=0)
+            let (; raw_res) = writereadmsg(save(new_uri, "\n" * new_code); read=2)
+                diag = only(published_diagnostics(raw_res, new_uri))
+                @test is_undefined_super_error(diag)
+                @test diag.range == JETLSCore.line_range(2)
+            end
+
+            let (; raw_res) = writereadmsg(save(new_uri, "struct NewType end\n"); read=2)
+                @test isempty(published_diagnostics(raw_res, new_uri))
+            end
+            @test JETLSCore.has_analyzed_context(state, new_uri)
+        end
+    end
+end
+
+@testset "a stopped reanalysis takes over only the script that it stops in" begin
+    with_analysis_server() do server, dir
+        state = server.state
+        manager = state.analysis_manager
+        main_uri = filepath2uri(joinpath(dir, "main.jl"))
+        utils_uri = filepath2uri(joinpath(dir, "utils.jl"))
+        main_entry = JETLSCore.ScriptAnalysisEntry(main_uri)
+        utils_entry = JETLSCore.ScriptAnalysisEntry(utils_uri)
+        function analyze!(uri::URI, entry::JETLSCore.AnalysisEntry)
+            JETLSCore.schedule_analysis!(server, uri, entry, #=invalidate=#true;
+                debounce=0.0, notify_diagnostics=false)
+            JETLSCore.resolve_analysis_request(server, take!(manager.queue)::JETLSCore.AnalysisRequest)
+        end
+        utils_info() = JETLSCore.get_analysis_info(manager, utils_uri)::JETLSCore.AnalysisResult
+
+        JETLSCore.cache_saved_file_info!(state, main_uri, "main() = 1\n")
+        JETLSCore.cache_saved_file_info!(state, utils_uri, "Utils() = 1\n")
+        analyze!(main_uri, main_entry)
+        analyze!(utils_uri, utils_entry)
+        standalone = utils_info()
+        @test standalone.entry == utils_entry
+
+        # stopped after `utils.jl`, which keeps the module context of its own analysis
+        JETLSCore.cache_saved_file_info!(state, main_uri, """
+            include("utils.jl")
+            struct AfterUtils <: UndefinedSuper end
+            """)
+        analyze!(main_uri, main_entry)
+        @test utils_info() === standalone
+        @test JETLSCore.has_analyzed_context(state, utils_uri)
+
+        # stopped in `utils.jl`, by an error that its own analysis does not have
+        JETLSCore.cache_saved_file_info!(state, main_uri, """
+            module Utils end
+            include("utils.jl")
+            """)
+        analyze!(main_uri, main_entry)
+        @test utils_info().entry == main_entry
+        diagnostics = JETLSCore.get_full_diagnostics(server, Set((utils_uri,)))[utils_uri]
+        @test only(diagnostics).code == JETLSCore.CODE_LOADING_ERROR_CODE
+
+        # stopped before `utils.jl`, whose last error may be outdated
+        JETLSCore.cache_saved_file_info!(state, main_uri, """
+            struct BeforeUtils <: UndefinedSuper end
+            include("utils.jl")
+            """)
+        analyze!(main_uri, main_entry)
+        @test JETLSCore.get_analysis_info(manager, utils_uri) === nothing
+
+        # a parse error in `utils.jl` does not keep `main.jl` from being analyzed again
+        JETLSCore.cache_saved_file_info!(state, main_uri, "include(\"utils.jl\")\n")
+        JETLSCore.cache_saved_file_info!(state, utils_uri, "Utils( = 1\n")
+        analyze!(main_uri, main_entry)
+        @test utils_info().entry == main_entry
+        JETLSCore.cache_saved_file_info!(state, main_uri, "main() = 2\n")
+        analyze!(main_uri, main_entry)
+        @test JETLSCore.get_analysis_info(manager, main_uri).complete
+        @test JETLSCore.get_analysis_info(manager, utils_uri) === nothing
+    end
+end
+
 # The vendored CI environment loads the analyzed package's Preferences.jl as a module
 # separate from the one JETLS itself uses (aviatesk/JETLS.jl#478)
 @testset "package using Preferences.jl" begin

@@ -689,7 +689,7 @@ function cache_unincluded_files!(
     manager = state.analysis_manager
     entry = analysis_result.entry
     candidates = Set{URI}((request.uri,))
-    prev_result === nothing || union!(candidates, analyzed_file_uris(prev_result))
+    prev_result === nothing || union!(candidates, covered_file_uris(prev_result))
     for uri in candidates
         uri.scheme == "file" && isfile(uri2filepath(uri)::String) || continue
         uri in analyzed_file_uris(analysis_result) && continue
@@ -740,9 +740,10 @@ function is_abandoned_analysis_target(server::Server, uri::URI, entry::AnalysisE
     if isunsaveduri(uri)
         return get_file_info(state, uri) === nothing
     end
-    if (is_notebook_uri(uri) ||
-        ((entry isa ScriptAnalysisEntry || entry isa ScriptInEnvAnalysisEntry) &&
-         entry.isnotebook))
+    if (entry isa ScriptAnalysisEntry || entry isa ScriptInEnvAnalysisEntry) && entry.isnotebook
+        # `uri` may be a script that the notebook `include`s
+        return !is_notebook_uri(state, entryuri(entry))
+    elseif is_notebook_uri(uri)
         return !is_notebook_uri(state, uri)
     end
     return false
@@ -860,8 +861,10 @@ function pop_analysis_info!(manager::AnalysisManager, uri::URI)
         prev_result === nothing && return cache, nothing
         new_cache = copy(cache)
         if prev_result isa AnalysisResult
-            for analyzed_uri in analyzed_file_uris(prev_result)
-                delete!(new_cache, analyzed_uri)
+            # another unit may have taken over some files of `prev_result`
+            for (cached_uri, info) in cache
+                info isa AnalysisResult && info.entry == prev_result.entry || continue
+                delete!(new_cache, cached_uri)
             end
         else
             delete!(new_cache, uri)
@@ -871,27 +874,26 @@ function pop_analysis_info!(manager::AnalysisManager, uri::URI)
 end
 
 # `prune` drops the cached files of the same entry that `analysis_result` does not cover,
-# which is valid only when it covers every file of the unit.
+# which is valid only when it covers every file of the unit. Those without module context are
+# always dropped, since the previous analysis added them only for their diagnostics.
 function update_analysis_cache!(
         state::ServerState, analysis_result::AnalysisResult; prune::Bool = true
     )
     manager = state.analysis_manager
-    analyzed_uris = analyzed_file_uris(analysis_result)
+    covered_uris = covered_file_uris(analysis_result)
     prev_cache = load(manager.cache)
     removed_uris, superseded_results = store!(manager.cache) do cache
         new_cache = copy(cache)
         removed = URI[]
-        if prune
-            for (uri, info) in cache
-                if (info isa AnalysisResult && info.entry == analysis_result.entry &&
-                    !haskey(analysis_result.analyzed_file_infos, uri))
-                    delete!(new_cache, uri)
-                    push!(removed, uri)
-                end
+        for (uri, info) in cache
+            if (info isa AnalysisResult && info.entry == analysis_result.entry &&
+                uri ∉ covered_uris && (prune || !haskey(info.analyzed_file_infos, uri)))
+                delete!(new_cache, uri)
+                push!(removed, uri)
             end
         end
         displaced = AnalysisResult[]
-        for uri in analyzed_uris
+        for uri in covered_uris
             info = get(cache, uri, nothing)
             if (info isa AnalysisResult && info.entry != analysis_result.entry &&
                 !CC.contains_is(displaced, info))
@@ -915,7 +917,7 @@ function update_analysis_cache!(
     # Invalidate so lowering-based LSP handlers recompute under then current module context.
     # Revise-based analysis keeps module identity stable across runs, so we
     # skip invalidation when `module_range_infos` is unchanged.
-    for uri in Iterators.flatten((analyzed_uris, removed_uris))
+    for uri in Iterators.flatten((covered_uris, removed_uris))
         clear_inferred_context_cache!(state, uri)
         if module_range_infos_unchanged(prev_cache, analysis_result, uri)
             continue
@@ -1087,6 +1089,23 @@ function analyzed_file_info!(texts::AbstractDict, state::ServerState, uri::URI)
     return texts[uri] = FileInfo(0, text, uri2filename(uri), state.encoding)
 end
 
+# The files that a reanalysis stopped by a fatal error was the first to read get no module
+# context, since the modules and the world of `prev_result` lack their definitions. So those
+# that another unit covers, e.g. a script analyzed alone, are left to it, unless the error is
+# in one of its files, where that unit may not report the error.
+function leave_files_to_other_units!(
+        uri2diagnostics::URI2Diagnostics, manager::AnalysisManager,
+        prev_result::AnalysisResult, error_uri::URI
+    )
+    error_info = get_analysis_info(manager, error_uri)
+    return filter!(uri2diagnostics) do (uri, _)
+        haskey(prev_result.analyzed_file_infos, uri) && return true
+        info = get_analysis_info(manager, uri)
+        info isa AnalysisResult && info.entry != prev_result.entry || return true
+        return error_info isa AnalysisResult && info.entry == error_info.entry
+    end
+end
+
 function new_analysis_result(
         interp::LSInterpreter, result::JET.JETToplevelResult; intermediate::Bool = false
     )
@@ -1143,6 +1162,8 @@ function new_analysis_result(
         prev_result = prev_result::AnalysisResult
         (; actual2virtual, analyzer, analyzed_file_infos) = prev_result
         cache_world = prev_result.world
+        leave_files_to_other_units!(uri2diagnostics, interp.server.state.analysis_manager,
+            prev_result, to_valid_uri((report::JET.ToplevelErrorReport).file))
     else
         actual2virtual = result.res.actual2virtual::JET.Actual2Virtual
         analyzer = update_analyzer_world(result.analyzer, result_world)

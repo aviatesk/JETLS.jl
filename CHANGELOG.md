@@ -146,6 +146,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Fixed a memory leak where hover, inlay hints and other type-aware features kept a small amount of memory for each closure in the analyzed code every time they analyzed it, so that the memory usage of the server grew as you kept editing.
 
+- Fixed top-level errors, such as [`code-loading/error`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/code-loading/error), not being reported anywhere when they occur in a file that full analysis did not reach before, such as a file that you have just added with `include`, or one after a top-level error that you have just fixed.
+  Opening and saving the file did not show the error either.
+
 ## 2026-12-18
 
 - Commit: [`3c2566a`](https://github.com/aviatesk/JETLS.jl/commit/3c2566a)
