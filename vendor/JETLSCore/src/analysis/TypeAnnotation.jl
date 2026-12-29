@@ -161,7 +161,7 @@ using ..JETLSCore: get_name_val, is_string_literal, iterate_toplevel_tree,
     unwrap_funcdef_sig
 import ..JETLSCore: InferredTreeContext
 
-export InferredTreeContext,
+export InferredTreeContext, QueryInterpreter,
     build_inferred_context_for_range, build_inferred_context_for_tree,
     get_matches_for_range, get_type_for_range, is_type_annotation_skipped_toplevel
 
@@ -276,6 +276,8 @@ struct ASTTypeAnnotator <: CC.AbstractInterpreter
     # See `ASTTypeAnnotatorToken` and `native_boundary_codeinst`.
     native_boundary::Union{Nothing,Module}
     owner::ASTTypeAnnotatorToken
+    # The edges that `codeinst_as_edge` keeps from being shared, see `is_analyzed_oc`
+    oc_edges::IdSet{Core.CodeInstance}
     function ASTTypeAnnotator(
             world::UInt,
             toptree::SyntaxTree,
@@ -298,7 +300,7 @@ struct ASTTypeAnnotator <: CC.AbstractInterpreter
         return new(world, inf_params, opt_params, inf_cache, toptree, topmi,
             filter, annotations, oc_body_trees, oc_body_annotation_states,
             oc_argtype_observations, oc_argtype_refinements, oc_key_memo,
-            native_boundary, owner)
+            native_boundary, owner, IdSet{Core.CodeInstance}())
     end
 end
 CC.InferenceParams(interp::ASTTypeAnnotator) = interp.inf_params
@@ -321,9 +323,79 @@ CC.may_optimize(::ASTTypeAnnotator) = false
 # ASTTypeAnnotator doesn't need any sources to be cached, so discard them aggressively
 CC.transform_result_for_cache(::ASTTypeAnnotator, ::CC.InferenceResult, ::Core.SimpleVector) = nothing
 
+# The opaque closure `Method`s of the analyzed code are created anew in each inference pass,
+# so nothing may keep them alive after the pass: neither the backedges of their callees, nor
+# the scan of their sources for global references (see `register_oc_body_trees!`), nor, on
+# v1.12 and v1.13, the shared dummy edges of the calls constant-propagated with them.
+is_analyzed_oc(interp::ASTTypeAnnotator, mi::MethodInstance) =
+    (def = mi.def; def isa Method && haskey(interp.oc_body_trees, def))
+
+# `store_backedges` runs only for results valid up to `validation_world`, which inference
+# never reaches with `typemax(UInt)`
+function CC.finish!(
+        interp::ASTTypeAnnotator, caller::CC.InferenceState, validation_world::UInt,
+        time_before::UInt64
+    )
+    if is_analyzed_oc(interp, caller.linfo)
+        validation_world = typemax(UInt)
+    end
+    return @invoke CC.finish!(interp::CC.AbstractInterpreter, caller::CC.InferenceState,
+        validation_world::UInt, time_before::UInt64)
+end
+
+@static if isdefined(CC, :codeinst_as_edge)
+function CC.codeinst_as_edge(
+        interp::ASTTypeAnnotator, sv::CC.InferenceState, @nospecialize(existing_edge)
+    )
+    if is_analyzed_oc(interp, sv.linfo) || any(sv.edges) do @nospecialize edge
+            edge isa Core.CodeInstance &&
+                (edge in interp.oc_edges || is_analyzed_oc(interp, CC.get_ci_mi(edge)))
+        end
+        # only the analyzed code calls it, so it needs no backedges
+        ci = Core.CodeInstance(sv.linfo, CC.cache_owner(interp), Any, Any, nothing, nothing,
+            zero(Int32), first(sv.world.valid_worlds), last(sv.world.valid_worlds),
+            zero(UInt32), nothing, nothing, Core.svec(sv.edges...))
+        push!(interp.oc_edges, ci)
+        return ci
+    end
+    return Analyzer.codeinst_as_shared_edge(interp, sv, existing_edge)
+end
+end
+
+# QueryInterpreter
+# ================
+
+"""
+    QueryInterpreter(world::UInt)
+
+The abstract interpreter of the inference that JETLS runs on its own, e.g. for the return
+type of a method signature completion item or for `iterator_upper_bound_type`.
+Unlike `CC.NativeInterpreter`, it reads a `JET.AbstractBindingState` placeholder of script
+analysis as the type of its global, as `ASTTypeAnnotator` does, and caches its results for
+its own cache owner. Native inference would read a placeholder as the value of its global,
+and leave its wrong results in the native cache. The calls that do not involve the code of
+script analysis are served from the native cache (see `native_boundary_codeinst`).
+"""
+struct QueryInterpreter <: CC.AbstractInterpreter
+    world::UInt
+    inf_params::CC.InferenceParams
+    opt_params::CC.OptimizationParams
+    inf_cache::LocalInferenceCache
+    QueryInterpreter(world::UInt) =
+        new(world, CC.InferenceParams(), CC.OptimizationParams(), LocalInferenceCache())
+end
+struct QueryInterpreterToken end
+CC.InferenceParams(interp::QueryInterpreter) = interp.inf_params
+CC.OptimizationParams(interp::QueryInterpreter) = interp.opt_params
+CC.get_inference_world(interp::QueryInterpreter) = interp.world
+CC.get_inference_cache(interp::QueryInterpreter) = interp.inf_cache
+CC.cache_owner(::QueryInterpreter) = QueryInterpreterToken()
+CC.may_optimize(::QueryInterpreter) = false
+CC.transform_result_for_cache(::QueryInterpreter, ::CC.InferenceResult, ::Core.SimpleVector) = nothing
+
 @static if isdefined(CC, :codeinst_as_edge)
 CC.codeinst_as_edge(
-    interp::ASTTypeAnnotator, sv::CC.InferenceState, @nospecialize(existing_edge)
+    interp::QueryInterpreter, sv::CC.InferenceState, @nospecialize(existing_edge)
 ) = Analyzer.codeinst_as_shared_edge(interp, sv, existing_edge)
 end
 
@@ -338,14 +410,8 @@ well, the calls to methods defined outside `interp.native_boundary`, the root mo
 analyzed code, are served from the native cache when it has them. Inferring the code of
 the dependencies again otherwise dominates the cost of annotating a package.
 
-The code of script analysis is rooted in `Main`, and its calls specialized on the types or
-the values of the script, e.g. `iterate` of a `Base.Generator` mapping a function of the
-script, are not served from the native cache, nor are the calls whose argument types are
-too deep to tell, e.g. `materialize` of a fused broadcast. The native results of such calls
-come from the native inference that JETLS itself runs on the script, e.g. for the
-completion of method signatures, or from the parts of the script that script analysis
-evaluates, e.g. macro expansion, and either may have read a `JET.AbstractBindingState`
-placeholder of script analysis as the value of its global.
+The code of script analysis is rooted in `Main`, and its calls that
+[`Analyzer.mentions_script_type`](@ref) tells are not served from the native cache.
 """
 function native_boundary_codeinst(
         interp::ASTTypeAnnotator, method::Method, @nospecialize(atype), sparams::Core.SimpleVector
@@ -354,18 +420,32 @@ function native_boundary_codeinst(
     Base.moduleroot(method.module) === boundary && return nothing
     ci = @something Analyzer.native_codeinst(
         CC.specialize_method(method, atype, sparams), interp.world) return nothing
-    if boundary === Main && Analyzer.mentions_type(atype; beyond = true) do @nospecialize t
-            t isa DataType && Base.moduleroot(t.name.module) === Main
-        end
-        return nothing
-    end
+    boundary === Main && Analyzer.mentions_script_type(atype) && return nothing
+    return ci
+end
+
+"""
+    native_boundary_codeinst(interp::QueryInterpreter, method::Method, atype, sparams)
+        -> Union{Nothing,Core.CodeInstance}
+
+Returns the `CodeInstance` of Julia's native inference cache that serves a call to `method`,
+unless the method or the call involves the code of script analysis, which is rooted in
+`Main` (see [`Analyzer.mentions_script_type`](@ref)).
+"""
+function native_boundary_codeinst(
+        interp::QueryInterpreter, method::Method, @nospecialize(atype), sparams::Core.SimpleVector
+    )
+    Base.moduleroot(method.module) === Main && return nothing
+    ci = @something Analyzer.native_codeinst(
+        CC.specialize_method(method, atype, sparams), interp.world) return nothing
+    Analyzer.mentions_script_type(atype) && return nothing
     return ci
 end
 
 @static if hasmethod(CC.typeinf_edge,
         Tuple{CC.AbstractInterpreter, Method, Any, Core.SimpleVector, CC.AbsIntState,
               Bool, Bool, Bool})
-function CC.typeinf_edge(interp::ASTTypeAnnotator,
+function CC.typeinf_edge(interp::Union{ASTTypeAnnotator,QueryInterpreter},
         method::Method, @nospecialize(atype), sparams::Core.SimpleVector,
         caller::CC.InferenceState, edgecycle::Bool, edgelimited::Bool, edgerecursed::Bool
     )
@@ -379,7 +459,7 @@ function CC.typeinf_edge(interp::ASTTypeAnnotator,
         caller::CC.InferenceState, edgecycle::Bool, edgelimited::Bool, edgerecursed::Bool)
 end
 else
-function CC.typeinf_edge(interp::ASTTypeAnnotator,
+function CC.typeinf_edge(interp::Union{ASTTypeAnnotator,QueryInterpreter},
         method::Method, @nospecialize(atype), sparams::Core.SimpleVector,
         caller::CC.InferenceState, edgecycle::Bool, edgelimited::Bool
     )
@@ -416,15 +496,15 @@ function CC.widen_call_result(
 end
 
 function CC.concrete_eval_eligible(
-        interp::ASTTypeAnnotator, @nospecialize(f), result::CC.MethodCallResult,
-        arginfo::CC.ArgInfo, sv::CC.InferenceState
+        interp::Union{ASTTypeAnnotator,QueryInterpreter}, @nospecialize(f),
+        result::CC.MethodCallResult, arginfo::CC.ArgInfo, sv::CC.InferenceState
     )
     ret = @invoke CC.concrete_eval_eligible(
         interp::CC.AbstractInterpreter, f::Any, result::CC.MethodCallResult,
         arginfo::CC.ArgInfo, sv::CC.InferenceState)
     if ret === :semi_concrete_eval
         # while the base eligibility check probably won't permit semi-concrete evaluation
-        # for `ASTTypeAnnotator` (given it completely turns off optimization),
+        # for these interpreters (given they completely turn off optimization),
         # this ensures we don't inadvertently enter irinterp
         ret = :none
     end
@@ -432,8 +512,9 @@ function CC.concrete_eval_eligible(
 end
 
 function CC.maybe_get_const_prop_profitable(
-        interp::ASTTypeAnnotator, result::CC.MethodCallResult, @nospecialize(f), arginfo::CC.ArgInfo,
-        si::CC.StmtInfo, match::CC.MethodMatch, sv::CC.AbsIntState
+        interp::Union{ASTTypeAnnotator,QueryInterpreter}, result::CC.MethodCallResult,
+        @nospecialize(f), arginfo::CC.ArgInfo, si::CC.StmtInfo, match::CC.MethodMatch,
+        sv::CC.AbsIntState
     )
     mi = @invoke CC.maybe_get_const_prop_profitable(
         interp::CC.AbstractInterpreter, result::CC.MethodCallResult, f::Any, arginfo::CC.ArgInfo,
@@ -443,14 +524,17 @@ function CC.maybe_get_const_prop_profitable(
 end
 
 function CC.abstract_eval_partition_load(
-        interp::ASTTypeAnnotator, binding::Core.Binding, partition::Core.BindingPartition
+        interp::Union{ASTTypeAnnotator,QueryInterpreter}, binding::Core.Binding,
+        partition::Core.BindingPartition
     )
     res = @invoke CC.abstract_eval_partition_load(
         interp::CC.AbstractInterpreter, binding::Core.Binding, partition::Core.BindingPartition)
     return concretize_abstract_binding_state_load(interp, res)
 end
 @static if isdefinedglobal(CC, :LeafAccess)
-function CC.abstract_eval_partition_load(interp::ASTTypeAnnotator, leaf::CC.LeafAccess)
+function CC.abstract_eval_partition_load(
+        interp::Union{ASTTypeAnnotator,QueryInterpreter}, leaf::CC.LeafAccess
+    )
     res = @invoke CC.abstract_eval_partition_load(
         interp::CC.AbstractInterpreter, leaf::CC.LeafAccess)
     return concretize_abstract_binding_state_load(interp, res)
@@ -459,7 +543,9 @@ end
 
 # Script-mode full analysis may hand us a context module populated by JET's virtualprocess,
 # where inferred const globals are materialized as `AbstractBindingState`.
-function concretize_abstract_binding_state_load(interp::ASTTypeAnnotator, res::CC.RTEffects)
+function concretize_abstract_binding_state_load(
+        interp::Union{ASTTypeAnnotator,QueryInterpreter}, res::CC.RTEffects
+    )
     ⊑ = CC.partialorder(CC.typeinf_lattice(interp))
     if res.rt !== Union{} && res.rt ⊑ JET.AbstractBindingState
         # Native execution would read the placeholder rather than the binding value,
@@ -517,6 +603,14 @@ function CC.abstract_eval_new_opaque_closure(
     rt = CC.opaque_closure_tfunc(CC.typeinf_lattice(interp),
         argtypes[1], argtypes[2], argtypes[3], argtypes[5], argtypes[6:end],
         CC.frame_instance(sv))
+    if rt === Union{}
+        # Julia 1.15 types the creation as throwing when argt doesn't fit the method. The
+        # original closure doesn't throw when `Closure2Opaque` missed its vararg argument, so
+        # keep the following code reachable by hiding the method from the check.
+        rt = CC.opaque_closure_tfunc(CC.typeinf_lattice(interp),
+            argtypes[1], argtypes[2], argtypes[3], Method, argtypes[6:end],
+            CC.frame_instance(sv))
+    end
     if ea[4] !== true && rt isa CC.PartialOpaque
         rt = CC.widenconst(rt) # propagation of `PartialOpaque` disabled
     end
@@ -669,6 +763,8 @@ function CC.abstract_call_opaque_closure(
         si::CC.StmtInfo, vtypes::Union{Vector{CC.VarState},Nothing}, sv::CC.AbsIntState,
         check::Bool
     )
+    has_inferable_arity(closure, arginfo) ||
+        return CC.Future(CC.CallMeta(Any, Any, CC.Effects(), CC.NoCallInfo()))
     check && record_oc_argtype_observation!(interp, closure, arginfo)
     return @invoke CC.abstract_call_opaque_closure(
         interp::CC.AbstractInterpreter, closure::CC.PartialOpaque, arginfo::CC.ArgInfo,
@@ -680,12 +776,42 @@ function CC.abstract_call_opaque_closure(
         interp::ASTTypeAnnotator, closure::CC.PartialOpaque, arginfo::CC.ArgInfo,
         si::CC.StmtInfo, sv::CC.AbsIntState, check::Bool
     )
+    has_inferable_arity(closure, arginfo) ||
+        return CC.Future(CC.CallMeta(Any, Any, CC.Effects(), CC.NoCallInfo()))
     check && record_oc_argtype_observation!(interp, closure, arginfo)
     return @invoke CC.abstract_call_opaque_closure(
         interp::CC.AbstractInterpreter, closure::CC.PartialOpaque, arginfo::CC.ArgInfo,
         si::CC.StmtInfo, sv::CC.AbsIntState, check::Bool)
 end
 end
+
+# CC only checks the number of arguments against the declared argument types, and throws
+# if the body's method doesn't take as many. The two disagree when
+# - `Closure2Opaque` missed a vararg argument, e.g. one annotated with an alias of `Vararg`
+# - CC couldn't infer the declared types, as in `g(x::typeof(y)) = x` with `y::Any`, and so
+#   accepts any number of arguments
+function has_inferable_arity(closure::CC.PartialOpaque, arginfo::CC.ArgInfo)
+    argt = (Base.unwrap_unionall(closure.typ)::DataType).parameters[1]
+    is_declared = argt isa DataType
+    argt isa TypeVar && (argt = Base.unwrap_unionall(argt.ub))
+    argt isa DataType && argt <: Tuple || return true
+    params = argt.parameters
+    has_vararg = !isempty(params) && CC.isvarargtype(params[end])
+    min_nargs = length(params) - has_vararg
+    source = closure.source::Method
+    nparams = Int(source.nargs) - 1 # drop the implicit env slot
+    if is_declared || !has_vararg
+        return (source.isva || !has_vararg) && accepts_nargs(source.isva, nparams, min_nargs)
+    end
+    argtypes = arginfo.argtypes
+    CC.isvarargtype(argtypes[end]) && return true
+    nargs = length(argtypes) - 1
+    # CC itself rejects a call with too few arguments
+    return nargs < min_nargs || accepts_nargs(source.isva, nparams, nargs)
+end
+
+accepts_nargs(isva::Bool, nparams::Int, nargs::Int) =
+    isva ? nargs >= nparams - 1 : nargs == nparams
 
 # `Generator(f, iter)` and `Filter(f, iter)` invoke `f` as iteration advances. In
 # nested iterator pipelines, that invocation is mediated by iterator machinery, so
@@ -739,7 +865,8 @@ function iterator_upper_bound_type(interp::ASTTypeAnnotator, @nospecialize(iter_
     iter_type isa Type || return nothing
     iter_type === Any && return nothing
     try
-        return Base._return_type(Base._iterator_upper_bound, Tuple{iter_type}, interp.world)
+        return CC._return_type(QueryInterpreter(interp.world),
+            Tuple{typeof(Base._iterator_upper_bound),iter_type})
     catch
         return nothing
     end
@@ -895,6 +1022,27 @@ end
 is_synthetic_arg_leaf(stmttree::SyntaxTree, leaf::SyntaxTree) =
     JS.byte_range(leaf) == JS.byte_range(stmttree)
 
+# JL keeps a variable that is captured by a closure and reassigned in a `Core.Box`. The
+# nodes that allocate or load the box are located at the variable or at the whole scope
+# that declares it, so annotating them would surface `Core.Box` there. The loads and
+# stores of the boxed value are typed on their own.
+function is_variable_box(filter::SyntheticFilter, node::SyntaxTree, @nospecialize(typ))
+    CC.widenconst(typ) === Core.Box || return false
+    return any(BS.provenance(node)) do s
+        binding = JS.head(s) === :local && JS.numchildren(s) >= 1 ? s[1] : s
+        JS.head(binding) === :bindingid || return false
+        return JL.is_boxed(JL.get_binding(filter.bindings, binding))
+    end
+end
+
+function annotate_type!(
+        annotations::TreeAnnotations, filter::SyntheticFilter, node::SyntaxTree,
+        @nospecialize(typ)
+    )
+    is_variable_box(filter, node, typ) || (annotations.types[node] = typ)
+    return nothing
+end
+
 function annotate_types!(
         annotations::TreeAnnotations, citree::SyntaxTree, frame::CC.InferenceState,
         filter::SyntheticFilter
@@ -922,7 +1070,7 @@ function annotate_types!(
         # annotating them (or their inner `:call` / args, below) would shadow
         # source-range queries.
         is_synthesized_stmt = is_synthetic_destructure_stmt(filter, stmttree)
-        is_synthesized_stmt || (annotations.types[stmttree] = stmttype)
+        is_synthesized_stmt || annotate_type!(annotations, filter, stmttree, stmttype)
         if stmt isa Expr
             stmt.head === :meta && continue
             # TODO: properly annotate static-parameter references once CC supports
@@ -941,12 +1089,12 @@ function annotate_types!(
                     # lowering-introduced (e.g. tuple destructure's
                     # `iterstate` / `rhs_tmp`) — those slot leaves share the
                     # user's RHS source position and would pollute queries.
-                    annotations.types[treeref[1]] = stmttype
+                    annotate_type!(annotations, filter, treeref[1], stmttype)
                 end
                 stmt = stmt.args[2]
                 stmt isa Expr || continue
                 treeref = treeref[2]
-                is_synthesized_stmt || (annotations.types[treeref] = stmttype)
+                is_synthesized_stmt || annotate_type!(annotations, filter, treeref, stmttype)
             end
             is_call = stmt.head === :call
             if is_call && !is_synthesized_stmt
@@ -955,11 +1103,12 @@ function annotate_types!(
             end
             for j = 1:length(stmt.args)
                 arg = stmt.args[j]
-                if arg isa SlotNumber && !is_internal_binding_leaf(filter, treeref[j])
+                if arg isa SlotNumber
+                    is_internal_binding_leaf(filter, treeref[j]) && continue
                     argtyp = slot_type_at(arg, i, frame)
-                    annotations.types[treeref[j]] = argtyp
+                    annotate_type!(annotations, filter, treeref[j], argtyp)
                 elseif (!is_synthesized_stmt && is_call && !(arg isa SSAValue) &&
-                        !is_synthetic_arg_leaf(treeref, treeref[j]))
+                        !(arg isa CodeInfo) && !is_synthetic_arg_leaf(treeref, treeref[j]))
                     # `is_synthetic_arg_leaf` filters lowering-inserted leaves
                     # (synthetic call heads like `Base.vect` for `[1,2,3]` /
                     # `Core.apply_type` / `Core.kwcall` for kwarg calls, and
@@ -968,6 +1117,8 @@ function annotate_types!(
                     # queries (`:vect`, `:typed_vcat`, …) as a union with the real type.
                     # SSAValue args are skipped separately since the producing stmt already
                     # annotates the value.
+                    # So is the body `CodeInfo` of a `Core.define_method` call, whose node
+                    # shares the byte range of `ex` in a short-form definition `f(x) = ex`.
                     argtyp = CC.argextype(arg, frame.src, frame.sptypes)
                     annotations.types[treeref[j]] = argtyp
                 end
@@ -1065,6 +1216,10 @@ function register_oc_body_trees!(
         JS.head(oc_node) === :opaque_closure_method || continue
         body_citree = @something find_code_info_child(oc_node) continue
         haskey(oc_body_trees, ocmeth) && continue # avoid re-recursing on cycles
+        # Mark the source as scanned: the scan, which `retrieve_code_info` runs on inference,
+        # registers the method for the invalidation of the globals it references, in
+        # `scanned_methods` of its module or in `backedges` of the bindings
+        @atomic ocmeth.did_scan_source |= 0x01
         oc_body_trees[ocmeth] = body_citree
         inner_src = Base.uncompressed_ir(ocmeth)
         register_oc_body_trees!(oc_body_trees, body_citree, inner_src)
@@ -1381,7 +1536,9 @@ function is_core_define_method_call(st::SyntaxTree)
     JS.head(st) === :call || return false
     JS.numchildren(st) >= 1 || return false
     callee = st[1]
-    JS.head(callee) === :core || return false
+    # An interpolation in `@generated` functions is lowered to a call of `(core _expr)`,
+    # which isn't a leaf and thus has no name.
+    JS.head(callee) === :core && JS.is_leaf(callee) || return false
     return get_name_val(callee) == "define_method"
 end
 
@@ -1523,8 +1680,22 @@ function eval_method_sig_type(
         cache::MethodSigEvalCache, sparams::Vector{TypeVar}
     )
     val = eval_method_sig_value(expr, src, context_module, world, cache)
+    val isa Core.TypeofVararg && return vararg_slot_type(val, sparams)
     val isa Type || val isa TypeVar || return Any
     return close_method_sig_typevars(val, sparams)
+end
+
+# The slot of a vararg argument holds the tuple of the values. As in CC, only the element
+# type is closed: closing the tuple would apply the diagonal rule to `T` and exclude
+# `f(Real, 1, 2.0)` for `f(::Type{T}, xs::T...) where T`.
+function vararg_slot_type(vararg::Core.TypeofVararg, sparams::Vector{TypeVar})
+    elt = close_method_sig_typevars(Base.unwrapva(vararg), sparams)
+    n = isdefined(vararg, :N) ? vararg.N : nothing
+    return try
+        n isa Int ? Tuple{Vararg{elt,n}} : Tuple{Vararg{elt}}
+    catch # e.g. `Vararg{Union{},2}`
+        Any
+    end
 end
 
 function close_method_sig_typevars(@nospecialize(typ), sparams::Vector{TypeVar})
@@ -1672,6 +1843,7 @@ function InferredTreeContext(
     by_byte_range = Dict{UnitRange{Int}, Vector{SyntaxTree}}()
     return_first_bytes = Int[]
     return_nodes = SyntaxTree[]
+    return_method_ranges = Dict{SyntaxTree,UnitRange{Int}}()
 
     traverse(inferred_tree) do st
         rng = JS.byte_range(st)
@@ -1679,6 +1851,10 @@ function InferredTreeContext(
         if JS.head(st) === :return
             push!(return_first_bytes, JS.first_byte(st))
             push!(return_nodes, st)
+        end
+        body_tree = @something method_body_tree(st) return nothing
+        for stmt in JS.children(code_info_stmts(body_tree))
+            JS.head(stmt) === :return && (return_method_ranges[stmt] = rng)
         end
         return nothing
     end
@@ -1698,7 +1874,7 @@ function InferredTreeContext(
 
     return InferredTreeContext(
         inferred_tree, annotations, surface_kind_index, by_byte_range,
-        macrocall_types, return_first_bytes, return_nodes,
+        macrocall_types, return_first_bytes, return_nodes, return_method_ranges,
         user_return_form_ranges, oc_body_scope, oc_argument_binding_types)
 end
 
@@ -1844,6 +2020,7 @@ function oc_argtypes_for_node(@nospecialize(typ), rng::UnitRange{Int})
     typ isa CC.PartialOpaque || return nothing
     source = typ.source
     source isa Method || return nothing
+    source.isva && return nothing
     argnames = (Base.method_argnames(source)[2:end]...,)
     argtypes = @something opaque_closure_argtypes(typ) return nothing
     length(argnames) == length(argtypes) || return nothing
@@ -2135,7 +2312,9 @@ end
 # User-written `:return`s strictly inside `rng` exit the function and must
 # not contribute (e.g. `out = if cond; return X; end` — the if's value is
 # `Nothing`, not `Union{Nothing, typeof(X)}`). They're filtered via
-# `ctx.user_return_form_ranges` containment.
+# `ctx.user_return_form_ranges` containment. Neither must the `:return`s of a closure
+# defined inside `rng` (e.g. `b ? [string(x) for x in xs] : String[]`), which are
+# filtered via `ctx.return_method_ranges`.
 function type_for_branching(ctx::InferredTreeContext, rng::UnitRange{<:Integer})
     typ = nothing
     # (1) equality match — any lowered kind, including merge-slot `:(=)`.
@@ -2144,8 +2323,9 @@ function type_for_branching(ctx::InferredTreeContext, rng::UnitRange{<:Integer})
         ntyp = @something get(ctx.annotations.types, st, nothing) continue
         typ = typ === nothing ? ntyp : CC.tmerge(ntyp, typ)
     end
-    # (2) containment match — `:return` strictly inside `rng`, excluding
-    #     user-written returns whose exit doesn't contribute to `rng`'s value.
+    # (2) containment match — `:return` strictly inside `rng`, excluding the returns of
+    #     closures defined inside `rng` and user-written returns, whose exit doesn't
+    #     contribute to `rng`'s value.
     rng_start = rng.start
     rng_stop = rng.stop
     lo = searchsortedfirst(ctx.return_first_bytes, rng_start)
@@ -2156,6 +2336,8 @@ function type_for_branching(ctx::InferredTreeContext, rng::UnitRange{<:Integer})
         last_byte = JS.last_byte(st)
         last_byte > rng_stop && continue
         first_byte == rng_start && last_byte == rng_stop && continue # already counted
+        method_rng = get(ctx.return_method_ranges, st, nothing)
+        method_rng !== nothing && strictly_contains(rng, method_rng) && continue
         form_rng = find_outermost_user_return_form(
             ctx.user_return_form_ranges, first_byte:last_byte)
         form_rng !== nothing && strictly_contains(rng, form_rng) && continue
@@ -2253,6 +2435,8 @@ function tmerge_at_range(ctx::InferredTreeContext, rng::UnitRange{<:Integer})
         # (`Const(Any)` etc.) must not leak into surface queries.
         JS.head(st) === :core && continue
         has_binding_slot && JS.head(st) === :symbol && continue
+        is_method_definition_residue(st) && continue
+        is_arrow_closure_variable(st) && continue
         is_from_assignment_at_rhs(st) && continue
         ntyp = @something get(ctx.annotations.types, st, nothing) continue
         if is_oc_site && get(ctx.oc_body_scope, st, nothing) !== rng
@@ -2262,9 +2446,25 @@ function tmerge_at_range(ctx::InferredTreeContext, rng::UnitRange{<:Integer})
         # range; `tmerge`ing `Const(Type{T})` into `Const(T)` would surface
         # `Union{T, Type{T}}` for def-site name queries.
         is_synthetic_typeof_scaffolding(st) && continue
+        is_synthetic_vararg_type(st) && continue
         typ = typ === nothing ? ntyp : CC.tmerge(ntyp, typ)
     end
     return typ
+end
+
+# JL lowers the definitions of a local function with several methods to a `nothing` located
+# at the function name, besides the methods.
+function is_method_definition_residue(st::SyntaxTree)
+    JS.head(st) === :nothing || return false
+    src = st.source
+    return src isa SyntaxTree && JS.head(src) === :bindingid
+end
+
+# JL stores the closure `x -> ...` in a variable named `#->#`, located at the argument
+# list, which has the same byte range as `x`. Its uses are skipped here instead of in
+# `annotate_types!`, since `type_for_funcdef` needs the type of a `:return` of it.
+is_arrow_closure_variable(st::SyntaxTree) = any(BS.provenance(st)) do s
+    JS.head(s) === :identifier && get_name_val(s) == "#->#"
 end
 
 # `:core` callee can't appear in user source — user-written
@@ -2277,6 +2477,15 @@ function is_synthetic_typeof_scaffolding(st::SyntaxTree)
     c1 = st[1]
     JS.head(c1) === :core || return false
     return get_name_val(c1) == JL.TypeEqOf
+end
+
+# An unannotated `x...` is lowered to `x::Vararg{Any}`, whose type is located at `x`. Its
+# `Vararg` is `:core`, unlike that of a user-written `Vararg{Any}`.
+function is_synthetic_vararg_type(st::SyntaxTree)
+    JS.head(st) === :call || return false
+    JS.numchildren(st) >= 2 || return false
+    c2 = st[2]
+    return JS.head(c2) === :core && get_name_val(c2) == "Vararg"
 end
 
 """

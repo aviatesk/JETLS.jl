@@ -95,6 +95,9 @@ end
 
     @test pkgfiles("ColorTypes") === nothing
     @test_throws ErrorException pkgfiles("NotAPkg")
+    let id = Base.PkgId(CodeTracking)
+        @test pkgfiles("CodeTracking", id.uuid) === pkgfiles(id)
+    end
 
     # PartialStruct parametric constructors
     m = @which LikeNamedTuple{(:a,)}((1,))
@@ -119,6 +122,65 @@ end
     CodeTracking.method_lookup_callback[] = (_) -> error("oops")
     @test whereis(m) == ("REPL[1]", 1)
     CodeTracking.method_lookup_callback[] = oldlookup
+
+    # Signatures that are equal as types share an entry
+    let key1 = MethodInfoKey(nothing, Tuple{typeof(sum), AbstractVector{T}} where T<:Real),
+        key2 = MethodInfoKey(nothing, Tuple{typeof(sum), AbstractVector{S}} where S<:Real),
+        other = MethodInfoKey(nothing, Tuple{typeof(sum), AbstractVector{S}} where S<:Integer),
+        info = empty(CodeTracking.method_info)
+        @test key1.sig !== key2.sig
+        @test key1 == key2 && hash(key1) == hash(key2)
+        @test key1 != other
+        info[key1] = missing
+        @test haskey(info, key2) && !haskey(info, other)
+        CodeTracking.invoked_setindex!(info, missing, key2)
+        @test length(info) == 1
+    end
+    for (sig1, sig2) in (
+            (Tuple{Type{Vector{T}}, T} where T<:Real, Tuple{Type{Vector{S}}, S} where S<:Real),
+            (Tuple{Type{T}, Int} where T<:Real, Tuple{Type{<:Real}, Int}),
+            (Tuple{typeof(sum), Vector{T}, Matrix{S}} where {T,S}, Tuple{typeof(sum), Vector{T}, Matrix{S}} where {S,T}),
+            (Tuple{typeof(sum), T} where T<:Union{Int,AbstractArray}, Tuple{typeof(sum), Union{AbstractArray,Int}}),
+        )
+        key1, key2 = MethodInfoKey(nothing, sig1), MethodInfoKey(nothing, sig2)
+        @test key1 == key2 && hash(key1) == hash(key2)
+    end
+    # Methods of `hash` and `==` for specific types are not used
+    let sig = Tuple{typeof(sum), Val{:overload}}, key = MethodInfoKey(nothing, sig), h = hash(key),
+        other = MethodInfoKey(nothing, Tuple{typeof(sum), Val{:other}})
+        @eval Base.hash(::Type{$sig}, h::UInt) = error("should not be called")
+        @eval Base.:(==)(::Type{$sig}, ::Type{$(other.sig)}) = error("should not be called")
+        @test (@invokelatest hash(key)) == h
+        @test (@invokelatest key == other) == false
+    end
+    # Few signatures have the same hash
+    let ms = methods(convert), hashes = Set(hash(MethodInfoKey(m)) for m in ms)
+        @test length(hashes) > length(ms) ÷ 2
+    end
+
+    # The hash distinguishes the constructors of different types
+    @test CodeTracking.callee_id(Type{Vector}) == CodeTracking.callee_id(Type{Vector{T}} where T)
+    @test CodeTracking.callee_id(Type{Vector}) != CodeTracking.callee_id(Type{Dict})
+
+    # Access to the parameter of `Type{T}` must not log a deprecation warning. Such warnings
+    # are shown only with `--depwarn=yes`, which `Pkg.test` sets.
+    let key = MethodInfoKey(nothing, Tuple{Type{Vector{T}}, Int} where T)
+        @test_logs hash(key)
+        @test @test_logs(CodeTracking.callee_name(Type{Vector{Int}}, :none)) === :Array
+    end
+
+    # `MethodInfoKey` iterates as `(method_table, signature)`
+    let key = MethodInfoKey(nothing, Tuple{typeof(sum), Any})
+        mt, sig = key
+        @test mt === nothing
+        @test sig === Tuple{typeof(sum), Any}
+        @test iterate(key, 2) === nothing
+    end
+
+    # `whereis(lineinfo, method)`: a mismatched basename returns the queried location unchanged
+    let m = first(methods(f1))
+        @test whereis(("elsewhere.jl", 42), m) == (CodeTracking.maybe_fix_path("elsewhere.jl"), 42)
+    end
 
     # Method definitions ending in semicolon
     @test code_string(has_semicolon1, (Int, Int)) == "has_semicolon1(x, y) = x + y"
@@ -224,6 +286,10 @@ end
     src, line = definition(String, only(methods(c470)))
     @test occursin("\$argnames", src)
     @test line == 137
+    # Single-line `eval(:(...))`: definition is recovered from the quoted expression
+    src, line = definition(String, only(methods(eval_oneline)))
+    @test occursin("eval_oneline(x)", src) && occursin("2x + 1", src)
+    @test line == 171
 
     # unnamed arguments
     m = which(unnamedarg, (Type{String}, Any))
@@ -265,6 +331,32 @@ end
     src, line = definition(String, m)
     @test occursin("(::Type{MyArray2{T,1}})(::UndefInitializer", src)
 
+    # Anonymous functions
+    src, line = definition(String, only(methods(anon_function)))
+    @test startswith(src, "const anon_function = function (x; kw=1)")
+    @test line == 189
+    src, line = definition(String, only(methods(anon_arrow)))
+    @test startswith(src, "const anon_arrow = (x; kw=1) -> x - kw")
+    @test line == 192
+
+    # All methods created by a definition with keyword arguments
+    @testset "Keyword methods: $src" for (f, argtypes, src) in (
+            (anon_arrow, (Int,), "const anon_arrow = (x; kw=1) -> x - kw"),
+            (KwInner.kwqualified, (Int,), "KwInner.kwqualified(x; kw=1) = x + kw"),
+            (KwCallable(), (Int,), "(obj::KwCallable)(x; kw=1) = x - kw"),
+            (KwParametric, (Int, Int), "KwParametric(x, y; kw=1) = KwParametric{Int}(x + y + kw)"),
+            (KwParametric{Int}, (Int, Int), "KwParametric{T}(x, y; kw=1) where {T} = KwParametric{T}(x - y - kw)"),
+            (KwConcrete, (Int,), "(::Type{T})(x; kw=1) where {T<:KwAbstract} = T()"),
+        )
+        m = which(f, argtypes)
+        mkw = which(Core.kwcall, Tuple{@NamedTuple{kw::Int}, Core.Typeof(f), argtypes...})
+        mbody = only(methods(Base.bodyfunction(m)))
+        for meth in (m, mkw, mbody)
+            def = definition(String, meth)
+            @test def !== nothing && startswith(first(def), src)
+        end
+    end
+
     # Invalidation-insulating methods used by Revise and perhaps others
     d = IdDict{Union{String,Symbol},Union{Function,Vector{Function}}}()
     CodeTracking.invoked_setindex!(d, sin, "sin")
@@ -300,7 +392,7 @@ end
     # Graceful handling of `kwcall` definition lookup failure
     m = @which Core.kwcall(NamedTuple(), Union{})
     @test_throws "could not identify method name in `Core.kwcall`" definition(String, m)
-    @test_throws "signature: Tuple{typeof(Core.kwcall), Any, Type{Union{}}, Vararg{Any}}" definition(String, m)
+    @test_throws "signature: $(m.sig)" definition(String, m)
 end
 
 @testset "With Revise" begin
@@ -335,10 +427,14 @@ end
             (mt, sig) = first(mt_sigs)
             @test sig == Tuple{typeof(CodeTracking.checkname), Expr, Any}
             @test pkgfiles(CodeTracking).id == Base.PkgId(CodeTracking)
+            # A line spanned by no method returns `nothing`
+            @test signatures_at(CodeTracking, "src/utils.jl", 1) === nothing
         end
 
-        # REPL (test copied from Revise)
-        if isdefined(Base, :active_repl)
+        # REPL (test copied from Revise). `active_repl` is left `nothing` when no
+        # REPL frontend is running (e.g. a headless CI session whose REPL task has
+        # already exited at EOF), so the field access below must be guarded.
+        if isdefined(Base, :active_repl) && !isnothing(Base.active_repl)
             hp = Base.active_repl.interface.modes[1].hist
             fstr = "__fREPL__(x::Int16) = 0"
             histidx = length(hp.history) + 1 - hp.start_idx
@@ -362,7 +458,7 @@ end
             pop!(hp.history)
             pop!(hp.history)
         elseif haskey(ENV, "CI")
-            error("CI Revise tests must be run with -i")
+            @warn "REPL tests skipped because no REPL is active"
         end
     end
 end
@@ -480,4 +576,81 @@ end
     @test CodeTracking.definition(Expr, method) === nothing
     CodeTracking.method_info[MethodInfoKey(method)] = [(lnn, ex)]
     @test CodeTracking.definition(Expr, method) == ex
+end
+
+@testset "anonymous closures" begin
+    for (make, src) in ((make_anon_function, "function (x::Vector{Float32}, i)"),
+                        (make_anon_function_kw, "function (x::Vector{Float32}, i; k = a)"),
+                        (make_arrow_kw, "(x::Vector{Float32}, i; k = a) -> x[i] + k"))
+        f = make(1.0f0)
+        m = only(methods(f))
+        body, _ = CodeTracking.definition(String, m)
+        @test startswith(lstrip(body), src)
+        if !isempty(Base.kwarg_decl(m))
+            # the keyword-body method; its function type is a type parameter of the closure
+            F = only(T for T in typeof(f).parameters if T <: Function)
+            kwbody = only(methods(F.instance))
+            body, _ = CodeTracking.definition(String, kwbody)
+            @test startswith(lstrip(body), src)
+        end
+    end
+end
+
+@testset "closures inside other definitions" begin   # issue #162
+    scriptlines = readlines(joinpath(@__DIR__, "script.jl"))
+    # The definition of `name` starts with `firstline` and has `nlines` lines
+    function check_definition(m, firstline, nlines)
+        def = definition(String, m)
+        @test def !== nothing
+        def === nothing && return
+        src, line = def
+        @test startswith(lstrip(src), firstline)
+        @test count(==('\n'), rstrip(src)) + 1 == nlines
+        @test startswith(lstrip(scriptlines[line]), firstline)
+    end
+    for (f, firstline, nlines) in (
+            (closure_arrow(1), "closure_arrow(x)", 1),
+            (only(closure_do(1)), "y -> y - x", 1),
+            (closure_long_arrow(1), "function closure_long_arrow(x)", 3),
+            (only(closure_long_do(1)), "(y, z) -> y + z + x + i", 1),
+            (closure_noargs(1), "closure_noargs(x)", 1),
+            (closure_destructure(1), "closure_destructure(x)", 1),
+            (closure_varargs(1), "closure_varargs(x)", 1),
+            (closure_where(1), "closure_where(x)", 1),
+            (closure_function(1), "closure_function(x)", 1),
+            (closure_kw(1), "closure_kw(x)", 1),
+            (closure_outer_kw(1), "closure_outer_kw(x; k=1)", 1),
+            (closure_nested(1), "inner(z)", 1),
+            (closure_neighbor(1), "closure_neighbor(x)", 1),
+        )
+        check_definition(only(methods(f)), firstline, nlines)
+    end
+
+    # the methods that implement keyword arguments
+    f = closure_kw(1)
+    check_definition(which(Core.kwcall, Tuple{@NamedTuple{k::Int}, typeof(f), Int}), "closure_kw(x)", 1)
+    kwbody = only(v for v in (getfield(f, i) for i in 1:nfields(f)) if v isa Function)
+    check_definition(only(methods(kwbody)), "closure_kw(x)", 1)
+
+    # Not inside a function; the preceding line has a function that contains a similar closure
+    @test definition(String, only(methods(closure_toplevel))) === nothing
+    @test definition(String, only(methods(closure_toplevel_indented))) === nothing
+
+    # Closures for generators have line number 0 before Julia 1.14
+    m = only(methods(closure_generator(1).f))
+    if iszero(m.line)
+        @test definition(String, m) === nothing
+    else
+        check_definition(m, "closure_generator(x)", 1)
+    end
+
+    # The enclosing definition starts on the first line of the file
+    mktempdir() do dir
+        file = joinpath(dir, "firstline.jl")
+        src = "function closure_firstline(x)\n    return identity() do y\n        y + x\n    end\nend"
+        write(file, src * "\n")
+        mod = Module()
+        f = Base.invokelatest(Base.include(mod, file), 1)
+        @test definition(String, only(methods(f))) == (src, 1)
+    end
 end

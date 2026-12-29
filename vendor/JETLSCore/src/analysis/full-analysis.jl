@@ -398,6 +398,11 @@ completes. This also provides optimization by coalescing rapid successive reques
 
 The `generation` check (`is_generation_analyzed`) is a related but separate optimization
 that skips analysis when the file content hasn't changed since the last analysis.
+
+An invalidating request starts 1 second after the last one for the entry, which merges
+successive saves, but not before the unit has rested for as long as its last reanalysis took,
+so that frequent saves don't keep a large unit under constant analysis. `debounce` limits the
+whole wait.
 """
 function schedule_analysis!(
         server::Server, uri::URI, @nospecialize(entry::AnalysisEntry), invalidate::Bool;
@@ -417,39 +422,65 @@ function schedule_analysis!(
 
     generation = invalidate ? increment_generation!(manager, entry) : get_generation(manager, entry)
 
-    request = AnalysisRequest(
-        entry, uri, generation, cancellable_token, notify_diagnostics, completion)
-
-    if invalidate && debounce > 0
-        store!(manager.debounced) do debounced
-            if haskey(debounced, request.entry)
-                # Cancel existing timer if any
-                debounce_timer, debounce_completion = debounced[request.entry]
-                close(debounce_timer)
-                @static JETLS_DEV_MODE && @info "Cancelled analysis debounce timer:" entry=progress_title(request.entry) uri generation
-                notify(debounce_completion)
-            end
-            local new_debounced = copy(debounced)
-            timer = Timer(debounce) do _
-                store!(manager.debounced) do debounced′
-                    local new_debounced′ = copy(debounced′)
-                    delete!(new_debounced′, request.entry)
-                    return new_debounced′, nothing
-                end
-                queue_request!(server, request)
-            end
-            new_debounced[request.entry] = timer, request.completion
-            return new_debounced, nothing
-        end
+    if invalidate
+        # Unsaved buffers are invalidated on every edit rather than on save
+        settle = min(debounce, isunsaveduri(uri) ? 3.0 : 1.0)
+        now = time()
+        request = AnalysisRequest(
+            entry, uri, generation, cancellable_token, notify_diagnostics, completion;
+            start_after = now + settle, start_by = now + debounce)
+        cancel_debounced_request!(manager, request)
+        queue_request_when_due!(server, request)
+    elseif haskey(load(manager.debounced), entry)
+        # The analysis that waits there covers this request
+        notify(completion)
     else
-        invalidate && cancel_debounced_request!(manager, request)
+        request = AnalysisRequest(
+            entry, uri, generation, cancellable_token, notify_diagnostics, completion)
         queue_request!(server, request)
+    end
+end
+
+function analysis_start_time(manager::AnalysisManager, request::AnalysisRequest)
+    analyzed = get(load(manager.analyzed_generations), request.entry, nothing)
+    rest_until = analyzed === nothing ? 0.0 : analyzed.rest_until
+    return min(max(request.start_after, rest_until), request.start_by)
+end
+
+function queue_request_when_due!(server::Server, request::AnalysisRequest)
+    manager = server.state.analysis_manager
+    delay = analysis_start_time(manager, request) - time()
+    delay > 0 || return queue_request!(server, request)
+    superseded = store!(manager.debounced) do debounced
+        # Keep the timer of the newer request
+        is_superseded_request(manager, request) && return debounced, true
+        timer = Timer(delay) do timer
+            pop_debounce_timer!(manager, request.entry, timer) || return
+            # An analysis that finished in the meantime may have extended the wait
+            queue_request_when_due!(server, request)
+        end
+        new_debounced = copy(debounced)
+        new_debounced[request.entry] = timer, request.completion
+        return new_debounced, false
+    end
+    superseded && notify(request.completion)
+    return nothing
+end
+
+# Returns `false` if `timer` has been cancelled in the meantime.
+function pop_debounce_timer!(manager::AnalysisManager, entry::AnalysisEntry, timer::Timer)
+    return store!(manager.debounced) do debounced
+        haskey(debounced, entry) && first(debounced[entry]) === timer || return debounced, false
+        new_debounced = copy(debounced)
+        delete!(new_debounced, entry)
+        return new_debounced, true
     end
 end
 
 function cancel_debounced_request!(manager::AnalysisManager, request::AnalysisRequest)
     return store!(manager.debounced) do debounced
         haskey(debounced, request.entry) || return debounced, nothing
+        is_superseded_request(manager, request) && return debounced, nothing
         debounce_timer, debounce_completion = debounced[request.entry]
         close(debounce_timer)
         @static JETLS_DEV_MODE && @info "Cancelled analysis debounce timer:" entry=progress_title(request.entry) uri=request.uri generation=request.generation
@@ -473,9 +504,9 @@ function queue_request!(server::Server, request::AnalysisRequest)
     # and end up in the queue, causing duplicate analyses with multiple workers.
     should_queue, cancelled_request = store!(manager.pending_analyses) do analyses
         if haskey(analyses, request.entry)
-            # Already analyzing - store as pending (replaces any existing pending request)
+            # Already analyzing - store as pending (replaces any older pending request)
             old_request = analyses[request.entry]
-            if old_request !== nothing && old_request.generation > request.generation
+            if old_request !== nothing && old_request.generation >= request.generation
                 return analyses, (false, request)
             end
             local new_analyses = copy(analyses)
@@ -520,6 +551,12 @@ function resolve_analysis_request(server::Server, request::AnalysisRequest)
         @static JETLS_DEV_MODE && @info "Skipped analysis for script that another unit includes" entry=progress_title(request.entry) uri=request.uri
         cleanup_analysis_entry_state!(manager, request.entry)
         request.notify_diagnostics && notify_diagnostics!(server, Set{URI}((request.uri,)))
+        @goto next_request
+    end
+
+    if is_entry_file_deleted(server, request.entry)
+        @static JETLS_DEV_MODE && @info "Skipped analysis for deleted entry file" entry=progress_title(request.entry) uri=request.uri
+        clear_analysis_result!(server, request)
         @goto next_request
     end
 
@@ -579,6 +616,11 @@ function resolve_analysis_request(server::Server, request::AnalysisRequest)
     cache_unincluded_files!(server.state, request, analysis_result, prev_result)
     mark_analyzed_generation!(manager, request)
     update_lowering_undef_globals!(server, analysis_result)
+    # The first analysis takes longer than the later ones, and saves rarely follow it closely
+    if prev_result !== nothing
+        now = time()
+        rest_analyzed_unit!(manager, request.entry, #=rest_until=#now + (now - s))
+    end
     request.notify_diagnostics && notify_diagnostics!(server)
     notify_pruned_uris!(server, request, pruned_uris)
     # Top-level errors can skip signature analysis and its intermediate context refresh.
@@ -596,17 +638,12 @@ function resolve_analysis_request(server::Server, request::AnalysisRequest)
         if haskey(analyses, request.entry)
             new_analyses = copy(analyses)
             pending = pop!(new_analyses, request.entry)
-            if pending !== nothing
-                # Re-mark as analyzing before queueing the pending request
-                new_analyses[request.entry] = nothing
-            end
             return new_analyses, pending
         end
         return analyses, nothing
     end
-    if pending_request !== nothing
-        put!(manager.queue, pending_request)
-    end
+    pending_request === nothing || queue_request_when_due!(server, pending_request)
+    return nothing
 end
 
 function increment_generation!(manager::AnalysisManager, @nospecialize entry::AnalysisEntry)
@@ -626,8 +663,8 @@ is_superseded_request(manager::AnalysisManager, request::AnalysisRequest) =
     request.generation < get_generation(manager, request.entry)
 
 function is_generation_analyzed(manager::AnalysisManager, request::AnalysisRequest)
-    analyzed_generation = get(load(manager.analyzed_generations), request.entry, -1)
-    return analyzed_generation == request.generation
+    analyzed = @something get(load(manager.analyzed_generations), request.entry, nothing) return false
+    return analyzed.generation == request.generation
 end
 
 function has_any_parse_errors(server::Server, execution::AnalysisExecution)
@@ -689,7 +726,7 @@ function cache_unincluded_files!(
     manager = state.analysis_manager
     entry = analysis_result.entry
     candidates = Set{URI}((request.uri,))
-    prev_result === nothing || union!(candidates, analyzed_file_uris(prev_result))
+    prev_result === nothing || union!(candidates, covered_file_uris(prev_result))
     for uri in candidates
         uri.scheme == "file" && isfile(uri2filepath(uri)::String) || continue
         uri in analyzed_file_uris(analysis_result) && continue
@@ -740,9 +777,10 @@ function is_abandoned_analysis_target(server::Server, uri::URI, entry::AnalysisE
     if isunsaveduri(uri)
         return get_file_info(state, uri) === nothing
     end
-    if (is_notebook_uri(uri) ||
-        ((entry isa ScriptAnalysisEntry || entry isa ScriptInEnvAnalysisEntry) &&
-         entry.isnotebook))
+    if (entry isa ScriptAnalysisEntry || entry isa ScriptInEnvAnalysisEntry) && entry.isnotebook
+        # `uri` may be a script that the notebook `include`s
+        return !is_notebook_uri(state, entryuri(entry))
+    elseif is_notebook_uri(uri)
         return !is_notebook_uri(state, uri)
     end
     return false
@@ -760,6 +798,29 @@ function is_taken_over_request(manager::AnalysisManager, request::AnalysisReques
     entry isa ScriptAnalysisEntry || entry isa ScriptInEnvAnalysisEntry || return false
     info = get_analysis_info(manager, entry.uri)
     return info isa AnalysisResult && info.entry != entry
+end
+
+# An open entry file is analyzed from its last saved content even after its deletion
+function is_entry_file_deleted(server::Server, entry::AnalysisEntry)
+    entry isa NewAnalysisEntry && return false
+    uri = entryuri(entry)
+    uri.scheme == "file" || return false
+    get_saved_file_info(server.state, uri) === nothing || return false
+    return !isfile(uri2filepath(uri)::String)
+end
+
+# Keeps the unit in `tracked_entries`, for it to be analyzed again once the entry file is back
+function clear_analysis_result!(server::Server, request::AnalysisRequest)
+    prev_result = @something find_entry_result(
+        server.state.analysis_manager, request.entry) return nothing
+    (; entry, analyzer, actual2virtual, world) = prev_result
+    empty_result = AnalysisResult(entry, URI2Diagnostics(), analyzer,
+        Dict{URI,JET.AnalyzedFileInfo}(), actual2virtual, world)
+    removed_uris = update_analysis_cache!(server.state, empty_result)
+    analyzed_by_interpreter(entry) && cleanup_prev_methods(prev_result)
+    notify_pruned_uris!(server, request, removed_uris)
+    request_diagnostic_refresh!(server)
+    return nothing
 end
 
 # Drops what the analysis of a closed editor-managed document leaves behind: the methods
@@ -785,9 +846,9 @@ Drop the analysis state for `uri` when its editor-managed lifecycle ends —
 unsaved (`untitled:`/`buffer:`) buffers and notebooks. These share two
 properties that make cleanup both safe and necessary:
 
-1. The analysis unit is a single file (`analyzed_file_uris(prev_result)` is
-   `[uri]`), so removing it from `manager.cache` does not affect any sibling
-   file's analysis.
+1. The analysis unit covers nothing but `uri` and the scripts that it `include`s,
+   so removing it from `manager.cache` only leaves those scripts without analysis.
+   They are published again, without the diagnostics of the removed unit.
 2. Methods defined during analysis live in gensym'd virtual modules, so
    `cleanup_prev_methods` can safely `delete_method` them; otherwise they
    leak as ghost entries in completions/signature help.
@@ -821,6 +882,10 @@ function cleanup_analysis_state!(server::Server, uri::URI)
             cleanup_analysis_entry_state!(manager, popped_result.entry)
         end
         cleanup_prev_methods(popped_result)
+        included_uris = filter(covered_file_uris(popped_result)) do covered_uri::URI
+            covered_uri != uri && get_analysis_info(manager, covered_uri) === nothing
+        end
+        isempty(included_uris) || notify_diagnostics!(server, included_uris)
     end
 end
 
@@ -860,8 +925,10 @@ function pop_analysis_info!(manager::AnalysisManager, uri::URI)
         prev_result === nothing && return cache, nothing
         new_cache = copy(cache)
         if prev_result isa AnalysisResult
-            for analyzed_uri in analyzed_file_uris(prev_result)
-                delete!(new_cache, analyzed_uri)
+            # another unit may have taken over some files of `prev_result`
+            for (cached_uri, info) in cache
+                info isa AnalysisResult && info.entry == prev_result.entry || continue
+                delete!(new_cache, cached_uri)
             end
         else
             delete!(new_cache, uri)
@@ -871,27 +938,26 @@ function pop_analysis_info!(manager::AnalysisManager, uri::URI)
 end
 
 # `prune` drops the cached files of the same entry that `analysis_result` does not cover,
-# which is valid only when it covers every file of the unit.
+# which is valid only when it covers every file of the unit. Those without module context are
+# always dropped, since the previous analysis added them only for their diagnostics.
 function update_analysis_cache!(
         state::ServerState, analysis_result::AnalysisResult; prune::Bool = true
     )
     manager = state.analysis_manager
-    analyzed_uris = analyzed_file_uris(analysis_result)
+    covered_uris = covered_file_uris(analysis_result)
     prev_cache = load(manager.cache)
     removed_uris, superseded_results = store!(manager.cache) do cache
         new_cache = copy(cache)
         removed = URI[]
-        if prune
-            for (uri, info) in cache
-                if (info isa AnalysisResult && info.entry == analysis_result.entry &&
-                    !haskey(analysis_result.analyzed_file_infos, uri))
-                    delete!(new_cache, uri)
-                    push!(removed, uri)
-                end
+        for (uri, info) in cache
+            if (info isa AnalysisResult && info.entry == analysis_result.entry &&
+                uri ∉ covered_uris && (prune || !haskey(info.analyzed_file_infos, uri)))
+                delete!(new_cache, uri)
+                push!(removed, uri)
             end
         end
         displaced = AnalysisResult[]
-        for uri in analyzed_uris
+        for uri in covered_uris
             info = get(cache, uri, nothing)
             if (info isa AnalysisResult && info.entry != analysis_result.entry &&
                 !CC.contains_is(displaced, info))
@@ -915,7 +981,7 @@ function update_analysis_cache!(
     # Invalidate so lowering-based LSP handlers recompute under then current module context.
     # Revise-based analysis keeps module identity stable across runs, so we
     # skip invalidation when `module_range_infos` is unchanged.
-    for uri in Iterators.flatten((analyzed_uris, removed_uris))
+    for uri in Iterators.flatten((covered_uris, removed_uris))
         clear_inferred_context_cache!(state, uri)
         if module_range_infos_unchanged(prev_cache, analysis_result, uri)
             continue
@@ -962,7 +1028,20 @@ end
 function mark_analyzed_generation!(manager::AnalysisManager, request::AnalysisRequest)
     store!(manager.analyzed_generations) do generations
         new_generations = copy(generations)
-        new_generations[request.entry] = request.generation
+        new_generations[request.entry] = AnalyzedGeneration(request.generation, #=rest_until=#0.0)
+        return new_generations, nothing
+    end
+end
+
+function rest_analyzed_unit!(
+        manager::AnalysisManager, @nospecialize(entry::AnalysisEntry), rest_until::Float64
+    )
+    some = Some{AnalysisEntry}(entry)
+    store!(manager.analyzed_generations) do generations
+        # `didClose` may have dropped the entry since the analysis finished
+        analyzed = @something get(generations, some.value, nothing) return (generations, nothing)
+        new_generations = copy(generations)
+        new_generations[some.value] = AnalyzedGeneration(analyzed.generation, rest_until)
         return new_generations, nothing
     end
 end
@@ -1087,6 +1166,23 @@ function analyzed_file_info!(texts::AbstractDict, state::ServerState, uri::URI)
     return texts[uri] = FileInfo(0, text, uri2filename(uri), state.encoding)
 end
 
+# The files that a reanalysis stopped by a fatal error was the first to read get no module
+# context, since the modules and the world of `prev_result` lack their definitions. So those
+# that another unit covers, e.g. a script analyzed alone, are left to it, unless the error is
+# in one of its files, where that unit may not report the error.
+function leave_files_to_other_units!(
+        uri2diagnostics::URI2Diagnostics, manager::AnalysisManager,
+        prev_result::AnalysisResult, error_uri::URI
+    )
+    error_info = get_analysis_info(manager, error_uri)
+    return filter!(uri2diagnostics) do (uri, _)
+        haskey(prev_result.analyzed_file_infos, uri) && return true
+        info = get_analysis_info(manager, uri)
+        info isa AnalysisResult && info.entry != prev_result.entry || return true
+        return error_info isa AnalysisResult && info.entry == error_info.entry
+    end
+end
+
 function new_analysis_result(
         interp::LSInterpreter, result::JET.JETToplevelResult; intermediate::Bool = false
     )
@@ -1143,6 +1239,8 @@ function new_analysis_result(
         prev_result = prev_result::AnalysisResult
         (; actual2virtual, analyzer, analyzed_file_infos) = prev_result
         cache_world = prev_result.world
+        leave_files_to_other_units!(uri2diagnostics, interp.server.state.analysis_manager,
+            prev_result, to_valid_uri((report::JET.ToplevelErrorReport).file))
     else
         actual2virtual = result.res.actual2virtual::JET.Actual2Virtual
         analyzer = update_analyzer_world(result.analyzer, result_world)
@@ -1166,16 +1264,62 @@ function request_reanalysis_for_tracked_entries!(
     for (entry, uri) in load(manager.tracked_entries)
         affected_by_config_changes(server, entry, tracker,
             get(unit_uris, entry, nothing), haskey(pending_analyses, entry)) || continue
-        if supports(server, :window, :workDoneProgress)
-            request_analysis_progress!(
-                server, uri, #=invalidate=#true, entry,
-                #=notify_diagnostics=#true, #=debounce=#0.0)
-        else
-            schedule_analysis!(server, uri, entry, #=invalidate=#true;
-                debounce = 0.0, notify_diagnostics = true)
-        end
+        request_reanalysis!(server, uri, entry, #=debounce=#0.0)
     end
     return nothing
+end
+
+function request_reanalysis_for_tracked_entries!(server::Server, changes::Vector{FileEvent})
+    manager = server.state.analysis_manager
+    # Loaded before the results, so as not to miss the units whose first analysis finishes now
+    pending_analyses = load(manager.pending_analyses)
+    results = Dict{AnalysisEntry,AnalysisResult}()
+    for info in values(load(manager.cache))
+        info isa AnalysisResult && (results[info.entry] = info)
+    end
+    debounce = get_config(server, :full_analysis, :debounce)
+    for (entry, uri) in load(manager.tracked_entries)
+        affected_by_file_changes(server.state, entry, get(results, entry, nothing), changes,
+            haskey(pending_analyses, entry)) || continue
+        request_reanalysis!(server, uri, entry, debounce)
+    end
+    return nothing
+end
+
+function request_reanalysis!(
+        server::Server, uri::URI, entry::AnalysisEntry, debounce::Float64
+    )
+    if supports(server, :window, :workDoneProgress)
+        request_analysis_progress!(
+            server, uri, #=invalidate=#true, entry, #=notify_diagnostics=#true, debounce)
+    else
+        schedule_analysis!(server, uri, entry, #=invalidate=#true;
+            debounce, notify_diagnostics = true)
+    end
+end
+
+function affected_by_file_changes(
+        state::ServerState, entry::AnalysisEntry, result::Union{Nothing,AnalysisResult},
+        changes::Vector{FileEvent}, analyzing::Bool
+    )
+    if result === nothing
+        # Which files an ongoing first analysis reads is not known yet
+        analyzing && return true
+        entry isa NewAnalysisEntry && return false
+        return any(change -> change.uri == entryuri(entry), changes)
+    end
+    return any(changes) do change
+        uri = change.uri
+        haskey(result.analyzed_file_infos, uri) && return true
+        # An analysis that stops at a top-level error keeps the file list of the previous one,
+        # but reports the diagnostics of the files it has read
+        haskey(result.uri2diagnostics, uri) && return true
+        analyzed_by_interpreter(entry) || return false
+        # The unit may `include` the new file, which was missing when the analysis stopped
+        change.type == FileChangeType.Created && (analyzing || !result.complete) && return true
+        # The ongoing analysis may have read a file that the previous one did not
+        return analyzing && find_analysis_entry(state, uri) == entry
+    end
 end
 
 # A unit none of whose files any changed pattern applies to sees the same patterns at every
@@ -1687,6 +1831,7 @@ struct PackageSourceAnalysisEntry <: AnalysisEntry
 end
 entryuri_impl(entry::PackageSourceAnalysisEntry) = entry.pkgfileuri
 progress_title_impl(entry::PackageSourceAnalysisEntry) = entry.pkgid.name * ".jl [package]"
+Analyzer.is_script_analysis(::PackageSourceAnalysisEntry) = false
 let jetconfigs = Dict{Symbol,Any}(
         :toplevel_logger => nothing,
         :analyze_from_definitions => true,
@@ -1711,6 +1856,7 @@ end
 entryuri_impl(::NewAnalysisEntry) = error("")
 progress_title_impl(entry::NewAnalysisEntry) = entry.pkgid.name * ".jl [package (incremental)]"
 analyzed_by_interpreter(::NewAnalysisEntry) = false
+Analyzer.is_script_analysis(::NewAnalysisEntry) = false
 
 struct PackageExtensionAnalysisEntry <: AnalysisEntry
     uri::URI
@@ -2021,10 +2167,10 @@ function ensure_instantiated!(
         try
             if needs.resolve
                 verbose && @info "Resolving package environment" env_path
-                Pkg.resolve(; io)
+                with_pkg(Pkg::Module -> Pkg.resolve(; io))
             end
             verbose && @info "Instantiating package environment" env_path
-            Pkg.instantiate(; io)
+            with_pkg(Pkg::Module -> Pkg.instantiate(; io))
             successed = true
         catch e
             @error """Failed to instantiate package environment;
@@ -2033,7 +2179,8 @@ function ensure_instantiated!(
             This may cause various features such as diagnostics to not function properly.
             It is recommended to fix the problem by referring to the following error""" env_path
             println(stderr, String(take!(io)))
-            locked_showerror(stderr, e, catch_backtrace())
+            # Pkg, which defines how its errors are shown, may have been loaded just now
+            @invokelatest locked_showerror(stderr, e, catch_backtrace())
             if !server.state.cli_mode
                 show_warning_message(server, """
                     Failed to instantiate package environment at $env_path.
@@ -2060,12 +2207,16 @@ function ensure_instantiated!(
 end
 
 function inspect_instantiation_needs(env_path::String)
+    # The precompile workload checks an environment that is ready. Loading Pkg there would
+    # record it as a dependency of the package image, which then loads it on every start.
+    Base.generating_output() && return (; resolve = false, instantiate = false)
+    is_recorded_ready(env_path) && return (; resolve = false, instantiate = false)
     activate_do(env_path) do
         try
-            instantiation_needs(env_path)
+            instantiation_needs(env_path; record_ready=true)
         catch e
             @error "Failed to inspect package environment" env_path
-            locked_showerror(stderr, e, catch_backtrace())
+            @invokelatest locked_showerror(stderr, e, catch_backtrace())
             (; resolve = true, instantiate = true)
         finally
             clear_pkg_registry_cache!()
@@ -2074,20 +2225,28 @@ function inspect_instantiation_needs(env_path::String)
 end
 
 """
-    instantiation_needs(env_path::String) -> (; resolve::Bool, instantiate::Bool)
+    instantiation_needs(env_path::String; record_ready::Bool=false)
+        -> (; resolve::Bool, instantiate::Bool)
 
 Inspect the environment at `env_path` without mutating it. `resolve` is `true` when the
 manifest is missing, has no recorded project hash, is known to be stale, or lacks a direct
 dependency from `Project.toml`. `instantiate` is `true` when `resolve` is, or when some
-dependency source or artifact has not been downloaded yet.
+dependency source or artifact has not been downloaded yet. If neither is and `record_ready`
+is set, this is recorded for [`is_recorded_ready`](@ref).
 """
-function instantiation_needs(env_path::String)
-    env = Pkg.Types.EnvCache(env_path)
-    manifest_current = Pkg.Operations.is_manifest_current(env)
-    missing_direct_dep = any(uuid->!haskey(env.manifest,uuid), values(env.project.deps))
-    resolve = !isfile(env.manifest_file) || manifest_current !== true || missing_direct_dep
-    instantiate = resolve || !Pkg.Operations.is_instantiated(env)
-    return (; resolve, instantiate)
+function instantiation_needs(env_path::String; record_ready::Bool=false)
+    return with_pkg() do Pkg::Module
+        inspection_start = time()
+        env = Pkg.Types.EnvCache(env_path)
+        manifest_current = Pkg.Operations.is_manifest_current(env)
+        missing_direct_dep = any(uuid->!haskey(env.manifest,uuid), values(env.project.deps))
+        resolve = !isfile(env.manifest_file) || manifest_current !== true || missing_direct_dep
+        instantiate = resolve || !Pkg.Operations.is_instantiated(env)
+        if record_ready && !instantiate
+            record_ready_environment(Pkg, env, env_path, inspection_start)
+        end
+        return (; resolve, instantiate)
+    end::@NamedTuple{resolve::Bool, instantiate::Bool}
 end
 
 function instantiation_decision(server::Server, env_path::String)

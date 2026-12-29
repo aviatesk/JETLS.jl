@@ -490,12 +490,8 @@ end
 
 function collect_workspace_uris(server::Server)
     uris = Set{URI}()
-    for (_, info) in load(server.state.analysis_manager.cache)
-        if info isa AnalysisResult
-            for uri in analyzed_file_uris(info)
-                push!(uris, uri)
-            end
-        end
+    for (uri, info) in load(server.state.analysis_manager.cache)
+        info isa AnalysisResult && push!(uris, uri)
     end
     return uris
 end

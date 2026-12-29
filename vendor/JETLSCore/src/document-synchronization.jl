@@ -166,6 +166,35 @@ function cache_saved_file_info!(state::ServerState, uri::URI, parsed_stream::JS.
     end
 end
 
+"""
+    refresh_saved_file_info!(state::ServerState, uri::URI) -> changed::Bool
+
+Update the saved file cache of an open file whose content on disk differs from it, i.e. a
+file that something other than the editor has written, for which no `textDocument/didSave`
+arrives. An open file deleted on disk keeps its last saved content.
+
+Return whether the units containing the file should be reanalyzed.
+"""
+function refresh_saved_file_info!(state::ServerState, uri::URI)
+    # Read the file under the lock, so as not to overwrite the content of a later `didSave`
+    return store!(state.saved_file_cache) do cache
+        saved = @something get(cache, uri, nothing) return cache, false
+        text = try
+            read(uri2filename(uri), String)
+        catch
+            return cache, false
+        end
+        if text == get_source_text(saved.parsed_stream)
+            # Both caches share the stream until the file is edited or saved: `didOpen` may
+            # have brought the changed content, without requesting reanalysis
+            fi = get_file_info(state, uri)
+            return cache, fi !== nothing && fi.parsed_stream === saved.parsed_stream
+        end
+        sfi = SavedFileInfo(ParseStream!(text), uri, state.encoding)
+        return Base.PersistentDict(cache, uri => sfi), true
+    end
+end
+
 is_rejected_text_document(state::ServerState, uri::URI) =
     haskey(load(state.rejected_text_documents), uri)
 
@@ -280,4 +309,9 @@ function handle_DidCloseTextDocumentNotification(server::Server, msg::DidCloseTe
     end
     # Reschedule the workspace diagnostics push so this closed file is picked up again
     request_diagnostic_refresh!(server)
+    # The deletion of an open file takes effect once it is closed
+    if uri.scheme == "file" && !isfile(uri2filename(uri))
+        request_reanalysis_for_tracked_entries!(
+            server, FileEvent[FileEvent(; uri, type = FileChangeType.Deleted)])
+    end
 end

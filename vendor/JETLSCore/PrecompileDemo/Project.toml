@@ -1,0 +1,6 @@
+name = "PrecompileDemo"
+uuid = "5b3b1c4e-6d3f-4a57-9d0a-0c1f7f6c2b11"
+version = "0.1.0"
+
+[deps]
+Base64 = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"

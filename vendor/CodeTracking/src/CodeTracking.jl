@@ -15,7 +15,6 @@ using Core: LineInfoNode, MethodTable
 using Base.Meta: isexpr
 using UUIDs
 using InteractiveUtils
-using REPL: REPL
 
 export code_expr, @code_expr, code_string, @code_string, whereis, definition, pkgfiles, signatures_at
 
@@ -42,6 +41,42 @@ struct MethodInfoKey
     MethodInfoKey(mt::Union{Nothing, MethodTable}, @nospecialize(sig::Type)) = new(mt, sig)
 end
 
+# Signatures that are equal as types belong to the same method, even if they are not `===`
+# (e.g., if they differ in the names of their type variables).
+# Here and in `hash`, `invoke` prevents invalidation by packages that define methods of `==`
+# or `hash` for specific types, e.g. `hash(::Type{X}, ::UInt)`.
+Base.:(==)(a::MethodInfoKey, b::MethodInfoKey) = a.mt === b.mt && invoke(==, Tuple{Type,Type}, a.sig, b.sig)
+
+# `hash(key.sig)` alone would make lookup slow: it has the same value for thousands of the
+# signatures in a typical session (e.g., many of those with a `Union` argument).
+function Base.hash(key::MethodInfoKey, h::UInt)
+    h = invoke(hash, Tuple{Type,UInt}, key.sig, hash(:MethodInfoKey, h))
+    tt = Base.unwrap_unionall(key.sig)
+    tt isa DataType || return h
+    params = tt.parameters
+    isempty(params) && return h
+    return hash(callee_id(params[1]), hash(length(params), h))
+end
+
+# `T` for `Type{T}`
+@static if isdefined(Base, :type_parameter)
+    type_parameter(@nospecialize(T)) = Base.type_parameter(T)
+else
+    type_parameter(@nospecialize(T)) = T.parameters[1]
+end
+
+# An identifier for the type of the called object, for use in hashing: the same for types that
+# are equal, and different for most that are not. For constructors it identifies the
+# constructed type.
+function callee_id(@nospecialize(T))
+    T = Base.unwrap_unionall(T)
+    if Base.isType(T)   # `T` is a `DataType` only on Julia < 1.14
+        T = Base.unwrap_unionall(type_parameter(T))
+    end
+    T isa DataType || return UInt(0)
+    return objectid(T.name)
+end
+
 function Base.iterate(mt_sig::MethodInfoKey, s::Union{Int,Nothing}=nothing)
     if s === nothing
         return mt_sig.mt, 1
@@ -52,7 +87,7 @@ function Base.iterate(mt_sig::MethodInfoKey, s::Union{Int,Nothing}=nothing)
     end
 end
 
-const method_info = IdDict{MethodInfoKey,Union{Missing,Vector{Tuple{LineNumberNode,Expr}}}}()
+const method_info = Dict{MethodInfoKey,Union{Missing,Vector{Tuple{LineNumberNode,Expr}}}}()
 
 const _pkgfiles = Dict{PkgId,PkgFiles}()
 
@@ -230,6 +265,9 @@ definition, including the signature (which may not be the same line number retur
 by `whereis`). If the method can't be located (line number 0), then `definition`
 instead returns `nothing.`
 
+If `method` belongs to an anonymous function that does not start on a line of its own, then
+`src` is the definition of the function that contains it.
+
 Note this may not be terribly useful for methods that are defined inside `@eval` statements;
 see [`definition(Expr, method::Method)`](@ref) instead.
 
@@ -272,29 +310,27 @@ function definition(::Type{String}, method::Method)
         istart += 1
     end
     push!(linestarts, istart)
-    # Parse the function definition (hoping that we've found the right location to start)
-    ex, iend = Meta.parse(src, istart; raise=false)
-    # The function declaration may have been on a previous line,
-    # allow some slop
-    lineindex = lastindex(linestarts)
-    linestop = max(0, lineindex - 20)
-    while !is_func_expr(ex, method) && lineindex > linestop
+    hasgensym = is_gensym(method.name)   # true for closures and keyword-body methods
+    # The function declaration may be on an earlier line than `line`, so allow some slop
+    for startline in line:-1:max(1, line - 20)
+        istart = linestarts[startline]
+        ex, iend = Meta.parse(src, istart; raise=false)
         if isexpr(ex, :call) && length(ex.args) > 1 && first(ex.args) == :eval && isexpr(last(ex.args), :quote) && length(last(ex.args).args) > 0
             actual_ex = first(last(ex.args).args)
             if is_func_expr(actual_ex, method)
-                return clean_source(string(actual_ex)), line
+                return clean_source(string(actual_ex)), startline
             end
         end
-        istart = linestarts[lineindex]
-        try
-            ex, iend = Meta.parse(src, istart)
-        catch
+        # A closure may be written inside another function's definition (issue #162)
+        if is_func_expr(ex, method) ||
+                (hasgensym && is_func_expr(get_func_expr(ex)) && contains_closure(ex, method))
+            def = clean_source(src[istart:prevind(src, iend)])
+            # A definition that ends before `line` is for some other closure with similar arguments
+            hasgensym && startline + count(==('\n'), rstrip(def)) < line && continue
+            return def, startline
         end
-        lineindex -= 1
-        line -= 1
     end
-    lineindex <= linestop && return nothing
-    return clean_source(src[istart:prevind(src, iend)]), line
+    return nothing
 end
 
 function clean_source(src)

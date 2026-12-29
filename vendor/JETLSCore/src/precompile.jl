@@ -3,6 +3,8 @@ using PrecompileTools
 # Full analysis in this module refers to it by its path `JETLSCore.__demo__` from within it
 module __demo__
 const JETLSCore = parentmodule(@__MODULE__)  # jetls: expect-line=binding/unused/global -- used by full analysis
+"Scale `ys` by `factor`."
+scale(factor::Float64, ys::Vector{Float64}) = [factor * y for y in ys]  # jetls: expect-line=binding/unused/global -- used by the workload
 end
 
 @setup_workload let
@@ -21,8 +23,10 @@ end
             out = foo.│
             return out
         end
+        scale(factor::Float64, ys::Vector{Float64}) = [factor * y for y in ys]
+        scale(│
     """)
-    position = only(positions)
+    property_position, signature_position = positions
     # opened in the language server and checked by `jetls check` below
     script_text = """
         struct Account
@@ -40,6 +44,12 @@ end
         unused_arg(x, y) = x
         total([deposit(Account("a", 1.0), 2)]) + undefined_rate
         """
+    # A package checked by `jetls check` below, with the constructs common in packages, since
+    # the analysis code that they reach is otherwise compiled in every run of the command
+    package_dir = joinpath(dirname(@__DIR__), "PrecompileDemo")
+    for file in ("Project.toml", "Manifest.toml", CONFIG_FILE, "src/PrecompileDemo.jl", "src/accounts.jl")
+        include_dependency(joinpath(package_dir, file))
+    end
     # A private workspace, since applying the configuration changes below makes the
     # workspace diagnostics worker scan the whole workspace
     mktempdir() do workspace_dir
@@ -170,6 +180,14 @@ end
             end
 
             server = Server()
+            server.state.init_params = InitializeParams(;
+                processId = nothing, rootUri = nothing,
+                capabilities = ClientCapabilities(;
+                    textDocument = TextDocumentClientCapabilities(;
+                        completion = CompletionClientCapabilities(;
+                            completionItem = ClientCompletionItemOptions(;
+                                resolveSupport = ClientCompletionItemResolveOptions(;
+                                    properties = ["documentation", "detail", "kind", "labelDetails"]))))))
             uri = filepath2uri(filename)
             entry = ScriptAnalysisEntry(uri)
             request = AnalysisRequest(entry, uri, #=generation=#1, #=token=#nothing, #=notify=#false)
@@ -179,9 +197,16 @@ end
 
             fi = cache_file_info!(server, uri, #=version=#1, live_text)
             snapshot = get_document_snapshot(server.state, uri)::DocumentSnapshot
-            (items, _) = get_completion_items(server.state, uri, snapshot, position, nothing; context_module=__demo__)
+            (items, _) = get_completion_items(server.state, uri, snapshot, property_position, nothing; context_module=__demo__)
             any(item->item.label=="x", items) || @warn "textDocument/completion is broken (field x)"
             any(item->item.label=="y", items) || @warn "textDocument/completion is broken (field y)"
+            any(item->resolve_completion_item(server.state, item).labelDetails !== nothing, items) ||
+                @warn "completionItem/resolve is broken (property)"
+            context = CompletionContext(;
+                triggerKind = CompletionTriggerKind.TriggerCharacter, triggerCharacter = "(")
+            (items, _) = get_completion_items(server.state, uri, snapshot, signature_position, context; context_module=__demo__)
+            any(item->resolve_completion_item(server.state, item).detail !== nothing, items) ||
+                @warn "completionItem/resolve is broken (method signature)"
 
             st0 = build_syntax_tree(fi)[2] # getx
             ctx = TypeAnnotation.build_inferred_context(st0, __demo__)
@@ -193,6 +218,9 @@ end
             collect_type_inlay_hints!(inlay_hints, st0, ctx, fi, uri, range, postprocessor)
             isempty(inlay_hints) && @warn "textDocument/inlayHint is broken"
 
+            st0 = build_syntax_tree(fi)[3] # scale
+            TypeAnnotation.build_inferred_context(st0, __demo__)
+
             # Warm up `jetls check`, every run of which pays for the compilation not cached
             # here, including full analysis, which shares most of its code with the
             # analysis of the language server.
@@ -203,11 +231,20 @@ end
                         for progress in ("full", "simple") # for terminals and pipes
                             run_command("check", ["--progress=$progress", filename], JETLS_VERSION[], JETLS_MODULE[])
                         end
+                        run_command("check", ["--progress=simple", "--show-severity=hint", package_dir], JETLS_VERSION[], JETLS_MODULE[])
                     end
                 end
             finally
                 FULL_ANALYSIS_CONTEXT[] = Main
             end
+
+            # Every check of a package reads the record of its environment. The check above
+            # doesn't, since the environment isn't inspected while an image is generated.
+            env_path, manifest_path = joinpath.(package_dir, ("Project.toml", "Manifest.toml"))
+            depot = joinpath(workspace_dir, "depot")
+            files = Dict(path => file_content_id(path) for path in (env_path, manifest_path))
+            write_environment_record(env_path, manifest_path, [package_dir], files, depot)
+            is_recorded_ready(env_path, depot) || @warn "Recording a ready environment is broken"
         end
     end
 end

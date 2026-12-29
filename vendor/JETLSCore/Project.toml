@@ -1,7 +1,7 @@
 name = "JETLSCore"
 JuliaSyntax = "avi/base-syntax-2026-12-11"
 version = "0.1.0"
-JET = "avi/JET-JETLS-head-2026-12-08"
+JET = "avi/JET-JETLS-head-2026-12-28"
 JuliaLowering = "avi/base-syntax-2026-12-11"
 authors = ["Shuhei Kadowaki <aviatesk@gmail.com>"]
 BaseSyntax = "avi/base-syntax-2026-12-11"
@@ -29,59 +29,37 @@ TOML = "1.0.3"
 BaseSyntax = "0.1"
 
 [sources.JuliaSyntax]
-subdir = "vendor/JuliaSyntax"
-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../JuliaSyntax"
 
 [sources.Glob]
-subdir = "vendor/Glob"
-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../Glob"
 
 [sources.TOMLSource]
-subdir = "vendor/TOMLSource"
-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../TOMLSource"
 
 [sources.Compiler]
-subdir = "vendor/Compiler"
-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../Compiler"
 
 [sources.JET]
-subdir = "vendor/JET"
-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../JET"
 
 [sources.LSP]
-subdir = "vendor/LSP"
-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../LSP"
 
 [sources.TestRunner]
-subdir = "vendor/TestRunner"
-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../TestRunner"
 
 [sources.Preferences]
-subdir = "vendor/Preferences"
-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../Preferences"
 
 [sources.PrecompileTools]
-subdir = "vendor/PrecompileTools"
-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../PrecompileTools"
 
 [sources.JuliaLowering]
-subdir = "vendor/JuliaLowering"
-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../JuliaLowering"
 
 [sources.BaseSyntax]
-subdir = "vendor/BaseSyntax"
-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
-url = "https://github.com/aviatesk/JETLS.jl"
+path = "../BaseSyntax"
 
 [deps]
 REPL = "3fa0cd96-eef1-5676-8a61-b3b8758bbffb"

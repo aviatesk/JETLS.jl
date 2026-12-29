@@ -810,6 +810,83 @@ end
     end end
 end
 
+@testset "script that a notebook includes" begin
+    mktempdir() do tempdir; Pkg.activate(tempdir) do
+        notebook_uri = filepath2uri(normpath(tempdir, "test.ipynb"))
+        cell_uri = make_cell_uri(tempdir, 1)
+        helper_path = normpath(tempdir, "helper.jl")
+        helper_uri = filepath2uri(helper_path)
+        helper_code = "struct Helper <: UndefinedSuper end\n"
+        write(helper_path, helper_code)
+        main_uri = filepath2uri(normpath(tempdir, "main.jl"))
+        diagnostics_of(responses, uri) = only(filter(responses) do res
+            res isa PublishDiagnosticsNotification && res.params.uri == uri
+        end).params.diagnostics
+        withserver() do (; server, writereadmsg)
+            manager = server.state.analysis_manager
+            cells = NotebookCell[NotebookCell(; kind = NotebookCellKind.Code, document = cell_uri)]
+            writereadmsg(make_DidOpenNotebookDocumentNotification(
+                notebook_uri, cells, Dict{URI,String}(cell_uri => "x = 1\n")))
+            change = NotebookDocumentChangeEvent(; cells = NotebookDocumentChangeEventCells(;
+                textContent = [NotebookDocumentChangeEventCellsTextContentItem(;
+                    document = VersionedTextDocumentIdentifier(; uri = cell_uri, version = 2),
+                    changes = [TextDocumentContentChangeEvent(; text = "include(\"helper.jl\")\n")])]))
+            writereadmsg(make_DidChangeNotebookDocumentNotification(
+                notebook_uri, change; version = 2); read = 0)
+            let (; raw_res) = writereadmsg(
+                    make_DidSaveNotebookDocumentNotification(notebook_uri); read = 2)
+                @test only(diagnostics_of(raw_res, helper_uri)).code == JETLSCore.CODE_LOADING_ERROR_CODE
+            end
+
+            # saving the script reanalyzes the notebook
+            writereadmsg(make_DidOpenTextDocumentNotification(helper_uri, helper_code); read = 0)
+            let (; raw_res) = writereadmsg(DidSaveTextDocumentNotification(;
+                    params = DidSaveTextDocumentParams(;
+                        textDocument = TextDocumentIdentifier(; uri = helper_uri),
+                        text = "struct Helper end\n")); read = 2)
+                @test isempty(diagnostics_of(raw_res, helper_uri))
+            end
+            @test JETLSCore.has_analyzed_context(server.state, helper_uri)
+
+            # closing the notebook keeps the script in the unit that has taken it over
+            writereadmsg(make_DidOpenTextDocumentNotification(
+                main_uri, "include(\"helper.jl\")\n"); read = 3)
+            writereadmsg(make_DidCloseNotebookDocumentNotification(notebook_uri, [cell_uri]))
+            @test timedwait(() -> !haskey(JETLSCore.load(manager.cache), notebook_uri), 10.0) === :ok
+            helper_info = JETLSCore.get_analysis_info(manager, helper_uri)
+            @test helper_info isa JETLSCore.AnalysisResult &&
+                helper_info.entry == JETLSCore.ScriptAnalysisEntry(main_uri)
+        end
+    end end
+end
+
+@testset "closing a notebook clears the diagnostics of the scripts that it includes" begin
+    mktempdir() do tempdir; Pkg.activate(tempdir) do
+        notebook_uri = filepath2uri(normpath(tempdir, "test.ipynb"))
+        cell_uri = make_cell_uri(tempdir, 1)
+        helper_path = normpath(tempdir, "helper.jl")
+        helper_uri = filepath2uri(helper_path)
+        helper_code = "struct Helper <: UndefinedSuper end\n"
+        write(helper_path, helper_code)
+        diagnostics_of(responses, uri) = only(filter(responses) do res
+            res isa PublishDiagnosticsNotification && res.params.uri == uri
+        end).params.diagnostics
+        withserver() do (; writereadmsg)
+            cells = NotebookCell[NotebookCell(; kind = NotebookCellKind.Code, document = cell_uri)]
+            let (; raw_res) = writereadmsg(make_DidOpenNotebookDocumentNotification(
+                    notebook_uri, cells, Dict{URI,String}(cell_uri => "include(\"helper.jl\")\n")); read = 2)
+                @test only(diagnostics_of(raw_res, helper_uri)).code == JETLSCore.CODE_LOADING_ERROR_CODE
+            end
+            writereadmsg(make_DidOpenTextDocumentNotification(helper_uri, helper_code); read = 0)
+            let (; raw_res) = writereadmsg(
+                    make_DidCloseNotebookDocumentNotification(notebook_uri, [cell_uri]); read = 2)
+                @test isempty(diagnostics_of(raw_res, helper_uri))
+                @test isempty(diagnostics_of(raw_res, cell_uri))
+            end
+        end
+    end end
+end
+
 @testset "pushed live diagnostics of notebooks are lowered with soft scope" begin
     mktempdir() do tempdir; Pkg.activate(tempdir) do
         notebook_uri = filepath2uri(normpath(tempdir, "test.ipynb"))

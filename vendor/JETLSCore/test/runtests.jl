@@ -24,7 +24,7 @@ end
         @testset "markdown" include("utils/test_markdown.jl")
         @testset "string" include("utils/test_string.jl")
         @testset "jl-syntax-macros" include("utils/test_jl_syntax_macros.jl")
-        @testset "native-inference" include("utils/test_native_inference.jl")
+        @testset "query-inference" include("utils/test_query_inference.jl")
     end
     @testset "analysis" verbose=true begin
         @testset "full analysis" include("analysis/test_full_analysis.jl")

@@ -27,8 +27,8 @@ end
 
 function get_func_expr(@nospecialize(ex))
     isa(ex, Expr) || return ex
-    # Strip any macros that wrap the method definition
-    while isa(ex, Expr) && ex.head ∈ (:toplevel, :macrocall, :global, :local)
+    # Strip any macros and declarations that wrap the method definition
+    while isa(ex, Expr) && ex.head ∈ (:toplevel, :macrocall, :global, :local, :const)
         ex.head == :macrocall && length(ex.args) < 3 && return ex
         ex = ex.args[end]
     end
@@ -36,7 +36,7 @@ function get_func_expr(@nospecialize(ex))
     if ex.head == :(=) && length(ex.args) == 2
         child1, child2 = ex.args
         isexpr(get_call_expr(child1), :call) && return ex
-        isexpr(child2, :(->)) && return child2
+        isexpr(child2, (:(->), :function)) && return child2
     end
     return ex
 end
@@ -61,11 +61,25 @@ function is_func_expr(@nospecialize(ex), meth::Method)
     ex = get_func_expr(ex)
     is_func_expr(ex) || return false
     fname = nothing
-    if ex.head == :(->)
+    basename, idx = kwmethod_basename(meth)
+    sigex = ex.args[1]
+    if ex.head == :function && get_call_expr(sigex) === nothing
+        # anonymous `function (args...) ... end`: match the argument tuple as for `->`
+        while isexpr(sigex, (:where, :(::)))
+            sigex = sigex.args[1]
+        end
+        isexpr(sigex, :tuple) || return false
+        exargs = copy(sigex.args)
+    elseif ex.head == :(->)
         exargs = ex.args[1]
+        while isexpr(exargs, :where)
+            exargs = exargs.args[1]
+        end
         if isexpr(exargs, :tuple)
-            exargs = exargs.args
-        elseif (isa(exargs, Expr) && exargs.head ∈ (:(::), :.)) || isa(exargs, Symbol)
+            exargs = copy(exargs.args)
+        elseif isexpr(exargs, :block)   # `(x; kw=1) -> body`
+            exargs = [exargs.args[findfirst(!Base.Fix2(isa, LineNumberNode), exargs.args)]]
+        elseif (isa(exargs, Expr) && exargs.head ∈ (:(::), :., :...)) || isa(exargs, Symbol)
             exargs = [exargs]
         elseif isa(exargs, Expr)
             return false
@@ -126,7 +140,7 @@ function is_func_expr(@nospecialize(ex), meth::Method)
             if isexpr(fname, :curly)
                 fname = fname.args[1]
             end
-            fname === strip_gensym(meth.name) || return false
+            fname === basename || return false
         end
         exargs = callex.args[2:end]
     end
@@ -134,12 +148,8 @@ function is_func_expr(@nospecialize(ex), meth::Method)
     if !isempty(exargs) && isexpr(first(exargs), :parameters)
         popfirst!(exargs)   # don't match kwargs
     end
-    margs = Base.method_argnames(meth)
-    _, idx = kwmethod_basename(meth)
-    if idx > 0
-        margs = margs[idx:end]
-    end
-    for (arg, marg) in zip(exargs, margs[2:end])
+    margs = Base.method_argnames(meth)[idx+1:end]
+    for (arg, marg) in zip(exargs, margs)
         if isexpr(arg, :$)
             # If this is a splat, we may not even have the right number of args. In that case,
             # just trust the matching we've done so far.
@@ -156,6 +166,22 @@ function is_func_expr(@nospecialize(ex), meth::Method)
         aname === marg || (aname === Symbol("#unused#") && marg === Symbol("")) || return false
     end
     return true  # this will match any fcn `() -> ...`, but file/line is the only thing we have
+end
+
+# Return `true` if `ex` contains an anonymous function (`->`, `do`, or `function (args...)`) or
+# a generator whose arguments match those of `meth`.
+function contains_closure(@nospecialize(ex), meth::Method)
+    isa(ex, Expr) || return false
+    if ex.head === :(->) || (ex.head === :function && get_call_expr(ex.args[1]) === nothing)
+        is_func_expr(ex, meth) && return true
+    elseif ex.head === :generator
+        # The iteration specifications are `x = itr`, optionally wrapped in a `:filter`
+        specs = isexpr(ex.args[2], :filter) ? ex.args[2].args[2:end] : ex.args[2:end]
+        # Multiple iteration variables are passed as a tuple, which is an unnamed argument
+        argname = length(specs) == 1 ? get_argname(specs[1].args[1]) : Symbol("")
+        Base.method_argnames(meth)[2:end] == [argname] && return true
+    end
+    return any(arg -> contains_closure(arg, meth), ex.args)
 end
 
 function get_argname(@nospecialize(ex))
@@ -247,8 +273,6 @@ getmethod(ci::Core.CodeInstance) = getmethod(ci.def)
 const rREPL = r"^REPL\[(\d+)\]$"
 # Match anonymous function names
 const rexfanon = r"^#\d+$"
-# Match kwfunc method names
-const rexkwfunc = r"^#.*##kw$"
 
 is_gensym(s::Symbol) = is_gensym(string(s))
 is_gensym(str::AbstractString) = startswith(str, '#')
@@ -265,14 +289,7 @@ function strip_gensym(str::AbstractString)
     return Symbol(str)
 end
 
-if isdefined(Core, :kwcall)
-    is_kw_call(m::Method) = Base.unwrap_unionall(m.sig).parameters[1] === typeof(Core.kwcall)
-else
-    function is_kw_call(m::Method)
-        T = Base.unwrap_unionall(m.sig).parameters[1]
-        return match(rexkwfunc, string(T.name.name)) !== nothing
-    end
-end
+is_kw_call(m::Method) = Base.unwrap_unionall(m.sig).parameters[1] === typeof(Core.kwcall)
 
 # is_body_fcn(m::Method, basename::Symbol) = match(Regex("^#$basename#\\d+\$"), string(m.name)) !== nothing
 # function is_body_fcn(m::Method, basename::Expr)
@@ -286,31 +303,35 @@ end
 #     return is_body_fcn(m, bn.value)
 # end
 
+# Return the name that a call to `meth` uses in source code, and the index of the called object
+# in the signature. The index is not 1 for the two kinds of methods that implement keyword
+# arguments:
+#     Tuple{typeof(Core.kwcall), kwargs, callee, args...}
+#     Tuple{typeof(body), kwarg1, kwarg2, ..., callee, args...}    # with `meth.nkw` kwargs
 function kwmethod_basename(meth::Method)
-    name = meth.name
-    sname = string(name)
-    mtch = match(r"^(.*)##kw$", sname)
-    if mtch === nothing
-        mtch = match(r"^#+(.*)#", sname)
+    name = strip_gensym(meth.name)
+    is_kw_call(meth) && return name, 3
+    meth.nkw > 0 || return name, 1
+    idx = Int(meth.nkw) + 2
+    # `body` has a name like `#f#12` or `#f#kw_body#12`, with `_` in place of `f` if the
+    # definition has something other than a plain name there, e.g. `(obj::T)(x; kw=1)`.
+    if name === :_
+        name = callee_name(Base.unwrap_unionall(meth.sig).parameters[idx], name)
     end
-    name = mtch === nothing ? name : Symbol(only(mtch.captures))
-    name_final = name
-    ftypname = Symbol(string('#', name_final))
-    idx = findfirst(Base.unwrap_unionall(meth.sig).parameters) do @nospecialize(T)
-        if isa(T, DataType)
-            Tname = T.name.name
-            if Tname === :Type
-                p1 = Base.unwrap_unionall(T.parameters[1])
-                Tname = isa(p1, DataType) ? p1.name.name :
-                        isa(p1, TypeVar) ? p1.name : error("unexpected type ", typeof(p1), "for ", meth)
-                return Tname == name_final
-            end
-            return ftypname === Tname
-        end
-        false
+    return name, idx
+end
+
+# The name of the function or type whose calls dispatch on a first argument of type `T`, or
+# `default` if `T` does not determine one.
+function callee_name(@nospecialize(T), default::Symbol)
+    T = Base.unwrap_unionall(T)
+    if Base.isType(T)   # `T` is a `DataType` only on Julia < 1.14
+        T = type_parameter(T)
+        isa(T, TypeVar) && (T = T.ub)
+        T = Base.unwrap_unionall(T)
     end
-    idx === nothing && return name_final, 0
-    return name_final, idx
+    isa(T, DataType) || return default
+    return Symbol(lstrip(string(strip_gensym(T.name.name)), '#'))   # `typeof(f)` is named `#f`
 end
 
 """
@@ -334,14 +355,15 @@ function src_from_file_or_REPL(origin::AbstractString, args...)
     return read(origin, String)
 end
 
-function src_from_REPL(origin::AbstractString, repl = Base.active_repl)
+function src_from_REPL(origin::AbstractString, repl = isdefined(Base, :active_repl) ? Base.active_repl : nothing)
+    repl === nothing && return nothing
     hist_idx = parse(Int, origin)
-    hp = repl.interface.modes[1].hist::REPL.REPLHistoryProvider
+    hp = repl.interface.modes[1].hist
     entry = hp.history[hp.start_idx+hist_idx]
     @static if VERSION ≥ v"1.13-"
-        return entry.content
+        return entry.content::String
     else
-        return entry
+        return entry::String
     end
 end
 
@@ -384,9 +406,9 @@ getpkgid(project::AbstractString, libname) = getpkgid(Base.project_deps_get(proj
 getpkgid(id::PkgId, libname) = id
 getpkgid(uuid::UUID, libname) = PkgId(uuid, libname)
 
-# Because IdDict's `setindex!` uses `@nospecialize` on both the key and value, it makes
-# callers vulnerable to invalidation. These convenience utilities allow callers to insulate
-# themselves from invalidation. These are used by Revise.
+# `setindex!` and `get!` convert the key and value, which makes callers vulnerable to
+# invalidation if the types are not inferred. These convenience utilities allow callers to
+# insulate themselves from invalidation. These are used by Revise.
 # example package triggering invalidation: StaticArrays (new `convert(Type{Array{T,N}}, ::AbstractArray)` methods)
-invoked_setindex!(dct::IdDict{K,V}, @nospecialize(val), @nospecialize(key)) where {K,V} = Base.invokelatest(setindex!, dct, val, key)::typeof(dct)
-invoked_get!(::Type{T}, dct::IdDict{K,V}, @nospecialize(key)) where {K,V,T<:V} = Base.invokelatest(get!, T, dct, key)::V
+invoked_setindex!(dct::AbstractDict{K,V}, @nospecialize(val), @nospecialize(key)) where {K,V} = Base.invokelatest(setindex!, dct, val, key)::typeof(dct)
+invoked_get!(::Type{T}, dct::AbstractDict{K,V}, @nospecialize(key)) where {K,V,T<:V} = Base.invokelatest(get!, T, dct, key)::V

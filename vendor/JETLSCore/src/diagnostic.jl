@@ -3686,8 +3686,10 @@ end
 # value outside of them, and doesn't see what the macros whose arguments it resolves only
 # approximately make of them, e.g. the field types of a DSL, nor which bindings the quoted
 # code that `inert_resolution_policy` leaves unresolved refers to, e.g. the escaped output
-# `esc(:(helper($x)))` of a macro and a `Symbol` like `:helper` passed to `getfield`. The
-# names that these may use are taken from their identifiers.
+# `esc(:(helper($x)))` of a macro and a `Symbol` like `:helper` passed to `getfield`. Nor does
+# it resolve quoted code that fails to lower on its own, e.g. `continue` outside of a loop, or
+# `const` and `struct` in the code that a macro returns, which is lowered in a hard scope.
+# The names that these may use are taken from their identifiers.
 function update_unresolved_names!(
         mod_def_used_names::Dict{Module,DefUsedNames}, context_module::Module, world::UInt,
         st0::SyntaxTree, binding_occurrences::BindingOccurrencesResult
@@ -3706,9 +3708,22 @@ function update_unresolved_names!(
         collect_unresolved_names!(unresolved, node)
         return traversal_no_recurse
     end
-    foreach_quoted_code(context_module, world, st0) do content
-        policy = inert_resolution_policy(context_module, world, st0, JS.byte_range(content))
+    foreach_quoted_code(context_module, world, st0) do content, ancestors
+        policy = inert_resolution_policy(context_module, world, ancestors, JS.byte_range(content))
         policy === :unresolved && collect_unresolved_names!(unresolved, content)
+        return nothing
+    end
+    # Occurrence analysis resolves the quoted code of the statement without its macrocalls
+    st0′ = remove_macrocalls(context_module, world, st0; strip_static = true)
+    foreach_quoted_code(context_module, world, st0′) do content, ancestors
+        policy = inert_resolution_policy(context_module, world, ancestors, JS.byte_range(content))
+        policy === :unresolved && return nothing
+        hard_scope = policy === :macro
+        resolution = resolve_inert_tree(context_module, world, content; hard_scope)
+        resolution === nothing || return nothing
+        # leaves out the interpolated code, which is resolved where it is evaluated
+        template, _ = prepare_inert_template(content)
+        collect_unresolved_names!(unresolved, template)
         return nothing
     end
     collect_quoted_symbol_names!(unresolved, st0)
@@ -3716,12 +3731,18 @@ function update_unresolved_names!(
 end
 
 # Collects the names of atomic quotes like `:helper` at any depth, e.g. also in the code
-# that a macro returns, but not the field names of `lhs.rhs`
+# that a macro returns, but not the field names of `lhs.rhs`, except those of `$x.name` and
+# `$x.y.name` in quoted code, which may access a global of the package, e.g. `$Mod.helper`
 function collect_quoted_symbol_names!(names::Set{String}, st0::SyntaxTree)
     JS.is_leaf(st0) && return names
     head = JS.head(st0)
     nchildren = JS.numchildren(st0)
     if head === :. && nchildren == 2 && JS.head(st0[2]) === :inert
+        root = st0[1]
+        while JS.head(root) === :. && JS.numchildren(root) == 2
+            root = root[1]
+        end
+        JS.head(root) === :$ && collect_quoted_symbol_names!(names, st0[2])
         return collect_quoted_symbol_names!(names, st0[1])
     elseif (head === :quote || head === :inert) && nchildren == 1 &&
             JS.head(st0[1]) === :identifier
@@ -4476,14 +4497,17 @@ function compute_live_diagnostics_fingerprint(
     state = server.state
     this_uri = canonical_cache_uri(state, uri)
     analysis_info = get_analysis_info(state.analysis_manager, this_uri)
-    if analysis_info isa AnalysisResult
-        cached = get(fingerprint_cache, analysis_info.analyzed_file_infos, nothing)
+    # the files of a unit share the fingerprint, except those missing in `analyzed_file_infos`
+    cache_key = analysis_info isa AnalysisResult && haskey(analysis_info.analyzed_file_infos, this_uri) ?
+        analysis_info.analyzed_file_infos : nothing
+    if cache_key !== nothing
+        cached = get(fingerprint_cache, cache_key, nothing)
         cached !== nothing && return cached
     end
     fingerprint = compute_live_diagnostics_fingerprint(
         state, this_uri, analysis_info, #=this_fi=#nothing)
-    if analysis_info isa AnalysisResult
-        fingerprint_cache[analysis_info.analyzed_file_infos] = fingerprint
+    if cache_key !== nothing
+        fingerprint_cache[cache_key] = fingerprint
     end
     return fingerprint
 end

@@ -50,11 +50,11 @@ In this case, `lastpc == pc`.
 
 If no 3-argument `:method` expression is found, `nothing` will be returned in place of `(mt, sigt)`.
 """
-function signature(interp::Interpreter, frame::Frame, @nospecialize(stmt), pc::Int)
+function signature(interp::Interpreter, frame::Frame, @nospecialize(stmt), pc::Int, name::Union{GlobalRef,Nothing}=nothing)
     lastpc = frame.pc = pc
     while !ismethod3(stmt)  # wait for the 3-arg :method or 4-arg define_method
         if isanonymous_typedef(stmt)
-            lastpc = pc = step_through_methoddef(interp, frame, stmt)   # define an anonymous function
+            lastpc = pc = step_through_methoddef(interp, frame, stmt, name)   # define an anonymous function
         else
             lastpc = pc
             pc = throw_if_breakpoint(step_expr!(interp, frame, stmt, true))
@@ -81,14 +81,25 @@ end
 signature(interp::Interpreter, frame::Frame, pc::Int) = signature(interp, frame, pc_expr(frame, pc), pc)
 signature(frame::Frame, pc::Int) = signature(RecursiveInterpreter(), frame, pc)
 
-function minid(@nospecialize(node), stmts, id)
+# Return the first of the statements that compute `node`, which is used by statement `pc`, or
+# `id` if that is lower. This follows SSAValues, and the slots assigned in the signature that
+# `pc` belongs to (e.g., lowering assigns the `TypeVar` of `<:Integer` to a slot).
+function minid(@nospecialize(node), stmts, id, pc)
     if isa(node, SSAValue)
-        id = min(id, node.id)
-        stmt = stmts[node.id]
-        return minid(stmt, stmts, id)
+        return minid(getrhs(stmts[node.id]), stmts, min(id, node.id), node.id)
+    elseif isa(node, SlotNumber)
+        for i = pc-1:-1:1
+            stmt = stmts[i]
+            # A slot assigned before the previous method definition is not part of this
+            # signature, and the statements that follow it may have side effects
+            ismethod(stmt) && break
+            if isexpr(stmt, :(=)) && stmt.args[1] === node
+                return minid(stmt.args[2], stmts, min(id, i), i)
+            end
+        end
     elseif isa(node, Expr)
         for a in node.args
-            id = minid(a, stmts, id)
+            id = minid(a, stmts, id, pc)
         end
     end
     return id
@@ -96,15 +107,19 @@ end
 
 function signature_top(frame, stmt::Expr, pc)
     @assert ismethod3(stmt)
-    return minid(method_sig(stmt), frame.framecode.src.code, pc)
+    return minid(method_sig(stmt), frame.framecode.src.code, pc, pc)
 end
 
-function step_through_methoddef(interp::Interpreter, frame::Frame, @nospecialize(stmt))
+# Define the type of an anonymous function and its first method. If that method is named `name`,
+# it is the one whose signature is being computed: stop before defining it. This happens for
+# anonymous functions with keyword arguments, whose first method can be the keyword body method.
+function step_through_methoddef(interp::Interpreter, frame::Frame, @nospecialize(stmt), name::Union{GlobalRef,Nothing}=nothing)
     while true
         pc = throw_if_breakpoint(step_expr!(interp, frame, stmt, true))
         pc === nothing && error("frame terminated before reaching a `:method` expression")
         ismethod(stmt) && return pc  # `stmt` was the `:method` expression, so the method is now defined
         stmt = pc_expr(frame, pc)
+        name !== nothing && ismethod3(stmt) && normalize_method_name(stmt, frame) === name && return pc
     end
 end
 
@@ -263,6 +278,12 @@ function normalize_defsig(@nospecialize(def), mod::Module)
     return def
 end
 normalize_defsig(@nospecialize(def), frame::Frame) = normalize_defsig(def, moduleof(frame))
+
+# The normalized name of the method defined by `stmt`
+function normalize_method_name(@nospecialize(stmt), frame::Frame)
+    mod = method_module(stmt)
+    return normalize_defsig(method_name(stmt), mod !== nothing ? mod : moduleof(frame))
+end
 
 const CalledBy = Dict{GlobalRef,Union{GlobalRef,Bool,Nothing}}
 
@@ -440,6 +461,29 @@ function replacename!(args::AbstractVector, pr)
     return args
 end
 
+# The name of the generator of `meth`, or `nothing` if `meth` is not a generated method
+function running_generator_name(meth::Method, mod::Module)
+    isdefined(meth, :generator) || return nothing
+    return GlobalRef(mod, nameof(meth.generator.gen))
+end
+
+# The name of the gensymmed method of `mod` that `meth` forwards to in its final statement, as the
+# methods created for a keyword-argument definition do. Returns `nothing` if `meth` has any other form.
+function running_body_name(meth::Method, mod::Module)
+    isdefined(meth, :generator) && return nothing   # a forwarding method is never generated
+    code = Base.uncompressed_ast(meth).code
+    length(code) > 1 || return nothing
+    bodystmt = code[end-1]
+    isexpr(bodystmt, :call) || return nothing
+    ref = getcallee(bodystmt)
+    if isa(ref, SSAValue) || isa(ref, Core.SSAValue)
+        ref = code[ref.id]
+    end
+    # An ordinary method can also end in a call, e.g. `f(x) = g(x)` or `(f::F)(x) = f(x, 1)` (issue #69)
+    isa(ref, GlobalRef) && ref.mod === mod && startswith(String(ref.name), '#') || return nothing
+    return ref
+end
+
 function get_running_name(interp::Interpreter, frame::Frame, pc::Int, name::GlobalRef)
     nameinfo = find_name_caller_sig(interp, frame, pc, name)
     if nameinfo === nothing
@@ -449,14 +493,6 @@ function get_running_name(interp::Interpreter, frame::Frame, pc::Int, name::Glob
         return name, pc, nothing
     end
     pctop, isgen, pcmeth = nameinfo
-    # Sometimes signature_top---which follows SSAValue links backwards to find the first
-    # line needed to define the signature---misses out on a SlotNumber assignment.
-    # Fix https://github.com/timholy/Revise.jl/issues/422
-    stmt = pc_expr(frame, pctop)
-    while pctop > 1 && isa(stmt, SlotNumber) && !isassigned(frame.framedata.locals, pctop)
-        pctop -= 1
-        stmt = pc_expr(frame, pctop)
-    end   # end fix
     methinfo, lastpcparent = signature(interp, frame, pctop)
     # Other methods may be defined among the statements of the caller's signature
     while methinfo !== nothing && frame.pc < pcmeth
@@ -470,21 +506,12 @@ function get_running_name(interp::Interpreter, frame::Frame, pc::Int, name::Glob
     # default (caller task) world, which may be older than the world this method was defined in.
     methparent = whichtt(sigtparent, mt; world=Base.get_world_counter())
     methparent === nothing && return name, pc, lastpcparent  # caller isn't defined, no correction is needed
-    if isgen
-        cname = GlobalRef(moduleof(frame), nameof(methparent.generator.gen))
-    else
-        bodyparent = Base.uncompressed_ast(methparent)
-        bodystmt = bodyparent.code[end-1]
-        @assert isexpr(bodystmt, :call)
-        ref = getcallee(bodystmt)
-        if isa(ref, SSAValue) || isa(ref, Core.SSAValue)
-            ref = bodyparent.code[ref.id]
-        end
-        isa(ref, GlobalRef) || @show ref typeof(ref)
-        @assert isa(ref, GlobalRef)
-        @assert ref.mod == moduleof(frame)
-        cname = ref
-    end
+    # `methparent` need not be the method defined in `frame`: it may merely cover `sigtparent`, or be
+    # a different definition with the same signature. Then no running method corresponds to `name`.
+    methparent.sig <: sigtparent && sigtparent <: methparent.sig || return name, pc, lastpcparent
+    cname = isgen ? running_generator_name(methparent, moduleof(frame)) :
+                    running_body_name(methparent, moduleof(frame))
+    cname === nothing && return name, pc, lastpcparent
     return cname, pc, lastpcparent
 end
 
@@ -631,8 +658,7 @@ function methoddef!(interp::Interpreter, signatures::Vector{MethodInfoKey}, fram
         return pc, pc3
     end
     ismethod1(stmt) || Base.invokelatest(error, "expected method opening, got ", stmt)
-    mmod = method_module(stmt)
-    name = normalize_defsig(method_name(stmt), mmod !== nothing ? mmod : moduleof(frame))
+    name = normalize_method_name(stmt, frame)
     if isa(name, Bool)
         error("not valid for anonymous methods")
     elseif name === missing
@@ -657,9 +683,7 @@ function methoddef!(interp::Interpreter, signatures::Vector{MethodInfoKey}, fram
                 found = true
                 break
             end
-            othermod = method_module(newstmt)
-            othername = normalize_defsig(method_name(newstmt),
-                othermod !== nothing ? othermod : moduleof(frame))
+            othername = normalize_method_name(newstmt, frame)
             if isa(othername, GlobalRef) && !startswith(String(othername.name), '#')
                 break
             end
@@ -667,7 +691,7 @@ function methoddef!(interp::Interpreter, signatures::Vector{MethodInfoKey}, fram
     end
     found || return nothing
     while true  # methods containing inner methods may need multiple trips through this loop
-        methinfo, pc = signature(interp, frame, stmt, pc)
+        methinfo, pc = signature(interp, frame, stmt, pc, name)
         stmt = pc_expr(frame, pc)
         while !ismethod3(stmt)
             pc = next_or_nothing(interp, frame, pc)  # this should not check define, we've probably already done this once
@@ -676,8 +700,7 @@ function methoddef!(interp::Interpreter, signatures::Vector{MethodInfoKey}, fram
         end
         pc3 = pc
         stmt = stmt::Expr
-        mmod3 = method_module(stmt)
-        name3 = normalize_defsig(method_name(stmt), mmod3 !== nothing ? mmod3 : moduleof(frame))
+        name3 = normalize_method_name(stmt, frame)
         methinfo === nothing && error("expected a signature")
         mt, sigt = methinfo
         # Methods like f(x::Ref{<:Real}) that use gensymmed typevars will not have the *exact*
@@ -685,7 +708,11 @@ function methoddef!(interp::Interpreter, signatures::Vector{MethodInfoKey}, fram
         frame.pc = pc
         pc = define ? throw_if_breakpoint(step_expr!(interp, frame, stmt, true)) : next_or_nothing!(interp, frame)
         meth = whichtt(sigt, mt; world=Base.get_world_counter())
-        isa(meth, Method) && push!(signatures, MethodInfoKey(mt, meth.sig)) # inner methods are not visible
+        # When `stmt` was not evaluated, `whichtt` can return a more general method that covers `sigt`;
+        # its signature is not the one `stmt` defines.
+        if isa(meth, Method) && (meth.sig <: sigt && sigt <: meth.sig)
+            push!(signatures, MethodInfoKey(mt, meth.sig)) # inner methods are not visible
+        end
         name === name3 && return pc, pc3     # if this was an inner method we should keep going
         # this was an inner method, so the frame must still contain the outer method
         pc === nothing && error("frame terminated after inner method ", name3, " without defining ", name)
