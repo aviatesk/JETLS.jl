@@ -4497,14 +4497,17 @@ function compute_live_diagnostics_fingerprint(
     state = server.state
     this_uri = canonical_cache_uri(state, uri)
     analysis_info = get_analysis_info(state.analysis_manager, this_uri)
-    if analysis_info isa AnalysisResult
-        cached = get(fingerprint_cache, analysis_info.analyzed_file_infos, nothing)
+    # the files of a unit share the fingerprint, except those missing in `analyzed_file_infos`
+    cache_key = analysis_info isa AnalysisResult && haskey(analysis_info.analyzed_file_infos, this_uri) ?
+        analysis_info.analyzed_file_infos : nothing
+    if cache_key !== nothing
+        cached = get(fingerprint_cache, cache_key, nothing)
         cached !== nothing && return cached
     end
     fingerprint = compute_live_diagnostics_fingerprint(
         state, this_uri, analysis_info, #=this_fi=#nothing)
-    if analysis_info isa AnalysisResult
-        fingerprint_cache[analysis_info.analyzed_file_infos] = fingerprint
+    if cache_key !== nothing
+        fingerprint_cache[cache_key] = fingerprint
     end
     return fingerprint
 end

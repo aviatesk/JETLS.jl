@@ -324,6 +324,11 @@ end
 
 analyzed_file_uris(analysis_result::AnalysisResult) = keys(analysis_result.analyzed_file_infos)
 
+# A reanalysis stopped by a fatal error keeps `analyzed_file_infos` of the previous result, but
+# reports the diagnostics of every file that it read, including those it was the first to read.
+covered_file_uris(analysis_result::AnalysisResult) =
+    union(analyzed_file_uris(analysis_result), keys(analysis_result.uri2diagnostics))
+
 analyzed_file_info(analysis_result::AnalysisResult, uri::URI) = get(analysis_result.analyzed_file_infos, uri, nothing)
 
 # `excluded_uri` is the file itself, or the entry file of the analysis unit it belongs to
