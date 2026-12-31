@@ -24,6 +24,7 @@ const JETLS_DIR = pkgdir(JETLS)
 
 # The server communicates via stdin/stdout unless `stdio = false`, and its log is shown only
 # when `f` throws or the server does not exit with `exitcode`, to keep passing runs quiet.
+# Returns the log.
 function withserverprocess(f, args::Cmd=``; stdio::Bool=true, exitcode::Int=0)
     mktemp() do log_path, log_io
         serve_cmd = `$JULIA_CMD --startup-file=no --project=$JETLS_DIR -m JETLS serve $args`
@@ -31,9 +32,9 @@ function withserverprocess(f, args::Cmd=``; stdio::Bool=true, exitcode::Int=0)
         proc = stdio ? open(cmd; write=true, read=true) : run(cmd; wait=false)
         completed = false
         try
-            ret = f(proc)
+            f(proc)
             completed = true
-            return ret
+            return read(log_path, String)
         finally
             exited = process_exited(proc)
             if !exited
@@ -61,6 +62,16 @@ function with_timeout(f, timeout, sth)
     end
 end
 
+# Kills `proc` after `timeout` seconds so that `f`, which reads its output, doesn't block forever
+function with_kill_timer(f, proc::Base.Process, timeout::Int)
+    timer = Timer(_ -> kill(proc, Base.SIGKILL), timeout)
+    try
+        return f()
+    finally
+        close(timer)
+    end
+end
+
 function write_lsp_message(io, message)
     response_utf8 = transcode(UInt8, message)
     var"Content-Length" = length(response_utf8)
@@ -80,20 +91,19 @@ function read_lsp_message(io)
             error("Failed to parse `Content-Length` header")
         end
         other = replace(line, header_regex=>"")
-        if !isempty(other)
-            @warn "Found unexpected output from the server process" other
-        end
+        @test isempty(other) # nothing but LSP messages gets into the channel
         parse(Int, something(only(m.captures)))
     end
     return String(read(io, var"Content-Length"))
 end
 
-function read_lsp_response(io, id::Int)
+read_lsp_response(io, id::Int) = read_lsp_message_with(io, "\"id\":$id")
+
+function read_lsp_message_with(io, marker::String)
     preceding_messages = String[]
-    id_marker = "\"id\":$id"
     while true
         message = read_lsp_message(io)
-        if occursin(id_marker, message)
+        if occursin(marker, message)
             return (; response=message, preceding_messages)
         end
         push!(preceding_messages, message)
@@ -102,6 +112,7 @@ end
 
 const DEFAULT_TIMEOUT = 10
 const STARTUP_TIMEOUT = 60
+const ANALYSIS_TIMEOUT = 120
 
 function run_jetls_app(args::Vector{String})
     return mktemp() do stdout_path, stdout_io
@@ -215,6 +226,137 @@ withserverprocess(; exitcode=1) do proc; mktempdir() do root_dir
     end
     @test process_exited(proc) && proc.exitcode == 1
 end; end
+
+# Has the server analyze a script that uses a package, which writes to `stdout` in several ways
+# and reads from `stdin` when it is loaded, and then shuts the server down.
+function analyze_package_using_stdio(io::IO, proc::Base.Process, root_dir::String)
+    mkdir(joinpath(root_dir, "src"))
+    write(joinpath(root_dir, ".JETLSConfig.toml"), """
+        [full_analysis]
+        auto_instantiate = "never"
+        """)
+    write(joinpath(root_dir, "Project.toml"), """
+        name = "UsesStdio"
+        uuid = "3a3f2b0e-6c0b-4c39-9d0c-2f1f0f6f7a51"
+        version = "0.1.0"
+        """)
+    write(joinpath(root_dir, "src", "UsesStdio.jl"), """
+        module UsesStdio
+        function __init__()
+            println("HELLO from Julia")
+            display("HELLO from display")
+            run(Sys.iswindows() ? `cmd /c echo HELLO from a child process` :
+                `echo HELLO from a child process`)
+            ccall(:puts, Cint, (Cstring,), "HELLO from C")
+            Libc.flush_cstdio()
+            atexit(() -> println("HELLO from atexit"))
+            println("stdin: ", repr(readline()), " ", ccall(:getchar, Cint, ()))
+        end
+        greet(x::Int) = x
+        end
+        """)
+    script_path = joinpath(root_dir, "script.jl")
+    script = "using UsesStdio\\nmain() = UsesStdio.greet(:x)\\n"
+    write(script_path, unescape_string(script))
+
+    initialize_msg = """{
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "processId": $(getpid()),
+            "capabilities": {},
+            "workspaceFolders": [{
+                "uri": "$(JETLSCore.LSP.URIs2.filepath2uri(root_dir))",
+                "name": "test-workspace"
+            }]
+        }
+    }"""
+    write_lsp_message(io, initialize_msg)
+    read_lsp_response(io, 1)
+
+    initialized_msg = """{
+        "jsonrpc": "2.0",
+        "method": "initialized",
+        "params": {}
+    }"""
+    write_lsp_message(io, initialized_msg)
+
+    didopen_msg = """{
+        "jsonrpc": "2.0",
+        "method": "textDocument/didOpen",
+        "params": {
+            "textDocument": {
+                "uri": "$(JETLSCore.LSP.URIs2.filepath2uri(script_path))",
+                "languageId": "julia",
+                "version": 1,
+                "text": "$script"
+            }
+        }
+    }"""
+    write_lsp_message(io, didopen_msg)
+    # Reported only once the server has loaded `UsesStdio`, i.e. has run its `__init__`
+    with_kill_timer(proc, ANALYSIS_TIMEOUT) do
+        read_lsp_message_with(io, "call/no-method")
+    end
+
+    shutdown_msg = """{
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "shutdown",
+        "params": null
+    }"""
+    write_lsp_message(io, shutdown_msg)
+    shutdown = read_lsp_response(io, 2)
+    @test occursin("\"result\":null", shutdown.response)
+
+    exit_msg = """{
+        "jsonrpc": "2.0",
+        "method": "exit",
+        "params": null
+    }"""
+    write_lsp_message(io, exit_msg)
+
+    @test with_timeout(#=timeout=#DEFAULT_TIMEOUT, "server process to shutdown") do _
+        process_running(proc) && return nothing
+        return true
+    end
+    @test process_exited(proc) && proc.exitcode == 0
+    return nothing
+end
+
+const STDOUT_SOURCES = ("Julia", "display", "a child process", "C", "atexit")
+
+@testset "analyzed code stays away from the stdio channel" begin
+    log = withserverprocess() do proc; mktempdir() do root_dir
+        analyze_package_using_stdio(proc, proc, root_dir)
+        @test isempty(read(proc, String))
+    end; end
+    for source in STDOUT_SOURCES
+        @test occursin("HELLO from $source", log)
+    end
+    @test occursin("stdin: \"\" -1", log)
+end
+
+@testset "analyzed code doesn't wait for input with other channels" begin
+    withserverprocess(`--socket=0`) do proc; mktempdir() do root_dir
+        write(proc, "typed\n")
+        close(proc.in)
+        marker = with_kill_timer(() -> readuntil(proc, "</JETLS-PORT>"), proc, STARTUP_TIMEOUT)
+        port = parse(Int, chopprefix(marker, "<JETLS-PORT>"))
+        conn = Sockets.connect(port)
+        try
+            analyze_package_using_stdio(conn, proc, root_dir)
+        finally
+            close(conn)
+        end
+        output = read(proc, String)
+        for source in STDOUT_SOURCES
+            @test occursin("HELLO from $source", output)
+        end
+        @test occursin("stdin: \"\" -1", output)
+    end; end
+end
 
 # test a normal server lifecycle over the pipe transport, exercising both
 # `--pipe-connect` and its `--pipe` alias, the flag convention that stock

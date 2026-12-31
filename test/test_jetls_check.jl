@@ -65,7 +65,8 @@ function run_jetls_check(
     )
     check_args = build_check_args(args; root, skip_analysis)
     return capture_jetls_check() do
-        input === nothing && return JETLSCore.run_check(check_args)
+        # `run_check` leaves `stdin` redirected
+        input === nothing && return redirect_stdin(() -> JETLSCore.run_check(check_args), devnull)
         mktemp() do input_path, input_io
             write(input_io, input)
             close(input_io)
@@ -808,6 +809,34 @@ end
         @test result.exitcode == 1
         @test occursin(BYTE_PRECISE_LOCATIONS ? "# @ src/sub.jl:1,9" : "# @ src/sub.jl:1,1", result.stdout)
         @test occursin("`SomePkg.undefined_name` is not defined [warn:binding/undef/global]", result.stdout)
+    end
+end
+
+@testset "packages that read from stdin don't wait for input" begin
+    mktempdir() do dir
+        mkdir(joinpath(dir, "src"))
+        write_test_file(dir, ".JETLSConfig.toml", """
+            [full_analysis]
+            auto_instantiate = "never"
+            """)
+        write_test_file(dir, "Project.toml", """
+            name = "ReadsStdin"
+            uuid = "7b0f6f0e-3f53-4a53-8a0e-0d2f3c1f9d11"
+            version = "0.1.0"
+            """)
+        write_test_file(joinpath(dir, "src"), "ReadsStdin.jl", """
+            module ReadsStdin
+            __init__() = println(stderr, "stdin: ", repr(readline()))
+            greet(x::Int) = x
+            end
+            """)
+        filepath = write_test_file(dir, "script.jl", """
+            using ReadsStdin
+            main() = ReadsStdin.greet(:x)
+            """)
+        result = run_jetls_check([filepath]; root=dir, skip_analysis=false, input="typed\n")
+        @test occursin("stdin: \"\"", result.stderr)
+        @test occursin("no matching method", result.stdout)
     end
 end
 

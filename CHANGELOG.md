@@ -54,6 +54,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 >
 > Note: Path glob patterns use `/` as the separator on all platforms, including Windows; backslashes are not supported as separators.
 
+### Fixed
+
+- Fixed packages that write to `stdout` or read from `stdin` when full analysis loads them, e.g. in their `__init__` function, corrupting the [`stdio`](https://aviatesk.github.io/JETLS.jl/release/launching/#stdio) connection or making the analysis wait for input forever.
+  Their output now goes to `stderr` with `stdio`, and `stdin` is now always empty for them.
+  This only keeps JETLS running: packages that read from `stdin` when they are loaded are [discouraged and not supported](https://aviatesk.github.io/JETLS.jl/release/analysis/#analysis/full/modes/package).
+
 ## 2026-12-29
 
 - Commit: [`8db6aa3`](https://github.com/aviatesk/JETLS.jl/commit/8db6aa3)

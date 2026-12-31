@@ -127,9 +127,18 @@ function run_serve(args::Vector{String})
         end
     else # use stdio as the communication channel
         endpoint = Endpoint(stdin, stdout)
+        # Keep the output of the code loaded for analysis out of the channel. The original
+        # `stdout` stream has its own duplicate of the file descriptor, so the redirection
+        # affects neither `endpoint` nor the default display, which also holds that stream.
+        redirect_stdout(stderr)
+        Base.Multimedia.reinit_displays()
         transport = "stdio"
         @info "Using stdio for communication"
     end
+
+    # The code loaded for analysis must neither wait for input nor take messages of the client
+    # from the original `stdin` stream, which `endpoint` keeps using in the case of stdio.
+    redirect_stdin(devnull)
 
     show_setup_info("Running JETLS with the following setup:")
 

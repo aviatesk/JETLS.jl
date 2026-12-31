@@ -190,8 +190,6 @@ To fix this, use the `--stdio` method instead of TCP sockets.
                  "--stdio")))
 ```
 
-As the `--stdio` connection can become corrupted if another code writes to the `stdin`/`stdout`, it is considered less stable.
-
 ### [Vim](@id index/editor-setup/vim)
 
 Minimal [Vim](https://www.vim.org) setup using the
