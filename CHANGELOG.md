@@ -59,6 +59,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Fixed packages that write to `stdout` or read from `stdin` when full analysis loads them, e.g. in their `__init__` function, corrupting the [`stdio`](https://aviatesk.github.io/JETLS.jl/release/launching/#stdio) connection or making the analysis wait for input forever.
   Their output now goes to `stderr` with `stdio`, and `stdin` is now always empty for them.
   This only keeps JETLS running: packages that read from `stdin` when they are loaded are [discouraged and not supported](https://aviatesk.github.io/JETLS.jl/release/analysis/#analysis/full/modes/package).
+- Fixed false positive [`field/read/missing`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/field/read/missing) and [`field/write/missing`](https://aviatesk.github.io/JETLS.jl/release/diagnostic/#diagnostic/reference/field/write/missing) diagnostics for types whose `getproperty` or `setproperty!` method accesses a field only if it exists and otherwise falls back to something else, such as `plot.colormap` on a Makie plot.
+  (Closed https://github.com/aviatesk/JETLS.jl/issues/1174)
 
 ## 2026-12-29
 

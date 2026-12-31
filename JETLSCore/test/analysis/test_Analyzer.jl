@@ -299,6 +299,46 @@ helper_getproperty_error(o::HelperGetproperty) = o.missing
 
 guarded_union_field(::Type{T}) where T = T isa Union ? T.a : T
 
+# aviatesk/JETLS.jl#1174
+module GuardedAccessors
+    mutable struct HasfieldGuard{T}
+        attrs::Dict{Symbol,Any}
+        const x::T
+    end
+    function Base.getproperty(o::HasfieldGuard, s::Symbol)
+        hasfield(typeof(o), s) && return getfield(o, s)
+        return getfield(o, :attrs)[s]
+    end
+    function Base.setproperty!(o::HasfieldGuard, s::Symbol, v)
+        hasfield(typeof(o), s) && return setfield!(o, s, v)
+        return getfield(o, :attrs)[s] = v
+    end
+
+    # Inference cannot resolve this guard even for a concrete receiver type
+    mutable struct SetGuard
+        attrs::Dict{Symbol,Any}
+        x::Int
+    end
+    const SET_GUARD_FIELDS = Set{Symbol}((:attrs, :x))
+    function Base.getproperty(o::SetGuard, s::Symbol)
+        s in SET_GUARD_FIELDS && return getfield(o, s)
+        return getfield(o, :attrs)[s]
+    end
+    function Base.setproperty!(o::SetGuard, s::Symbol, v)
+        s in SET_GUARD_FIELDS && return setfield!(o, s, v)
+        return getfield(o, :attrs)[s] = v
+    end
+
+    function sum_field(xs::Vector, s::Symbol)
+        acc = 0
+        for x in xs
+            acc += getfield(x, s)
+        end
+        return acc
+    end
+end # module GuardedAccessors
+using .GuardedAccessors: HasfieldGuard, SetGuard, sum_field
+
 mutable struct MutableFields
     x::Int
 end
@@ -500,6 +540,23 @@ setfield_setproperty_error(o::SetfieldSetproperty) = (o.missing = 1; nothing)
     # a field access guarded by the kind of an unknown type object
     let result = analyze_call(guarded_union_field, (Type,))
         @test isempty(get_reports(result))
+    end
+    # field accesses on a conditional path of `getproperty` and `setproperty!`
+    for T in (HasfieldGuard, SetGuard)
+        let result = analyze_call(o -> o.missing, (T,); report_target_modules=(@__MODULE__,))
+            @test isempty(get_reports(result))
+        end
+        let result = analyze_call(o -> (o.missing = 1; nothing), (T,); report_target_modules=(@__MODULE__,))
+            @test isempty(get_reports(result))
+        end
+    end
+    let result = analyze_call(o -> (o.x = 1; nothing), (HasfieldGuard,); report_target_modules=(@__MODULE__,))
+        @test only(get_reports(result)) isa ConstFieldWriteReport
+    end
+    # not a property access: the loop of `sum_field` may run zero times
+    let result = analyze_call(xs -> sum_field(xs, :missing), (Vector{MutableFields},); report_target_modules=(@__MODULE__,))
+        r = only(get_reports(result))
+        @test r isa FieldErrorReport && r.field === :missing
     end
     let result = analyze_call() do
             Type{Int}.a
