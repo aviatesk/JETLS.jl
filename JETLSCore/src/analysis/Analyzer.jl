@@ -1236,9 +1236,16 @@ function CC.finish!(analyzer::LSAnalyzer, caller::CC.InferenceState, validation_
     # `LimitedAccuracy` so a recursion-limited but diverging frame still keeps the report.
     # `KeywordTypeErrorReport` is not filtered here: it has no empty-`nt` branch to fire
     # on spuriously, so a type mismatch on a conditional path is a real error.
+    # Likewise, a missing field error in a property accessor that is to be attributed to the
+    # caller of the accessor claims that the property access throws, which does not hold when
+    # the field access is on a conditional path, e.g.
+    # `hasfield(typeof(x), name) && return getfield(x, name)`.
     if CC.ignorelimited(caller.bestguess) !== Union{}
+        is_accessor = is_property_access_frame(caller)
         filter!(JET.get_reports(analyzer, caller.result)) do @nospecialize(report)
-            return !(report isa UndefKeywordErrorReport)
+            report isa UndefKeywordErrorReport && return false
+            is_accessor && report isa FieldErrorReport || return true
+            return length(report.vst) > scope_offset(report)
         end
     end
     discard_assigned_global_reports!(analyzer, caller)
@@ -1626,6 +1633,11 @@ function is_property_write_frame(sv::CC.InferenceState)
     def isa Method || return false
     sig = Base.unwrap_unionall(def.sig)
     return sig isa DataType && CC.contains_is(PROPERTY_WRITE_FUNCTION_TYPES, sig.parameters[1])
+end
+
+function is_property_access_frame(sv::CC.InferenceState)
+    def = sv.linfo.def
+    return def isa Method && def.name in PROPERTY_ACCESS_FUNCTION_NAMES
 end
 
 # TODO Replace this hack with a general report provenance attribution system
